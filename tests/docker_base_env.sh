@@ -3,7 +3,7 @@
 # building: make
 # testing: which, diff
 pacman -Syu --noconfirm
-pacman -S --noconfirm sudo make which diffutils
+pacman -S --noconfirm sudo make which diffutils kcov base-devel cmake python
 
 # install bash_unit
 mkdir -p /usr/local/bin
