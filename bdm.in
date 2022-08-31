@@ -233,7 +233,8 @@ main() {
         bdm:search "$@"
         ;;
     l*)
-        # search packages
+        # TODO: list all packages and their status by default
+        # list packages
         local -A list_options=(
             [files]=false
         )
@@ -254,7 +255,7 @@ main() {
         bdm:list "$@"
         ;;
     n*)
-        # search packages
+        # new package
         local -A new_options=(
             [usermode]=''
             [target_dir]=''

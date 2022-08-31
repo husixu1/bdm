@@ -1,7 +1,7 @@
 pkgtemplatesdir = $(pkglibexecdir)/templates
 
 bin_SCRIPTS = bdm
-dist_noinst_SCRIPTS = bdm.template
+dist_noinst_SCRIPTS = bdm.in
 
 dist_pkglibexec_SCRIPTS =   \
 							lib/cache.sh               \
@@ -20,7 +20,7 @@ dist_pkgtemplates_SCRIPTS = \
 
 dist_sysconf_DATA = bdm.conf
 
-bdm: bdm.template
+bdm: bdm.in
 	sed -e 's,@BDM_CONFDIR\@,$(sysconfdir),g' \
 		-e 's,@BDM_LIBDIR\@,$(pkglibexecdir),g' \
 		-e 's,@BDM_VERSION\@,$(BDM_VERSION),g' \

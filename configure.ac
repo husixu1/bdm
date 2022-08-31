@@ -7,7 +7,7 @@ m4_define([bdm_VERSION], [0.3])
 AC_PREREQ([2.71])
 AC_INIT([bdm], m4_defn([bdm_VERSION]), [husixu1 . at . hotmail.com])
 AM_INIT_AUTOMAKE([foreign])
-AC_CONFIG_SRCDIR([bdm.template])
+AC_CONFIG_SRCDIR([bdm.in])
 
 # Checks for programs.
 AC_PROG_INSTALL
