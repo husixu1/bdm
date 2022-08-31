@@ -2,7 +2,7 @@
 if [[ -n $__DEFINED_DISTRO_SH ]]; then return ;fi
 declare __DEFINED_DISTRO_SH=1
 
-# From https://unix.stackexchange.com/questions/6345/how-can-i-get-distribution-name-and-version-number-in-a-simple-shell-script
+# From https://unix.stackexchange.com/questions/6345
 distro() {
     (
         if [ -f /etc/os-release ]; then

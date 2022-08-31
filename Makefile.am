@@ -4,6 +4,8 @@ bin_SCRIPTS = bdm
 dist_noinst_SCRIPTS = bdm.template
 
 dist_pkglibexec_SCRIPTS =   \
+							lib/cache.sh               \
+							lib/deps.sh                \
 							lib/distro.sh              \
 							lib/install.sh             \
 							lib/read_ini.sh            \

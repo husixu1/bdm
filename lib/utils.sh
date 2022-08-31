@@ -2,18 +2,67 @@
 if [[ -n $__DEFINED_UTILS_SH ]]; then return; fi
 declare __DEFINED_UTILS_SH=1
 
-# $1: package name to be recognized by package manager
-# $2: executable name. defaults to $1
-# return: 0 if package or executable exist. 1 otherwise
-# testSystemPackage() {
-#     local result=1
-#     local exe=${2:-$1}
-#     pacman -Q "$1" >/dev/null 2>&1 && result=0
-#     pacman -Qg "$1" >/dev/null 2>&1 && result=0
-#     command -v "$exe" >/dev/null 2>&1 && result=0
-#     return $result
-# }
+# Dotfiles Related #############################################################
+################################################################################
+# find the directory of the dotfile
+# $1: name of the dotfile
+# print: absolute path to the dotfile dir
+# return: 1 if not found
+find_dotfile_dir() {
+    for dir in "${dotfile_dirs[@]}"; do
+        if [[ -d "$dir/$1" && -f "$dir/$1/bootstrap.sh" ]]; then
+            echo "$dir/$1"
+            return 0
+        fi
+    done
+    return 1
+}
 
+find_bootstrap_sh() {
+    # $1: name of the dotfile
+    # print: absolute path to the dotfile dir
+    # return: 1 if not found
+    dir=$(find_dotfile_dir "$1") || {
+        log:error "Cannot find bootstrap.sh for $1"
+        return 1
+    }
+    echo "$dir/bootstrap.sh"
+}
+
+require_and_hold_root_access() {
+    # At least `sudo` is needed
+    type sudo >/dev/null 2>&1 || {
+        log:error "the 'sudo' program is needed for running this script"
+        exit 1
+    }
+
+    # Require root privilege
+    if sudo -v; then
+        export ISROOT=true
+    else
+        log:warning "Require root failed."
+        echo "All installation process will be done in user mode."
+        echo -n "Those dotfiles that requires root are doomed to fail. Proceed? [y/N]: "
+        read -r ans
+        if [[ $ans != y ]]; then
+            return 1
+        fi
+        export ISROOT=false
+    fi
+
+    # keep sudo credential cache up-to-date
+    while true; do
+        sleep 5
+        sudo -n true
+        kill -0 "$$" 2>/dev/null || exit
+    done &
+    pid=$!
+
+    trap_add "kill -- $pid" SIGINT SIGTERM EXIT
+}
+
+# Logging ######################################################################
+################################################################################
 # $1: prefix
 # ${@:1} messages
 log:__print() {
