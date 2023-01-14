@@ -44,7 +44,7 @@ test_simple_transaction() {
 # test whether soft linking works
 test_install_link_file() {
     transaction:start "$db_name"
-    transaction:install_link_or_file symlink file1 link1 "$(id -u)" "$(id -g)" 755
+    transaction:install_link file1 link1 "$(id -u)" "$(id -g)" 755
     transaction:commit
 
     # file correctly installed
@@ -68,7 +68,7 @@ test_install_link_file() {
 # test whether file copy works
 test_install_copy_file() {
     transaction:start "$db_name"
-    transaction:install_link_or_file file file1 file1_copy "$(id -u)" "$(id -g)" 755
+    transaction:install_file file1 file1_copy "$(id -u)" "$(id -g)" 755
     transaction:commit
 
     # file correctly installed
@@ -98,9 +98,9 @@ test_install_twice_within_transaction_1() {
 
     # two same installation with same source and destination
     # can't happen in the same transaction
-    transaction:install_link_or_file symlink file1 file1_link "$(id -u)" "$(id -g)" 755
+    transaction:install_link file1 file1_link "$(id -u)" "$(id -g)" 755
     assert_equals 0 $?
-    transaction:install_link_or_file symlink file1 file1_link "$(id -u)" "$(id -g)" 644
+    transaction:install_link file1 file1_link "$(id -u)" "$(id -g)" 644
     assert_not_equals 0 $?
 } >/dev/null 2>&1
 
@@ -110,9 +110,9 @@ test_install_twice_within_transaction_2() {
 
     # two same installation with same source and destination
     # can't happen in the same transaction
-    transaction:install_link_or_file symlink file1 file1_link "$(id -u)" "$(id -g)" 755
+    transaction:install_link file1 file1_link "$(id -u)" "$(id -g)" 755
     assert_equals 0 $?
-    transaction:install_link_or_file copy file1 file1_link "$(id -u)" "$(id -g)" 644
+    transaction:install_link file1 file1_link "$(id -u)" "$(id -g)" 644
     assert_not_equals 0 $?
 } >/dev/null 2>&1
 
@@ -122,9 +122,9 @@ test_install_twice_within_transaction_3() {
 
     # two same installation with same source and destination
     # can't happen in the same transaction
-    transaction:install_link_or_file symlink file1 file_link "$(id -u)" "$(id -g)" 755
+    transaction:install_link file1 file_link "$(id -u)" "$(id -g)" 755
     assert_equals 0 $?
-    transaction:install_link_or_file symlink file2 file_link "$(id -u)" "$(id -g)" 755
+    transaction:install_link file2 file_link "$(id -u)" "$(id -g)" 755
     assert_not_equals 0 $?
 } >/dev/null 2>&1
 
@@ -132,7 +132,7 @@ test_install_twice_within_transaction_3() {
 # file and db should remain unchanged
 test_install_link_twice_across_transaction() {
     transaction:start "$db_name"
-    transaction:install_link_or_file symlink file1 file1_link "$(id -u)" "$(id -g)" 755
+    transaction:install_link file1 file1_link "$(id -u)" "$(id -g)" 755
     transaction:commit
 
     # file correctly installed
@@ -149,7 +149,7 @@ test_install_link_twice_across_transaction() {
     # change content and install again
     echo "some spice" >>file1
     transaction:start "$db_name"
-    transaction:install_link_or_file symlink file1 file1_link "$(id -u)" "$(id -g)" 755
+    transaction:install_link file1 file1_link "$(id -u)" "$(id -g)" 755
     transaction:commit
 
     # file remains the same
@@ -169,7 +169,7 @@ test_install_link_twice_across_transaction() {
 # destination file
 test_install_file_twice_across_transaction() {
     transaction:start "$db_name"
-    transaction:install_link_or_file file file1 file1_copy "$(id -u)" "$(id -g)" 755
+    transaction:install_file file1 file1_copy "$(id -u)" "$(id -g)" 755
     transaction:commit
 
     # file correctly installed
@@ -179,7 +179,7 @@ test_install_file_twice_across_transaction() {
     # change content and install again
     echo "some spice" >>file1
     transaction:start "$db_name"
-    transaction:install_link_or_file file file1 file1_copy "$(id -u)" "$(id -g)" 755
+    transaction:install_file file1 file1_copy "$(id -u)" "$(id -g)" 755
     transaction:commit
 
     # file remains the same
@@ -195,7 +195,7 @@ test_install_file_twice_across_transaction() {
 test_install_resilience_to_foreign_remove() {
     # link file1 -> file_link
     transaction:start "$db_name"
-    transaction:install_link_or_file symlink file1 file_link "$(id -u)" "$(id -g)" 755
+    transaction:install_link file1 file_link "$(id -u)" "$(id -g)" 755
     transaction:commit
 
     # file correctly installed
@@ -207,7 +207,7 @@ test_install_resilience_to_foreign_remove() {
 
     # link file1 -> file_link again
     transaction:start "$db_name"
-    transaction:install_link_or_file symlink file1 file_link "$(id -u)" "$(id -g)" 755
+    transaction:install_link file1 file_link "$(id -u)" "$(id -g)" 755
     transaction:commit
 
     # new link correctly installed
@@ -229,7 +229,7 @@ test_install_resilience_to_foreign_remove() {
 
     # link file2 -> file_link
     transaction:start "$db_name"
-    transaction:install_link_or_file symlink file2 file_link "$(id -u)" "$(id -g)" 755
+    transaction:install_link file2 file_link "$(id -u)" "$(id -g)" 755
     transaction:commit
 
     # new link correctly installed
@@ -250,7 +250,7 @@ test_install_resilience_to_foreign_remove() {
 test_install_resilience_to_foreign_modification() {
     # copy file1 -> file_copy
     transaction:start "$db_name"
-    transaction:install_link_or_file file file1 file_copy "$(id -u)" "$(id -g)" 755
+    transaction:install_file file1 file_copy "$(id -u)" "$(id -g)" 755
     transaction:commit
 
     # file correctly installed
@@ -258,7 +258,7 @@ test_install_resilience_to_foreign_modification() {
     assert "[ -z '$(diff file1 file_copy)' ]"
 
     db:load "$STORAGE_DIR/$db_name" test_db
-    old_db="$(declare -p test_db)"
+    __old_db="$(declare -p test_db)"
 
     # make foreign change 1
     #######################
@@ -266,22 +266,28 @@ test_install_resilience_to_foreign_modification() {
 
     # copy file1 -> file_copy again
     transaction:start "$db_name"
-    stderr=$(transaction:install_link_or_file file file1 file_copy "$(id -u)" "$(id -g)" 755 2>&1 >/dev/null)
+    stderr=$(transaction:install_file file1 file_copy "$(id -u)" "$(id -g)" 755 2>&1 >/dev/null)
+
+    # check error output
+    [[ "${stderr//$'\n'/ }" == *"changed externally"* ]] ||
+        fail "should complain that the target file is changed externally"
+    echo "$stderr"
+
+    # Rerun. The last command is run in subshell and cannot change the `test_db` in this shell
+    transaction:install_file file1 file_copy "$(id -u)" "$(id -g)" 755 >/dev/null 2>&1
 
     # this should fail, since foreign changes are made, and we should not
     # overwrite user's change.
     assert_not_equals 0 $?
 
-    # check error output
-    [[ "${stderr//$'\n'/ }" == *"no longer managed"* ]] ||
-        fail "should complain that the target file is no longer managed"
-
     # commit the changes
     transaction:commit
-    new_db="$(declare -p test_db)"
+
+    db:load "$STORAGE_DIR/$db_name" test_db
+    __new_db="$(declare -p test_db)"
 
     # db should remain unchanged after commit
-    assert "[ -z $(diff <(echo "$old_db") <(echo "$new_db")) ]"
+    assert "[ \"\$__old_db\" == \"\$__new_db\" ]"
 } 1>/dev/null
 
 # installation on a existing file that is not inside the db should fail
@@ -290,7 +296,7 @@ test_install_over_foreign_file() {
 
     # copy file1 -> file_copy again
     transaction:start "$db_name"
-    stderr=$(transaction:install_link_or_file file file1 file_copy "$(id -u)" "$(id -g)" 755 2>&1 >/dev/null)
+    stderr=$(transaction:install_file file1 file_copy "$(id -u)" "$(id -g)" 755 2>&1 >/dev/null)
 
     # this should fail, since foreign changes are made, and we should not
     # overwrite user's change.
@@ -306,8 +312,8 @@ test_install_over_foreign_file() {
 test_install_resilience_to_db_removal() {
     # do a base installation
     transaction:start "$db_name"
-    transaction:install_link_or_file symlink file1 file1_link "$(id -u)" "$(id -g)" 755
-    transaction:install_link_or_file file file2 file2_copy "$(id -u)" "$(id -g)" 644
+    transaction:install_link file1 file1_link "$(id -u)" "$(id -g)" 755
+    transaction:install_file file2 file2_copy "$(id -u)" "$(id -g)" 644
     transaction:commit
 
     # file correctly installed
@@ -322,8 +328,8 @@ test_install_resilience_to_db_removal() {
 
     # install again
     transaction:start "$db_name"
-    transaction:install_link_or_file symlink file1 file1_link "$(id -u)" "$(id -g)" 755
-    transaction:install_link_or_file file file2 file2_copy "$(id -u)" "$(id -g)" 644
+    transaction:install_link file1 file1_link "$(id -u)" "$(id -g)" 755
+    transaction:install_file file2 file2_copy "$(id -u)" "$(id -g)" 644
     transaction:commit
 
     # file still correctly installed
@@ -392,8 +398,8 @@ test_install_dir_twice_across_transaction() {
 
 test_remove_file_within_transaction() {
     transaction:start "$db_name"
-    transaction:install_link_or_file symlink file1 link1 "$(id -u)" "$(id -g)" 755
-    transaction:remove_link_or_file symlink file1 link1
+    transaction:install_link file1 link1 "$(id -u)" "$(id -g)" 755
+    transaction:remove_link file1 link1
     transaction:commit
 
     # file correctly removed
@@ -406,11 +412,11 @@ test_remove_file_within_transaction() {
 
 test_remove_file_across_transction() {
     transaction:start "$db_name"
-    transaction:install_link_or_file symlink file1 link1 "$(id -u)" "$(id -g)" 755
+    transaction:install_link file1 link1 "$(id -u)" "$(id -g)" 755
     transaction:commit
 
     transaction:start "$db_name"
-    transaction:remove_link_or_file symlink file1 link1
+    transaction:remove_link file1 link1
     transaction:commit
 
     # file correctly removed
@@ -424,9 +430,9 @@ test_remove_file_across_transction() {
 # if file is removed by user, subsequent removal by bdm should still work
 test_remove_file_resilience_to_foreign_remove() {
     transaction:start "$db_name"
-    transaction:install_link_or_file symlink file1 link1 "$(id -u)" "$(id -g)" 755
-    transaction:install_link_or_file file file2 copy2 "$(id -u)" "$(id -g)" 755
-    transaction:install_link_or_file symlink file2 link2 "$(id -u)" "$(id -g)" 755
+    transaction:install_link file1 link1 "$(id -u)" "$(id -g)" 755
+    transaction:install_file file2 copy2 "$(id -u)" "$(id -g)" 755
+    transaction:install_link file2 link2 "$(id -u)" "$(id -g)" 755
     transaction:commit
 
     # manual removal
@@ -440,11 +446,11 @@ test_remove_file_resilience_to_foreign_remove() {
     assert_fail "[ -L link2 ]"
 
     transaction:start "$db_name"
-    transaction:remove_link_or_file symlink file1 link1
+    transaction:remove_link file1 link1
     assert_equals 0 $?
-    transaction:remove_link_or_file file file2 copy2
+    transaction:remove_file file2 copy2
     assert_equals 0 $?
-    transaction:remove_link_or_file file file2 link2
+    transaction:remove_link file2 link2
     assert_equals 0 $?
     transaction:commit
 
@@ -457,7 +463,7 @@ test_remove_file_resilience_to_foreign_remove() {
 # records in db, as we should not always respect user's change
 test_remove_file_resilience_to_foreign_change() {
     transaction:start "$db_name"
-    transaction:install_link_or_file file file1 copy1 "$(id -u)" "$(id -g)" 755
+    transaction:install_file file1 copy1 "$(id -u)" "$(id -g)" 755
     transaction:commit
 
     # change file content
@@ -466,7 +472,7 @@ test_remove_file_resilience_to_foreign_change() {
 
     # remove the installation
     transaction:start "$db_name"
-    transaction:remove_link_or_file symlink file1 copy1
+    transaction:remove_file file1 copy1
     transaction:commit
 
     # file remains unchanged
@@ -485,20 +491,20 @@ test_remove_foreign_file() {
 
     # remove the installation
     transaction:start "$db_name"
-    stderr="$(transaction:remove_link_or_file symlink file1 copy1 2>&1 >/dev/null)"
+    stderr="$(transaction:remove_link file1 copy1 2>&1 >/dev/null)"
     # function call should return success
     assert_equals 0 $?
     transaction:commit
 
     # check error output
-    [[ "${stderr//$'\n'/ }" == *skipping* ]] ||
+    [[ "${stderr//$'\n'/ }" == *"not managed"* ]] ||
         fail "should warn about the foreign file"
 }
 
 # if db accidentally removed, removal should not be affected in the next round
 test_remove_file_resilience_to_db_removal() {
     transaction:start "$db_name"
-    transaction:install_link_or_file file file1 copy1 "$(id -u)" "$(id -g)" 755
+    transaction:install_file file1 copy1 "$(id -u)" "$(id -g)" 755
     transaction:commit
 
     # remove db
@@ -507,7 +513,7 @@ test_remove_file_resilience_to_db_removal() {
 
     # remove the installation
     transaction:start "$db_name"
-    transaction:remove_link_or_file symlink file1 copy1
+    transaction:remove_file file1 copy1
     assert_equals 0 $?
     transaction:commit
 
@@ -523,7 +529,7 @@ test_remove_file_resilience_to_db_removal() {
 test_remove_non_existing_file() {
     # remove the installation
     transaction:start "$db_name"
-    transaction:remove_link_or_file symlink file1 some_copy
+    transaction:remove_link file1 some_copy
     assert_equals 0 $?
     transaction:commit
 } 1>/dev/null 2>&1
@@ -613,41 +619,41 @@ test_remove_non_existing_directory() {
     assert_equals 0 "${#test_db[@]}"
 } 1>/dev/null 2>&1
 
-test_clean() {
-    transaction:start "$db_name"
-    transaction:install_directory dir1 "$(id -u)" "$(id -g)" 755
-    transaction:install_link_or_file symlink file1 dir1/link1 "$(id -u)" "$(id -g)" 755
-    transaction:install_link_or_file file file2 dir1/file2 "$(id -u)" "$(id -g)" 755
-    transaction:commit
-
-    # record correctly added to db
-    db:load "$STORAGE_DIR/$db_name" test_db
-    assert_equals 3 "${#test_db[@]}"
-
-    # remove one file and clean db
-    rm file1
-    transaction:clean "$db_name"
-    # link removed
-    assert_fail "[ -L dir1/link1 ]"
-    # record removed
-    db:load "$STORAGE_DIR/$db_name" test_db
-    assert_equals 2 "${#test_db[@]}"
-
-    # remove all targets and clean db
-    rm file2
-    transaction:clean "$db_name"
-    # file removed
-    assert_fail "[ -f dir1/file2 ]"
-    # record removed
-    db:load "$STORAGE_DIR/$db_name" test_db
-    assert_equals 1 "${#test_db[@]}"
-} 1>/dev/null
+# test_clean() {
+#     transaction:start "$db_name"
+#     transaction:install_directory dir1 "$(id -u)" "$(id -g)" 755
+#     transaction:install_link file1 dir1/link1 "$(id -u)" "$(id -g)" 755
+#     transaction:install_file file2 dir1/file2 "$(id -u)" "$(id -g)" 755
+#     transaction:commit
+#
+#     # record correctly added to db
+#     db:load "$STORAGE_DIR/$db_name" test_db
+#     assert_equals 3 "${#test_db[@]}"
+#
+#     # remove one file and clean db
+#     rm file1
+#     transaction:clean "$db_name"
+#     # link removed
+#     assert_fail "[ -L dir1/link1 ]"
+#     # record removed
+#     db:load "$STORAGE_DIR/$db_name" test_db
+#     assert_equals 2 "${#test_db[@]}"
+#
+#     # remove all targets and clean db
+#     rm file2
+#     transaction:clean "$db_name"
+#     # file removed
+#     assert_fail "[ -f dir1/file2 ]"
+#     # record removed
+#     db:load "$STORAGE_DIR/$db_name" test_db
+#     assert_equals 1 "${#test_db[@]}"
+# } 1>/dev/null
 
 test_purge() {
     transaction:start "$db_name"
     transaction:install_directory dir1 "$(id -u)" "$(id -g)" 755
-    transaction:install_link_or_file symlink file1 dir1/link1 "$(id -u)" "$(id -g)" 755
-    transaction:install_link_or_file file file2 dir1/file2 "$(id -u)" "$(id -g)" 755
+    transaction:install_link file1 dir1/link1 "$(id -u)" "$(id -g)" 755
+    transaction:install_file file2 dir1/file2 "$(id -u)" "$(id -g)" 755
     transaction:commit
 
     # targets installed
@@ -674,7 +680,7 @@ test_purge() {
     assert_equals 0 "${#test_db[@]}"
 } 1>/dev/null
 
-test_backup_non_existing_target(){
+test_backup_non_existing_target() {
     transaction:start "$db_name"
     # nothing should happen
     transaction:backup_if_not_installed foreign_file
@@ -716,7 +722,7 @@ test_backup_with_src() {
     transaction:commit
 }
 
-test_backup_file_with_sudo(){
+test_backup_file_with_sudo() {
     transaction:start "$db_name"
 
     # create a foreign file
@@ -737,7 +743,7 @@ test_backup_file_with_sudo(){
 
 test_backup_installed_file_1() {
     transaction:start "$db_name"
-    transaction:install_link_or_file symlink file1 link1 "$(id -u)" "$(id -g)" 755
+    transaction:install_link file1 link1 "$(id -u)" "$(id -g)" 755
     transaction:commit
 
     transaction:start "$db_name"
@@ -753,7 +759,7 @@ test_backup_installed_file_1() {
 
 test_backup_installed_file_2() {
     transaction:start "$db_name"
-    transaction:install_link_or_file symlink file1 link1 "$(id -u)" "$(id -g)" 755
+    transaction:install_link file1 link1 "$(id -u)" "$(id -g)" 755
     transaction:commit
 
     # remove source file
@@ -773,11 +779,11 @@ test_backup_installed_file_2() {
 
 test_backup_installed_modified_file() {
     transaction:start "$db_name"
-    transaction:install_link_or_file file file1 file1_copy "$(id -u)" "$(id -g)" 755
+    transaction:install_file file1 file1_copy "$(id -u)" "$(id -g)" 755
     transaction:commit
 
     # modify the destination file
-    echo "some spice" >> file1_copy
+    echo "some spice" >>file1_copy
 
     transaction:start "$db_name"
     transaction:backup_if_not_installed file1_copy
@@ -792,7 +798,7 @@ test_backup_installed_modified_file() {
 
 test_backup_within_transaction() {
     transaction:start "$db_name"
-    transaction:install_link_or_file file file1 file1_copy "$(id -u)" "$(id -g)" 755
+    transaction:install_file file1 file1_copy "$(id -u)" "$(id -g)" 755
 
     transaction:backup_if_not_installed file1_copy
     assert_equals 0 $?

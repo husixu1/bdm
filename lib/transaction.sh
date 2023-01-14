@@ -32,7 +32,28 @@ transaction:commit() {
     db:save "$db_file" new_db
 }
 
+## Private util functions ######################################################
+
+transaction:__install_handle_external_changes() {
+    log:warning "$tgt changed externally, skipping ..."
+    record[id]=''
+    transaction:db_add_record new_db record
+    db:remove_record old_db "$old_id"
+}
+
+transaction:__error_src_not_exist() { log:error "$1 does not exist"; }
+transaction:__error_install_once() { log:error "... --> $1 can only be installed once in a transaction."; }
+transaction:__warn_missing() { log:warning "$1 missing, reinstalling ..."; }
+transaction:__warn_already_installed() { log:warning "$1 --> $2 already installed, adding record ..."; }
+transaction:__warn_not_managed() { log:error "$1 is not managed by bdm, please remove it manually"; }
+transaction:__warn_modified_externally() { log:warning "$1 modified externally, skip removing ..."; }
+transaction:__warn_not_installed() { log:warning "$1 --> $2 not installed, skip removing ..."; }
+transaction:__warn_install_no_record() { log:warning "$1 --> $2 is installed but not recorded, uninstalling anyway..."; }
+transaction:__warn_dst_not_exist() { log:warning "$1 does not exist, skip removing ..."; }
+
 ## Install/Uninstall functions #################################################
+
+# FIXME: install_* & remove_*: handle both relative paths and absolute paths
 
 # $1: source file
 # $2: target location
@@ -46,7 +67,7 @@ transaction:install_link() {
     gid="$(id -g "$4")"
 
     if ! [[ -e $src ]]; then
-        log:error "$src does not exist"
+        transaction:__error_src_not_exist "$src"
         return 1
     fi
 
@@ -58,7 +79,7 @@ transaction:install_link() {
     new_records="$(transaction:db_find_records new_db filter_tgt)"
     old_records="$(transaction:db_find_records old_db filter_tgt)"
     if [[ -n "$new_records" ]]; then
-        log:error "... --> $tgt can only be installed once in a transaction."
+        transaction:__error_install_once "$tgt"
         return 1
     fi
 
@@ -84,10 +105,10 @@ transaction:install_link() {
                     unlink "$tgt"
                 fi
             elif [[ -L $tgt || -e $tgt ]]; then
-                log:warning "$tgt changed externally, aborting ..."
+                transaction:__install_handle_external_changes
                 return 1
             else
-                log:warning "$tgt missing, reinstalling ..."
+                transaction:__warn_missing "$tgt"
             fi
 
             # Remove updated old record from old_db.
@@ -98,10 +119,10 @@ transaction:install_link() {
         # if an old record is not fond, install this as a new record
         if [[ -L $tgt && $src -ef $tgt ]]; then
             # if source already installed correctly, simply update db
-            log:warning "$src --> $tgt already installed, adding record ..."
+            transaction:__warn_already_installed "$src" "$tgt"
             skip_install=true
         elif [[ -L $tgt || -e $tgt ]]; then
-            log:error "$tgt is not managed by bdm, please remove it manually"
+            transaction:__warn_not_managed "$tgt"
             return 1
         fi
     fi
@@ -142,7 +163,7 @@ transaction:install_file() {
     perm="$5"
 
     if ! [[ -e $src ]]; then
-        log:error "$src does not exist"
+        transaction:__error_src_not_exist "$src"
         return 1
     fi
 
@@ -152,9 +173,9 @@ transaction:install_file() {
         [[ ${rec[target]} == "$tgt" ]]
     }
     new_records="$(transaction:db_find_records new_db filter_tgt)"
-    old_records="$(transaction:db_find_records old_db filter_old)"
+    old_records="$(transaction:db_find_records old_db filter_tgt)"
     if [[ -n "$new_records" ]]; then
-        log:error "... --> $tgt can only be installed once in a transaction."
+        transaction:__error_install_once "$tgt"
         return 1
     fi
 
@@ -170,7 +191,7 @@ transaction:install_file() {
             local old_hash="${record[hash]}"
             local old_uid="${record[uid]}"
             local old_gid="${record[gid]}"
-            local old_perm="${record[gid]}"
+            local old_perm="${record[permission]}"
 
             if [[ -f "$tgt" &&
                 "$(hash_file "$tgt")" == "$old_hash" &&
@@ -193,10 +214,10 @@ transaction:install_file() {
                     fi
                 fi
             elif [[ -L $tgt || -e $tgt ]]; then
-                log:warning "$tgt changed externally, aborting ..."
+                transaction:__install_handle_external_changes
                 return 1
             else
-                log:warning "$tgt missing, reinstalling ..."
+                transaction:__warn_missing "$tgt"
             fi
 
             # Remove updated old record from old_db.
@@ -210,10 +231,10 @@ transaction:install_file() {
         "$gid" == "$(stat -c%g "$tgt")" &&
         "$uid" == "$(stat -c%u "$tgt")" ]]; then
             # if source already installed correctly, simply update db
-            log:warning "$src --> $tgt already installed, adding record ..."
+            transaction:__warn_already_installed "$src" "$tgt"
             skip_install=true
         elif [[ -L $tgt || -e $tgt ]]; then
-            log:error "$tgt is not managed by bdm"
+            transaction:__warn_not_managed "$tgt"
             return 1
         fi
     fi
@@ -260,7 +281,7 @@ transaction:install_template() {
     new_records="$(transaction:db_find_records new_db filter_tgt)"
     old_records="$(transaction:db_find_records old_db filter_tgt)"
     if [[ -n "$new_records" ]]; then
-        log:error "... --> $tgt can only be installed once in a transaction."
+        transaction:__error_install_once "$tgt"
         return 1
     fi
 
@@ -276,7 +297,7 @@ transaction:install_template() {
             local old_hash="${record[hash]}"
             local old_uid="${record[uid]}"
             local old_gid="${record[gid]}"
-            local old_perm="${record[gid]}"
+            local old_perm="${record[permission]}"
 
             if [[ -f "$tgt" &&
                 "$(hash_file "$tgt")" == "$old_hash" &&
@@ -292,10 +313,9 @@ transaction:install_template() {
                     rm "$tgt"
                 fi
             elif [[ -L $tgt || -e $tgt ]]; then
-                log:warning "$tgt changed externally, aborting ..."
-                return 1
+                transaction:__install_handle_external_changes
             else
-                log:warning "$tgt missing, reinstalling ..."
+                transaction:__warn_missing "$tgt"
             fi
 
             # Remove updated old record from old_db.
@@ -317,10 +337,10 @@ transaction:install_template() {
             "$gid" == "$(stat -c%g "$tgt")" &&
             "$uid" == "$(stat -c%u "$tgt")" ]]; then
             # if source already installed correctly, simply update db
-            log:warning "$src --> $tgt already installed, adding record ..."
+            transaction:__warn_already_installed "$src" "$tgt"
             skip_install=true
         elif [[ -L $tgt || -e $tgt ]]; then
-            log:error "$tgt is not managed by bdm"
+            transaction:__warn_not_managed "$tgt"
             return 1
         fi
     fi
@@ -349,7 +369,7 @@ transaction:install_template() {
         [permission]="$perm"
     )
     transaction:db_add_record new_db record
-    log:info "$src --> $tgt installed"
+    log:info "Template target $tgt installed"
 }
 
 # $1: target location
@@ -370,7 +390,7 @@ transaction:install_directory() {
     new_records="$(transaction:db_find_records new_db filter_tgt)"
     old_records="$(transaction:db_find_records old_db filter_tgt)"
     if [[ -n "$new_records" ]]; then
-        log:error "'$tgt' can only be installed once in a transaction."
+        transaction:__error_install_once "$tgt"
         return 1
     fi
 
@@ -393,7 +413,7 @@ transaction:install_directory() {
                     local remove_asroot=true
                 fi
             else
-                log:info "$old_tgt missing, reinstalling ..."
+                transaction:__warn_missing "$old_tgt"
             fi
             # remove from old database
             db:remove_record old_db "$old_id"
@@ -422,8 +442,6 @@ transaction:install_directory() {
     log:info "${tgt/%\//}/ created"
 }
 
-# TODO: break this as above
-#
 # $1: source file/directory (relative paths will be translated to realpath)
 # $2: target location
 # $3: optional, set to "asroot" if install symlink as root
@@ -434,7 +452,7 @@ transaction:remove_link() {
     src="$(realpath "$1")"
     tgt="$(realpath -ms "$2")"
     if ! [[ -e $src ]]; then
-        log:error "$src does not exist"
+        transaction:__error_src_not_exist "$src"
         return 1
     fi
 
@@ -482,9 +500,9 @@ transaction:remove_link() {
             if [[ -L $old_tgt && $old_tgt -ef $src ]]; then
                 remove_cur_target=true
             elif [[ -L $old_tgt || -e $old_tgt ]]; then
-                log:warning "$old_tgt modified externally, skip removing ..."
+                transaction:__warn_modified_externally "$old_tgt"
             else
-                log:warning "$src --> $old_tgt not installed, skip removing ..."
+                transaction:__warn_not_installed "$src" "$old_tgt"
             fi
 
             if [[ "$record_type" == old ]]; then
@@ -510,18 +528,16 @@ transaction:remove_link() {
         fi
     else
         if [[ -L $tgt && $src -ef $tgt ]]; then
-            log:warning "$src --> $tgt is installed but not recorded, uninstalling anyway..."
+            transaction:__warn_install_no_record "$src" "$tgt"
             __remove_target
         elif [[ -L $tgt || -e $tgt ]]; then
-            log:warning "$tgt is not managed by bdm, skip removing ..."
+            transaction:__warn_not_managed "$tgt"
         else
-            log:warning "$src --> $tgt does not exist, skip removing ..."
+            transaction:__warn_dst_not_exist "$tgt"
         fi
     fi
 
 }
-
-# FIXME: rename all remove_link_or_file
 
 # $1: source file/directory (relative paths will be translated to realpath)
 # $2: target location
@@ -533,7 +549,7 @@ transaction:remove_file() {
     src="$(realpath "$1")"
     tgt="$(realpath -ms "$2")"
     if ! [[ -e $src ]]; then
-        log:error "$src does not exist"
+        transaction:__error_src_not_exist "$src"
         return 1
     fi
 
@@ -581,9 +597,9 @@ transaction:remove_file() {
             if [[ -f $old_tgt && "$(hash_file "$old_tgt")" == "$old_hash" ]]; then
                 remove_cur_target=true
             elif [[ -L $old_tgt || -e $old_tgt ]]; then
-                log:warning "$old_tgt modified externally, skip removing ..."
+                transaction:__warn_modified_externally "$old_tgt"
             else
-                log:warning "$src --> $old_tgt not installed, skip removing ..."
+                transaction:__warn_not_installed "$src" "$old_tgt"
             fi
 
             if [[ "$record_type" == old ]]; then
@@ -608,13 +624,13 @@ transaction:remove_file() {
             done
         fi
     else
-        if [[ -f $old_tgt && "$(hash_file "$old_tgt")" == "$old_hash" ]]; then
-            log:warning "$src --> $tgt is installed but not recorded, removing anyway..."
+        if [[ -f $tgt && "$(hash_file "$tgt")" == "$(hash_file "$src")" ]]; then
+            transaction:__warn_install_no_record "$src" "$tgt"
             __remove_target
         elif [[ -L $tgt || -e $tgt ]]; then
-            log:warning "$tgt is not managed by bdm, skip removing ..."
+            transaction:__warn_not_managed "$tgt"
         else
-            log:warning "$src --> $tgt does not exist, skip removing ..."
+            transaction:__warn_dst_not_exist "$tgt"
         fi
     fi
 }
@@ -670,9 +686,9 @@ transaction:remove_directory() {
         done
     else
         if [[ -d "$tgt" ]]; then
-            log:warning "$tgt is installed but not recorded, uninstalling anyway..."
+            transaction:__warn_install_no_record "$src" "$tgt"
         else
-            log:warning "$tgt does not exist"
+            transaction:__warn_dst_not_exist "$tgt"
             do_rmdir=false
         fi
     fi
@@ -847,7 +863,7 @@ transaction:db_add_record() {
 
     for key in "${!record[@]}"; do
         if [[ -z "${__entries["$key"]}" ]]; then
-            error "$key must exist in record"
+            log:error "$key must exist in record"
             return 1
         fi
     done
