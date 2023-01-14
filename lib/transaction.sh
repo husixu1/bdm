@@ -350,7 +350,7 @@ transaction:install_template() {
         if [[ -z $tmp_file ]]; then
             local tmp_file=""
             tmp_file="$(mktemp)"
-            if ! ("${cmd[@]}" >"$tmp_file"); then
+            if ! ("${cmd[@]}" >|"$tmp_file"); then
                 log:error "Failed executing command: ${cmd[*]}"
                 return 1
             fi
