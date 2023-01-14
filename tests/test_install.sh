@@ -85,9 +85,35 @@ test_install_copy_file() {
         declare -A record=()
         echo "$cmd"
         eval "$cmd"
+        assert_equals "file" "${record[type]}"
         assert_equals "$(realpath file1)" "${record[source]}"
         assert_equals "$(realpath file1_copy)" "${record[target]}"
         assert_equals "$(hash_file file1)" "${record[hash]}"
+        assert_equals 755 "${record[permission]}"
+    done
+} 1>/dev/null
+
+test_install_template() {
+    transaction:start "$db_name"
+    transaction:install_template echo "asdf" -- generated_file "$(id -u)" "$(id -g)" 755
+    transaction:commit
+
+    assert "[ -f generated_file ]"
+    assert_equals "$(cat generated_file)" "asdf"
+    assert "[ $(stat -c "%a" generated_file) -eq 755 ]"
+
+    # record correctly added to db
+    db:load "$STORAGE_DIR/$db_name" test_db
+    assert_equals 1 "${#test_db[@]}"
+
+    # record content is correct
+    for cmd in "${test_db[@]}"; do
+        declare -A record=()
+        echo "$cmd"
+        eval "$cmd"
+        assert_equals "template" "${record[type]}"
+        assert_equals "$(realpath generated_file)" "${record[target]}"
+        assert_equals "$(hash_file generated_file)" "${record[hash]}"
         assert_equals 755 "${record[permission]}"
     done
 } 1>/dev/null
@@ -178,6 +204,32 @@ test_install_file_twice_across_transaction() {
     # file remains the same
     assert "[ -f file1_copy ]"
     assert "[ -z '$(diff file1_copy file1)' ]"
+
+    # db is not changed
+    db:load "$STORAGE_DIR/$db_name" test_db
+    assert_equals 1 "${#test_db[@]}"
+} 1>/dev/null
+
+# if content of source file changed, it should be correctly propagated to
+# destination file
+test_install_template_twice_across_transaction() {
+    transaction:start "$db_name"
+    transaction:install_template echo "asdf" -- generated_file "$(id -u)" "$(id -g)" 755
+    transaction:commit
+
+    # file correctly installed
+    assert "[ -f generated_file ]"
+    assert_equals "$(cat generated_file)" "asdf"
+
+    # change content and install again
+    echo "some spice" >>file1
+    transaction:start "$db_name"
+    transaction:install_template echo "fdsa" -- generated_file "$(id -u)" "$(id -g)" 755
+    transaction:commit
+
+    # file remains the same
+    assert "[ -f generated_file ]"
+    assert_equals "$(cat generated_file)" "fdsa"
 
     # db is not changed
     db:load "$STORAGE_DIR/$db_name" test_db
