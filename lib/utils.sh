@@ -4,6 +4,15 @@ declare __DEFINED_UTILS_SH=1
 
 # Dotfiles Related #############################################################
 ################################################################################
+
+# $1: path to the file
+# print: file hash
+hash_file() {
+    local md5
+    read -r md5 _ <<<"$(md5sum "$1")"
+    echo "${md5[0]}"
+}
+
 # find the directory of the dotfile
 # $1: name of the dotfile
 # print: absolute path to the dotfile dir

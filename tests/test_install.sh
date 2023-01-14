@@ -87,7 +87,7 @@ test_install_copy_file() {
         eval "$cmd"
         assert_equals "$(realpath file1)" "${record[source]}"
         assert_equals "$(realpath file1_copy)" "${record[target]}"
-        assert_equals "$(transaction:hash_file file1)" "${record[hash]}"
+        assert_equals "$(hash_file file1)" "${record[hash]}"
         assert_equals 755 "${record[permission]}"
     done
 } 1>/dev/null
@@ -653,7 +653,7 @@ test_purge() {
     # targets installed
     assert "[[ -L dir1/link1 && dir1/link1 -ef file1 ]]"
     assert "[ -f dir1/file2 ]"
-    assert_equals "$(transaction:hash_file dir1/file2)" "$(transaction:hash_file file2)"
+    assert_equals "$(hash_file dir1/file2)" "$(hash_file file2)"
     assert "[ -d dir1 ]"
 
     # record correctly added to db
