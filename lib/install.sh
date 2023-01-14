@@ -443,6 +443,7 @@ install:purge_leftovers() {
     mapfile -t record_cmds <<<"$(db:all_values old_db)"
     if [[ -z ${record_cmds[*]} ]]; then return 0; fi
 
+    local -a directories_to_purge=()
     for record_cmd in "${record_cmds[@]}"; do
         eval "$record_cmd"
         local source="${record[source]}"
@@ -450,14 +451,8 @@ install:purge_leftovers() {
         local hash="${record[hash]}"
         local uid="${record[uid]}"
 
-        # TODO: purge directory at last,
         if [[ $hash == "directory" ]]; then
-            if [[ "$uid" == "$(id -u)" ]]; then
-                rmdir --ignore-fail-on-non-empty -p "$target"
-            else
-                sudo rmdir --ignore-fail-on-non-empty -p "$target"
-            fi
-            log:info "${target/%\//}/ removed"
+            directories_to_purge+=("$target")
         else
             if [[ "$uid" == "$(id -u)" ]]; then
                 identity="asuser"
@@ -473,6 +468,17 @@ install:purge_leftovers() {
             install:remove_link_or_file "$install_type" "$source" "$target" "$identity" "skiprec"
         fi
     done
+
+    # purge directory at last so that they can be emptied first
+    for target in "${directories_to_purge[@]}"; do
+        if [[ "$uid" == "$(id -u)" ]]; then
+            rmdir --ignore-fail-on-non-empty -p "$target"
+        else
+            sudo rmdir --ignore-fail-on-non-empty -p "$target"
+        fi
+        log:info "${target/%\//}/ removed"
+    done
+
     db:purge old_db
 }
 
