@@ -232,10 +232,9 @@ main() {
             esac
             shift
         done
-        bdm:search "$@"
+        bdm:search "${@:-all}"
         ;;
     l*)
-        # TODO: list all packages and their status by default
         # list packages
         local -A list_options=(
             [files]=false
@@ -254,13 +253,11 @@ main() {
             shift
         done
         # list only installed packages
-        bdm:list "$@"
+        bdm:list "${@:-all}"
         ;;
-    c*)
-        # TODO: cd into package dir
-        ;;
-    e*)
-        # TODO: edit corresponding source files
+    e*) bdm:edit "$@" ;;
+    d*)
+        # TODO: diff (current status)
         ;;
     a*)
         # TODO: add file or dict to existing package
@@ -539,12 +536,14 @@ bdm:list() {
             for rec in "${tmp_db[@]}"; do
                 local -A record=()
                 eval "$rec"
-                if [[ "${record[hash]}" == "directory" ]]; then
+                if [[ "${record[type]}" == "dir" ]]; then
                     echo "  Dir:  ${record[target]}"
-                elif [[ "${record[hash]}" == "symlink" ]]; then
+                elif [[ "${record[type]}" == "link" ]]; then
                     echo "  Link: ${record[source]} --> ${record[target]}"
-                else
+                elif [[ "${record[type]}" == "file" ]]; then
                     echo "  File: ${record[source]} --> ${record[target]}"
+                elif [[ "${record[type]}" == "template" ]]; then
+                    echo "  Template: ... -> ${record[target]}"
                 fi
             done
             echo
@@ -552,45 +551,70 @@ bdm:list() {
     done
 }
 
-# $@: list of dotfiles or tags. 'all' or 't:all' for every valid dotfiles
-# print: list of valid dotfiles, one per line
-filter_valid_dotfiles() {
-    local -a items=("$@")
-    [[ $# -eq 1 && ($1 == "all" || $1 == "t:all") ]] && {
-        items=()
-        for dir in "${dotfile_dirs[@]}"; do
-            if [[ -d "$dir" ]]; then
-                mapfile -t list < <(ls "$dir")
-                items+=("${list[@]}")
-            else
-                log:warning "dotfiles dir '$dir' does not exist"
-            fi
-        done
-    }
+bdm:edit() {
+    local tgt="$1"
+    if [[ -z "$tgt" ]]; then
+        log:error "Please specify a file to edit"
+        return 1
+    fi
 
-    # filter out invalid dotfiles and tags
-    local -a valid_dotfiles=()
-    local -a tags=()
-    for item in "${items[@]}"; do
-        if [[ "$item" =~ ^t: ]]; then
-            tags+=("${item#t:}")
-        else
-            if find_dotfile_dir "$item" >/dev/null; then
-                valid_dotfiles+=("$item")
-            else
-                tags+=("$item")
-            fi
-        fi
+    local -a dotfiles
+    local -A dotfiles_set
+    mapfile -t dotfiles < <(filter_valid_dotfiles "$@")
+    for dotfile in "${dotfiles[@]}"; do
+        dotfiles_set["$dotfile"]=1
     done
 
-    local -a extra_dotfiles=()
-    mapfile -t extra_dotfiles <<<"$(cache:tags_to_dotfiles "${tags[@]}")"
-    [[ -n "${extra_dotfiles[*]}" ]] && valid_dotfiles+=("${extra_dotfiles[@]}")
+    # Find dst file in installed dotfiles
+    local dotfile_name
+    local -a installed_dotfiles
+    for db_file in "$STORAGE_DIR"/*.db; do
+        if [[ ! -f "$db_file" ]]; then
+            continue
+        fi
 
-    # return
-    for dotfile in "${valid_dotfiles[@]}"; do
-        echo "$dotfile"
-    done | sort -u
+        dotfile_name="$(basename "${db_file%.db}")"
+        local -gA tmp_db=()
+        db:load "$db_file" tmp_db
+        if [[ "${#tmp_db[@]}" -eq 0 || -z "${dotfiles_set["$dotfile_name"]}" ]]; then
+            continue
+        fi
+
+        for rec in "${tmp_db[@]}"; do
+            local -A record=()
+            eval "$rec"
+            if [[ ! $(realpath -ms ${record[dst]}) -ef "$tgt" ]]; then
+                continue
+            fi
+
+            if [[ "${record[type]}" == "dir" ]]; then
+                local bootstrap_path
+                bootstrap_path="$(find_bootstrap_sh "$dotfile_name")" || return $?
+                bdm:__edit_file "$bootstrap_path"
+            elif [[ "${record[type]}" == "link" ]]; then
+                bdm:__edit_file ${record[source]}
+            elif [[ "${record[type]}" == "file" ]]; then
+                bdm:__edit_file "${record[source]}"
+            elif [[ "${record[type]}" == "template" ]]; then
+                read -r cmd _ <<<"${record[src]}"
+                local dotfile_dir
+                dotfile_dir="$(find_dotfile_dir "$dotfile_name")" || return $?
+
+                # Test whether the first component of tempalte cmd is a file inside the src dir.
+                # If is, then we open for edit, otherwise we don't.
+                if [[ $(realpath -m "$cmd") == $(realpath "$dotfile_dir")* ]]; then
+                    bdm:__edit_file "$cmd"
+                else
+                    local bootstrap_path
+                    bootstrap_path="$(find_bootstrap_sh "$dotfile_name")" || return $?
+                    bdm:__edit_file "$bootstrap_path"
+                fi
+            fi
+            return 0
+        done
+    done
+    log:error "Cannot find corresponding source file of $tgt"
+    return 1
 }
 
 bdm:new() {
@@ -654,13 +678,58 @@ bdm:new() {
         DEBIAN="$([[ ${new_options[distros]} == :debian: ]] && echo true)" \
         TERMUX="$([[ ${new_options[distros]} == :termux: ]] && echo true)" \
         source "$BDM_LIBDIR/templates/gen_bootstrap.sh" >"$install_dir/$1/bootstrap.sh"
+
+    bdm:__edit_file "$install_dir/$1/bootstrap.sh"
+}
+
+# $1: file to edit
+bdm:__edit_file() {
     if command -v "$EDITOR" >/dev/null 2>&1; then
-        pushd "$install_dir/$1" >/dev/null
-        $EDITOR "bootstrap.sh"
-        popd
+        $EDITOR "$1"
     else
-        log:info "\$EDITOR not set, template copied to $install_dir/$1"
+        log:info "\$EDITOR not set, please edit $1 manually"
     fi
+}
+
+# $@: list of dotfiles or tags. 'all' or 't:all' for every valid dotfiles
+# print: list of valid dotfiles, one per line
+filter_valid_dotfiles() {
+    local -a items=("$@")
+    [[ $# -eq 1 && ($1 == "all" || $1 == "t:all") ]] && {
+        items=()
+        for dir in "${dotfile_dirs[@]}"; do
+            if [[ -d "$dir" ]]; then
+                mapfile -t list < <(ls "$dir")
+                items+=("${list[@]}")
+            else
+                log:warning "dotfiles dir '$dir' does not exist"
+            fi
+        done
+    }
+
+    # filter out invalid dotfiles and tags
+    local -a valid_dotfiles=()
+    local -a tags=()
+    for item in "${items[@]}"; do
+        if [[ "$item" =~ ^t: ]]; then
+            tags+=("${item#t:}")
+        else
+            if find_dotfile_dir "$item" >/dev/null; then
+                valid_dotfiles+=("$item")
+            else
+                tags+=("$item")
+            fi
+        fi
+    done
+
+    local -a extra_dotfiles=()
+    mapfile -t extra_dotfiles <<<"$(cache:tags_to_dotfiles "${tags[@]}")"
+    [[ -n "${extra_dotfiles[*]}" ]] && valid_dotfiles+=("${extra_dotfiles[@]}")
+
+    # return
+    for dotfile in "${valid_dotfiles[@]}"; do
+        echo "$dotfile"
+    done | sort -u
 }
 
 # from https://stackoverflow.com/questions/3338030/multiple-bash-traps-for-the-same-signal#answer-7287873
