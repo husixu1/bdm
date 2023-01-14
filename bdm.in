@@ -196,7 +196,7 @@ main() {
         ${install_options[usermode]} && export ISROOT=false
         bdm:install "$@"
         ;;
-    u*)
+    r*)
         # Uninstall a package
         while [[ $1 =~ $_OPTION_PATTERN ]]; do
             case $1 in
@@ -207,7 +207,10 @@ main() {
             esac
             shift
         done
-        bdm:uninstall "$@"
+        bdm:remove "$@"
+        ;;
+    u*)
+        # Update a installed package
         ;;
     s*)
         # search packages
@@ -238,12 +241,16 @@ main() {
         # list packages
         local -A list_options=(
             [files]=false
+            [diff_only]=false
         )
 
         while [[ $1 =~ $_OPTION_PATTERN ]]; do
             case $1 in
             '-f' | '--files')
                 list_options['files']=true
+                ;;
+            '-d' | '--diff-only')
+                list_options['diff']=true
                 ;;
             *)
                 log:error "Option $1 unrecognized"
@@ -255,17 +262,12 @@ main() {
         # list only installed packages
         bdm:list "${@:-all}"
         ;;
-    e*) bdm:edit "$@" ;;
-    d*)
-        # TODO: diff (current status)
+    e*)
+        bdm:edit "$@"
         ;;
     a*)
         # TODO: add file or dict to existing package
         bdm:add "$@"
-        ;;
-    r*)
-        # TODO: rename
-        bdm:rename "$@"
         ;;
     n*)
         # new package
@@ -438,7 +440,7 @@ bdm:install() {
     done
 }
 
-bdm:uninstall() {
+bdm:remove() {
     # dotfiles to uninstall
     local -a dotfiles=()
 
@@ -469,6 +471,10 @@ bdm:uninstall() {
             return 1
         }
     done
+}
+
+bdm:update() {
+    : # TODO
 }
 
 bdm:search() {
@@ -513,22 +519,21 @@ bdm:list() {
         dotfiles_set["$dotfile"]=1
     done
 
-    # installed dotfiles
+    # list all entries of installed dotfiles
     local dotfile_name
-    local -a installed_dotfiles
     for db_file in "$STORAGE_DIR"/*.db; do
-        if [[ -f "$db_file" ]]; then
-            dotfile_name="$(basename "${db_file%.db}")"
-            local -gA tmp_db=()
-            db:load "$db_file" tmp_db
-            if [[ "${#tmp_db[@]}" -gt 0 && -n "${dotfiles_set["$dotfile_name"]}" ]]; then
-                installed_dotfiles+=("$dotfile_name")
-            fi
+        if [[ ! -f "$db_file" ]]; then
+            continue
         fi
-    done
 
-    # list all entries
-    for dotfile in "${installed_dotfiles[@]}"; do
+        dotfile_name="$(basename "${db_file%.db}")"
+        local -gA tmp_db=()
+        db:load "$db_file" tmp_db
+        if [[ "${#tmp_db[@]}" -eq 0 || -z "${dotfiles_set["$dotfile_name"]}" ]]; then
+            continue
+        fi
+
+        # FIXME: not output this line when diff-only && all_good
         echo -e "\033[1m$dotfile\033[0m"
         if "${list_options[files]}"; then
             local -gA tmp_db=()
@@ -536,15 +541,62 @@ bdm:list() {
             for rec in "${tmp_db[@]}"; do
                 local -A record=()
                 eval "$rec"
+                local status="   Good✔   " install_type="" src=""
                 if [[ "${record[type]}" == "dir" ]]; then
-                    echo "  Dir:  ${record[target]}"
-                elif [[ "${record[type]}" == "link" ]]; then
-                    echo "  Link: ${record[source]} --> ${record[target]}"
-                elif [[ "${record[type]}" == "file" ]]; then
-                    echo "  File: ${record[source]} --> ${record[target]}"
-                elif [[ "${record[type]}" == "template" ]]; then
-                    echo "  Template: ... -> ${record[target]}"
+                    install_type="Dir  "
+                    if [[ ! -d ${record[target]} ]]; then
+                        status="Tgt Missing"
+                    fi
+                elif [[ "${record[install_type]}" == "link" ]]; then
+                    install_type="Link "
+                    src="${record[source]}"
+                    if [[ ! -e ${record[source]} ]]; then
+                        status="Src Missing"
+                    elif [[ ! -e ${record[target]} ]]; then
+                        status="Tgt Missing"
+                    elif [[ ! ${record[source]} -ef ${record[target]} ]]; then
+                        status="Link Broken"
+                    elif [[ "$(hash_file ${record[source]})" != "${record[hash]}" ]]; then
+                        status="Src Updated"
+                    fi
+                elif [[ "${record[install_type]}" == "file" ]]; then
+                    install_type="File "
+                    src="${record[source]}"
+                    if [[ ! -e ${record[source]} ]]; then
+                        status="Src Missing"
+                    elif [[ ! -e ${record[target]} ]]; then
+                        status="Tgt Missing"
+                    elif [[ "$(hash_file ${record[source]})" != "${record[hash]}" ]]; then
+                        status="Src Updated"
+                    elif [[ "$(hash_file ${record[target]})" != "${record[hash]}" ]]; then
+                        status="Tgt Changed"
+                    elif [[ "$(stat -c%u "${record[target]}")" != "${record[uid]}" ]]; then
+                        status="Uid Changed"
+                    elif [[ "$(stat -c%g "${record[target]}")" != "${record[gid]}" ]]; then
+                        status="Gid Changed"
+                    elif [[ "$(stat -c%a "${record[target]}")" != "${record[permission]}" ]]; then
+                        status="Perm Broken"
+                    fi
+                elif [[ "${record[install_type]}" == "template" ]]; then
+                    install_type="Templ"
+                    echo "  Template: ... --> ${record[target]}"
+                    if [[ ! -e ${record[target]} ]]; then
+                        status="Tgt Missing"
+                    elif [[ "$(hash_file ${record[target]})" != "${record[hash]}" ]]; then
+                        status="Tgt Changed"
+                    elif [[ "$(stat -c%u "${record[target]}")" != "${record[uid]}" ]]; then
+                        status="Uid Changed"
+                    elif [[ "$(stat -c%g "${record[target]}")" != "${record[gid]}" ]]; then
+                        status="Gid Changed"
+                    elif [[ "$(stat -c%a "${record[target]}")" != "${record[permission]}" ]]; then
+                        status="Perm Broken"
+                    fi
                 fi
+
+                if "${list_options[diff_only]}" && [[ "$status" == "Good" ]]; then
+                    continue
+                fi
+                echo "  [$status] $install_type: $src${src:+ --> }${record[target]}"
             done
             echo
         fi

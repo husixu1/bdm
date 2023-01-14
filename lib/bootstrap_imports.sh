@@ -27,6 +27,17 @@ CopyAsRoot() { transaction:install_file "$1" "$2" "$(id -u root)" "$(id -g root)
 # $3: user
 CopyAsUser() { transaction:install_file "$1" "$2" "$(id -u "$3")" "$(id -g "$3")" 644; }
 
+# $@: <cmd> [args...] --
+# $@+2: target location
+Template() { transaction:install_template "$@" "$(id -u)" "$(id -g)" 644; }
+# $@: <cmd> [args...] --
+# $@+2: target location
+TemplateAsRoot() { transaction:install_template "$@" "$(id -u root)" "$(id -g root)" 644; }
+# $@: <cmd> [args...] --
+# $@+2: target location
+# $3: user
+TemplateAsUser() { transaction:install_template "$@" "$(id -u "$2")" "$(id -g "$2")" 644; }
+
 # $1: target location
 NewDir() { transaction:install_directory "$1" "$(id -u)" "$(id -g)" 755; }
 # $1: target location

@@ -426,7 +426,7 @@ test_uninstall() {
     assert "[ -f $root_dir/dst/dir1/copy2 ]"
     assert "[ -z $(diff "$root_dir/dst/dir1/copy2" "$root_dir/dotfiles/test/file2") ]"
 
-    bdm uninstall test
+    bdm remove test
     assert_equals 0 $?
 
     # verify dotfiles are removed
