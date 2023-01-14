@@ -92,10 +92,10 @@ transaction:install_link() {
             eval "$record_cmd"
 
             local old_id="${record[id]}"
-            local old_hash="${record[hash]}"
+            local old_type="${record[type]}"
             local old_uid="${record[uid]}"
 
-            if [[ "$old_hash" == "symlink" && -L "$tgt" && $tgt -ef $src ]]; then
+            if [[ "$old_type" == "link" && -L "$tgt" && $tgt -ef $src ]]; then
                 # if old target is still managed by bdm, skip processing
                 skip_install=true
             elif [[ -L $tgt && $(realpath -ms "$tgt") == "$tgt" ]]; then
@@ -141,9 +141,9 @@ transaction:install_link() {
     fi
 
     local -A record=(
-        [id]="" [source]="$src" [target]="$tgt"
-        [uid]="$uid" [gid]="$gid" [hash]="symlink"
-        [permission]="none" # permission of symlink is not used
+        [id]="" [type]="link" [source]="$src" [target]="$tgt"
+        [uid]="$uid" [gid]="$gid" [hash]="$(hash_file "$tgt")"
+        [permission]="" # permission of symlink is not used
     )
     transaction:db_add_record new_db record
     log:info "Link $src --> $tgt installed"
@@ -248,7 +248,7 @@ transaction:install_file() {
         fi
     fi
     local -A record=(
-        [id]="" [source]="$src" [target]="$tgt"
+        [id]="" [type]="file" [source]="$src" [target]="$tgt"
         [uid]="$uid" [gid]="$gid" [hash]="$(hash_file "$tgt")"
         [permission]="$perm"
     )
@@ -364,7 +364,7 @@ transaction:install_template() {
         rm "$tmp_file"
     fi
     local -A record=(
-        [id]="" [source]="${cmd[*]}" [target]="$tgt"
+        [id]="" [type]="template" [source]="${cmd[*]}" [target]="$tgt"
         [uid]="$uid" [gid]="$gid" [hash]="$(hash_file "$tgt")"
         [permission]="$perm"
     )
@@ -385,7 +385,7 @@ transaction:install_directory() {
 
     filter_tgt() {
         local -n rec="$1"
-        [[ ${rec[target]} == "$tgt" && ${rec[hash]} == "directory" ]]
+        [[ ${rec[target]} == "$tgt" && ${rec[type]} == "dir" ]]
     }
     new_records="$(transaction:db_find_records new_db filter_tgt)"
     old_records="$(transaction:db_find_records old_db filter_tgt)"
@@ -435,7 +435,7 @@ transaction:install_directory() {
         sudo install -m "$perm" -o "$uid" -g "$gid" -d "$tgt"
     fi
     local -A record=(
-        [id]="" [source]="" [target]="$tgt" [hash]="directory"
+        [id]="" [type]="dir" [source]="" [target]="$tgt" [hash]=""
         [uid]="$uid" [gid]="$gid" [permission]="$perm"
     )
     transaction:db_add_record new_db record
@@ -444,7 +444,7 @@ transaction:install_directory() {
 
 # $1: source file/directory (relative paths will be translated to realpath)
 # $2: target location
-# $3: optional, set to "asroot" if install symlink as root
+# $3: optional, set to "asroot" if remove symlink as root
 # $4: optional, set to "skiprec" to skip removing db record
 # return: 0|1: caller should return this value, 2: caller should continue
 transaction:remove_link() {
@@ -559,7 +559,7 @@ transaction:remove_file() {
     fi
 
     __remove_target() {
-        # Remove target symlink
+        # Remove target
         if $require_root; then
             sudo rm "$tgt"
         else
@@ -642,7 +642,7 @@ transaction:remove_directory() {
     tgt="$(realpath -ms "$1")"
     filter() {
         local -n rec="$1"
-        [[ ${rec[target]} == "$tgt" && ${rec[hash]} == "directory" ]]
+        [[ ${rec[target]} == "$tgt" && ${rec[type]} == "dir" ]]
     }
     old_records="$(transaction:db_find_records old_db filter)"
     new_records="$(transaction:db_find_records new_db filter)"
@@ -714,10 +714,11 @@ transaction:purge_leftovers() {
         eval "$record_cmd"
         local source="${record[source]}"
         local target="${record[target]}"
+        local type="${record[type]}"
         local hash="${record[hash]}"
         local uid="${record[uid]}"
 
-        if [[ $hash == "directory" ]]; then
+        if [[ $type == "dir" ]]; then
             directories_to_purge+=("$target")
         else
             if [[ "$uid" == "$(id -u)" ]]; then
@@ -726,7 +727,7 @@ transaction:purge_leftovers() {
                 identity="asroot"
             fi
 
-            if [[ "$hash" == "symlink" ]]; then
+            if [[ "$type" == "link" ]]; then
                 transaction:remove_link "$source" "$target" "$identity" "skiprec"
             else
                 transaction:remove_file "$source" "$target" "$identity" "skiprec"
@@ -830,6 +831,7 @@ transaction:backup_if_not_installed() {
 
 readonly -A __entries=(
     ["id"]=1         # a unique id to identify this record
+    ["type"]=1       # type of the installation (dir|link|file|template)
     ["source"]=1     # absolute resolved source path
     ["target"]=1     # absolut resolved destination path
     ["hash"]=1       # file hash
@@ -871,7 +873,7 @@ transaction:db_add_record() {
     if [[ -z "${record[id]}" ]]; then
         local max_id
         max_id=$(db:all_keys "$1" | sort -n | tail -n 1)
-        max_id=${max_id:0}
+        max_id=${max_id:-0}
         record[id]="$((max_id + 1))"
     fi
 

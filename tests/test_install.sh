@@ -61,7 +61,7 @@ test_install_link_file() {
         eval "$cmd"
         assert_equals "$(realpath file1)" "${record[source]}"
         assert_equals "$(realpath -s link1)" "${record[target]}"
-        assert_equals "symlink" "${record[hash]}"
+        assert_equals "link" "${record[type]}"
     done
 } 1>/dev/null
 
@@ -143,9 +143,6 @@ test_install_link_twice_across_transaction() {
     db:load "$STORAGE_DIR/$db_name" test_db
     assert_equals 1 "${#test_db[@]}"
 
-    value_arr=("${test_db[@]}")
-    old_rec="${value_arr[0]}"
-
     # change content and install again
     echo "some spice" >>file1
     transaction:start "$db_name"
@@ -159,10 +156,6 @@ test_install_link_twice_across_transaction() {
     # db is not changed
     db:load "$STORAGE_DIR/$db_name" test_db
     assert_equals 1 "${#test_db[@]}"
-
-    value_arr=("${test_db[@]}")
-    new_rec="${value_arr[0]}"
-    assert_equals "$old_rec" "$new_rec"
 } 1>/dev/null
 
 # if content of source file changed, it should be correctly propagated to
@@ -362,7 +355,8 @@ test_install_directory() {
         eval "$cmd"
         assert_equals "" "${record[source]}"
         assert_equals "$(realpath dir1)" "${record[target]}"
-        assert_equals "directory" "${record[hash]}"
+        assert_equals "dir" "${record[type]}"
+        assert_equals "" "${record[hash]}"
         assert_equals 755 "${record[permission]}"
     done
 } 1>/dev/null
