@@ -56,7 +56,7 @@ db:get_record() {
 # $2: key
 # $3: value
 db:add_record() {
-    eval "$1[\"$2\"]=\"$3\""
+    eval "$1[\"$2\"]='$3'"
 }
 
 # $1: db
