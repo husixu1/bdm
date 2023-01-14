@@ -11,27 +11,33 @@ source "$(dirname "${BASH_SOURCE[0]}")"/utils.sh
 # Before executing the `install*/purge/clean` commands, `transaction_start`
 # should be called to properly clean the residue of last installlation.
 #
-# When all installaAtion is done, `transaction_commit` should be executed to
+# When all install Ations are done, `transaction_commit` should be executed to
 # save the entries to $STORAGE_DIR/<bootstrap-dir-name> file
 
 # $1: dotfile directory
 declare db_file
 install:transaction_start() {
     db_file="$STORAGE_DIR/$(basename "$1")"
-    db:load /dev/null tmp_db
+    db:load /dev/null new_db
     if [[ -f $db_file ]]; then
-        db:load "$db_file" db
+        db:load "$db_file" old_db
     else
-        db:load /dev/null db
+        db:load /dev/null old_db
     fi
 }
 
 # $1: commit current db
 install:transaction_commit() {
-    db:save "$db_file" tmp_db
+    db:save "$db_file" new_db
 }
 
 ## Install/Uninstall functions #################################################
+
+# TODO:
+#   1. separate install_link and install_file. They follow different logic.
+#       Focus on install_file. install_link is not encouraged since it scrambles
+#       git status and deprives the user's opportunity to inspect changes before
+#       update. We should manage every file with copy/template instead of link
 
 # $1: installation type ('symlink' for soft linking, 'file' for file copy)
 # $2: source file
@@ -40,7 +46,7 @@ install:transaction_commit() {
 # $5: gid
 # $6: permission
 # return: 0|1: caller should return this value, 2: caller should continue
-install:link_or_file() {
+install:install_link_or_file() {
     local src tgt uid gid perm old_records
     install_type="$1"
     src="$(realpath "$2")"
@@ -61,7 +67,7 @@ install:link_or_file() {
                 [uid]="$uid" [gid]="$gid" [hash]="symlink"
                 [permission]="$perm"
             )
-            install:db_add_record tmp_db record
+            install:db_add_record new_db record
         }
     elif [[ $install_type == "file" ]]; then
         __add_new_record() {
@@ -70,7 +76,7 @@ install:link_or_file() {
                 [uid]="$uid" [gid]="$gid" [hash]="$(install:hash_file "$tgt")"
                 [permission]="$perm"
             )
-            install:db_add_record tmp_db record
+            install:db_add_record new_db record
         }
     else
         log:error "Unknown installation type '$install_type'"
@@ -82,7 +88,7 @@ install:link_or_file() {
         local -n rec="$1"
         [[ ${rec[target]} == "$tgt" ]]
     }
-    new_records="$(install:db_find_records tmp_db filter_new)"
+    new_records="$(install:db_find_records new_db filter_new)"
     if [[ -n "$new_records" ]]; then
         log:error "... --> $tgt can only be installed once in a transaction."
         return 1
@@ -92,7 +98,7 @@ install:link_or_file() {
         local -n rec="$1"
         [[ ${rec[source]} == "$src" && ${rec[target]} == "$tgt" ]]
     }
-    old_records="$(install:db_find_records db filter_old)"
+    old_records="$(install:db_find_records old_db filter_old)"
 
     # if old record with same source and target exists, update the old target
     if [[ -n "$old_records" ]]; then
@@ -106,9 +112,9 @@ install:link_or_file() {
             local old_hash="${record[hash]}"
             local old_uid="${record[uid]}"
 
-            if [[ ("$old_hash" == "symlink" && -L "$old_tgt" && \
-                $old_tgt -ef $src) || (\
-                "$old_hash" != "file" && -f "$old_tgt" && \
+            if [[ ("$old_hash" == "symlink" && -L "$old_tgt" &&
+                $old_tgt -ef $src) || (
+                "$old_hash" != "file" && -f "$old_tgt" &&
                 "$(install:hash_file "$old_tgt")" == "$old_hash") ]]; then
 
                 # if old target is still managed by bdm, update directly.
@@ -134,9 +140,9 @@ install:link_or_file() {
                 log:warning "$old_tgt missing, reinstalling ..."
             fi
 
-            # Remove updated old record from old db.
-            # Anything remains in old db will be removed in `transaction_commit`
-            db:remove_record db "$old_id"
+            # Remove updated old record from old_db.
+            # Anything remains in old_db will be removed before transaction ends
+            db:remove_record old_db "$old_id"
         done
 
         # remove the old target at last to avoid removing multiple times
@@ -150,8 +156,8 @@ install:link_or_file() {
         fi
     else
         # if an old record is not fond, install this as a new record
-        if [[ ("$install_type" == "symlink" && -L $tgt && $src -ef $tgt) || (\
-            "$install_type" == "file" && -e $tgt && \
+        if [[ ("$install_type" == "symlink" && -L $tgt && $src -ef $tgt) || (
+            "$install_type" == "file" && -e $tgt &&
             "$(install:hash_file "$tgt")" == "$(install:hash_file "$src")") ]]; then
 
             # if source already installed correctly, simply update db
@@ -202,8 +208,8 @@ install:directory() {
         local -n rec="$1"
         [[ ${rec[target]} == "$tgt" && ${rec[hash]} == "directory" ]]
     }
-    new_records="$(install:db_find_records tmp_db filter)"
-    old_records="$(install:db_find_records db filter)"
+    new_records="$(install:db_find_records new_db filter)"
+    old_records="$(install:db_find_records old_db filter)"
     if [[ -n "$new_records" ]]; then
         log:error "'$tgt' can only be installed once in a transaction."
         return 1
@@ -231,7 +237,7 @@ install:directory() {
                 log:info "$old_tgt missing, reinstalling ..."
             fi
             # remove from old database
-            db:remove_record db "$old_id"
+            db:remove_record old_db "$old_id"
         done
 
         if $remove_old_target; then
@@ -253,7 +259,7 @@ install:directory() {
         [id]="" [source]="" [target]="$tgt" [hash]="directory"
         [uid]="$uid" [gid]="$gid" [permission]="$perm"
     )
-    install:db_add_record tmp_db record
+    install:db_add_record new_db record
     log:info "${tgt/%\//}/ created"
 }
 
@@ -298,8 +304,8 @@ install:remove_link_or_file() {
         local -n rec="$1"
         [[ ${rec[source]} == "$src" && ${rec[target]} == "$tgt" ]]
     }
-    old_records="$(install:db_find_records db filter)"
-    new_records="$(install:db_find_records tmp_db filter)"
+    old_records="$(install:db_find_records old_db filter)"
+    new_records="$(install:db_find_records new_db filter)"
     if [[ -n "$old_records" || -n "$new_records" ]]; then
         local -a old_record_cmds=() new_record_cmds=()
         local -a old_records_to_remove=() new_records_to_remove=()
@@ -320,8 +326,8 @@ install:remove_link_or_file() {
             eval "$record_cmd"
             local old_tgt="${record["target"]}"
             local old_hash="${record["hash"]}"
-            if [[ ("$install_type" == "symlink" && -L $old_tgt && $old_tgt -ef $src) || (\
-                "$install_type" == "file" && -f $old_tgt && \
+            if [[ ("$install_type" == "symlink" && -L $old_tgt && $old_tgt -ef $src) || (
+                "$install_type" == "file" && -f $old_tgt &&
                 "$(install:hash_file "$old_tgt")" == "$old_hash") ]]; then
                 remove_cur_target=true
             elif [[ -L $old_tgt || -e $old_tgt ]]; then
@@ -345,15 +351,14 @@ install:remove_link_or_file() {
 
         if [[ $5 != "skiprec" ]]; then
             for id in "${old_records_to_remove[@]}"; do
-                db:remove_record db "$id"
+                db:remove_record old_db "$id"
             done
             for id in "${new_records_to_remove[@]}"; do
-                db:remove_record tmp_db "$id"
+                db:remove_record new_db "$id"
             done
         fi
     else
-        if [[ ("$install_type" == "symlink" && -L $tgt && $src -ef $tgt) || (-f \
-            $tgt && $(install:hash_file "$src") == $(install:hash_file "$tgt")) ]]; then
+        if [[ ("$install_type" == "symlink" && -L $tgt && $src -ef $tgt) || (-f $tgt && $(install:hash_file "$src") == $(install:hash_file "$tgt")) ]]; then
             log:warning "$src --> $tgt is installed but not recorded, uninstalling anyway..."
             __remove_target
         elif [[ -L $tgt || -e $tgt ]]; then
@@ -373,8 +378,8 @@ install:remove_directory() {
         local -n rec="$1"
         [[ ${rec[target]} == "$tgt" && ${rec[hash]} == "directory" ]]
     }
-    old_records="$(install:db_find_records db filter)"
-    new_records="$(install:db_find_records tmp_db filter)"
+    old_records="$(install:db_find_records old_db filter)"
+    new_records="$(install:db_find_records new_db filter)"
 
     local do_rmdir=true
     if [[ -n "$old_records" || -n "$new_records" ]]; then
@@ -408,10 +413,10 @@ install:remove_directory() {
         done
 
         for id in "${old_records_to_remove[@]}"; do
-            db:remove_record db "$id"
+            db:remove_record old_db "$id"
         done
         for id in "${new_records_to_remove[@]}"; do
-            db:remove_record tmp_db "$id"
+            db:remove_record new_db "$id"
         done
     else
         if [[ -d "$tgt" ]]; then
@@ -432,69 +437,10 @@ install:remove_directory() {
     log:info "${1/%\//}/ removed"
 }
 
-# clean entries in current db that does not have corresponding `source` file,
-# and also remove associated targets if the target is managed by bdm
-# $1: name of the db file
-install:clean() {
-    log:info "Cleaning current database ..."
-    db:load "$STORAGE_DIR/$(basename "$1")" db_to_cleanup
-
+# remove all records left in old_db and also remove associated targets.
+install:purge_leftovers() {
     local record_cmds
-    mapfile -t record_cmds <<<"$(db:all_values db_to_cleanup)"
-
-    # decide the records to remove
-    for record_cmd in "${record_cmds[@]}"; do
-        eval "$record_cmd"
-        local id="${record[id]}"
-        local source=${record[source]}
-        local target=${record[target]}
-        local hash=${record[hash]}
-        local uid=${record[uid]}
-
-        # skip processing directories
-        if [[ $hash == "directory" ]]; then
-            continue
-        fi
-
-        # if source no longer exists, clean the target
-        if [[ ! -e "$source" ]]; then
-            log:info "$source --> $target invalid, removing ..."
-
-            if [[ $uid == "$(id -u)" ]]; then
-                identity="user"
-            else
-                identity="root"
-            fi
-
-            if [[ "$hash" == "symlink" ]]; then
-                if [[ -L "$target" && $(realpath -ms "$target") == "$target" ]]; then
-                    log:info "Removing $target"
-                    if [[ "$identity" == "user" ]]; then
-                        unlink "$target"
-                    else
-                        sudo unlink "$target"
-                    fi
-                fi
-            else
-                if [[ -f "$target" && $(install:hash_file "$target") == "$hash" ]]; then
-                    log:info "Removing $target"
-                    if [[ "$identity" == "user" ]]; then
-                        rm "$target"
-                    else
-                        sudo rm "$target"
-                    fi
-                fi
-            fi
-            db:remove_record db_to_cleanup "$id"
-        fi
-    done
-    db:save "$STORAGE_DIR/$(basename "$1")" db_to_cleanup
-}
-
-# remove all records in current db, remove associated targets
-install:purge() {
-    local record_cmds
-    mapfile -t record_cmds <<<"$(db:all_values db)"
+    mapfile -t record_cmds <<<"$(db:all_values old_db)"
     if [[ -z ${record_cmds[*]} ]]; then return 0; fi
 
     for record_cmd in "${record_cmds[@]}"; do
@@ -527,7 +473,7 @@ install:purge() {
             install:remove_link_or_file "$install_type" "$source" "$target" "$identity" "skiprec"
         fi
     done
-    db:purge db
+    db:purge old_db
 }
 
 # Backup file/link/directory if it's not installed by bdm.
@@ -549,7 +495,7 @@ install:backup_if_not_installed() {
     fi
 
     # utility function for backing up the target
-    backup_target(){
+    backup_target() {
         target="$1"
         target_uid="$(stat -c %u "$target")"
         if [[ "$target_uid" == "$(id -u root)" ]]; then
@@ -564,11 +510,11 @@ install:backup_if_not_installed() {
         local -n rec="$1"
         [[ ${rec[target]} == "$tgt" ]]
     }
-    old_records="$(install:db_find_records db filter)"
-    new_records="$(install:db_find_records tmp_db filter)"
+    old_records="$(install:db_find_records old_db filter)"
+    new_records="$(install:db_find_records new_db filter)"
     if [[ -n "${old_records}" ]]; then
         # As each target can only be installed once, we can safely assume
-        # that there is only one record if target is found in old db
+        # that there is only one record if target is found in old_db
         mapfile -t record_cmds <<<"$old_records"
         eval "${record_cmds[0]}"
 
@@ -577,16 +523,16 @@ install:backup_if_not_installed() {
         local old_hash="${record[hash]}"
         local old_uid="${record[uid]}"
 
-        if [[ ("$old_hash" == "symlink" && "$tgt" -ef "$old_src") || (\
-            "$old_hash" == "directory" && -d "$tgt") || (\
-            "$old_hash" != "symlink" && "$old_hash" != "directory" && -f \
-            "$tgt" && "$(install:hash_file "$tgt")" == "$old_hash") ]]; then
+        if [[ ("$old_hash" == "symlink" && "$tgt" -ef "$old_src") || (
+            "$old_hash" == "directory" && -d "$tgt") || (
+            "$old_hash" != "symlink" && "$old_hash" != "directory" &&
+            -f "$tgt" && "$(install:hash_file "$tgt")" == "$old_hash") ]]; then
             # if correctly installed, do nothing.
             return 0
         else
             # if modified externally, backup and remove record from old_db
             backup_target "$tgt"
-            db:remove_record db "$old_id"
+            db:remove_record old_db "$old_id"
             return 0
         fi
     elif [[ -n "${new_records}" ]]; then
@@ -596,7 +542,7 @@ install:backup_if_not_installed() {
 
     # if not present in database, but src provided, check against src
     if [[ -n "$src" ]]; then
-        if [[ (-L "$tgt" && "$tgt" -ef "$src") || (-f "$tgt" && \
+        if [[ (-L "$tgt" && "$tgt" -ef "$src") || (-f "$tgt" &&
             $(install:hash_file "$tgt") == "$(install:hash_file "$src")") ]]; then
             return 0
         fi

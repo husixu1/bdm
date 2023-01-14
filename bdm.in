@@ -254,6 +254,20 @@ main() {
         # list only installed packages
         bdm:list "$@"
         ;;
+    c*)
+        # TODO: cd into package dir
+        ;;
+    e*)
+        # TODO: edit corresponding source files
+        ;;
+    a*)
+        # TODO: add file or dict to existing package
+        bdm:add "$@"
+        ;;
+    r*)
+        # TODO: rename
+        bdm:rename "$@"
+        ;;
     n*)
         # new package
         local -A new_options=(
@@ -639,7 +653,9 @@ bdm:new() {
         TERMUX="$([[ ${new_options[distros]} == :termux: ]] && echo true)" \
         source "$BDM_LIBDIR/templates/gen_bootstrap.sh" >"$install_dir/$1/bootstrap.sh"
     if command -v "$EDITOR" >/dev/null 2>&1; then
-        $EDITOR "$install_dir/$1/bootstrap.sh"
+        pushd "$install_dir/$1" >/dev/null
+        $EDITOR "bootstrap.sh"
+        popd
     else
         log:info "\$EDITOR not set, template copied to $install_dir/$1"
     fi

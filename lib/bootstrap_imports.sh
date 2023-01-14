@@ -4,25 +4,25 @@ source "$BDM_LIBDIR/install.sh"
 
 # $1: source location
 # $2: target location
-Link() { install:link_or_file "symlink" "$1" "$2" "$(id -u)" "$(id -g)" 755; }
+Link() { install:install_link_or_file "symlink" "$1" "$2" "$(id -u)" "$(id -g)" 755; }
 # $1: source location
 # $2: target location
-LinkAsRoot() { install:link_or_file "symlink" "$1" "$2" "$(id -u root)" "$(id -g root)" 755; }
+LinkAsRoot() { install:install_link_or_file "symlink" "$1" "$2" "$(id -u root)" "$(id -g root)" 755; }
 # $1: source location
 # $2: target location
 # $3: user
-LinkAsUser() { install:link_or_file "symlink" "$1" "$2" "$(id -u "$3")" "$(id -g "$3")" 755; }
+LinkAsUser() { install:install_link_or_file "symlink" "$1" "$2" "$(id -u "$3")" "$(id -g "$3")" 755; }
 
 # $1: source location
 # $2: target location
-Copy() { install:link_or_file "file" "$1" "$2" "$(id -u)" "$(id -g)" 644; }
+Copy() { install:install_link_or_file "file" "$1" "$2" "$(id -u)" "$(id -g)" 644; }
 # $1: source location
 # $2: target location
-CopyAsRoot() { install:link_or_file "file" "$1" "$2" "$(id -u root)" "$(id -g root)" 644; }
+CopyAsRoot() { install:install_link_or_file "file" "$1" "$2" "$(id -u root)" "$(id -g root)" 644; }
 # $1: source location
 # $2: target location
 # $3: user
-CopyAsUser() { install:link_or_file "file" "$1" "$2" "$(id -u "$3")" "$(id -g "$3")" 644; }
+CopyAsUser() { install:install_link_or_file "file" "$1" "$2" "$(id -u "$3")" "$(id -g "$3")" 644; }
 
 # $1: target location
 NewDir() { install:directory "$1" "$(id -u)" "$(id -g)" 755; }
@@ -46,7 +46,7 @@ bootstrap:__install() {
     # install, fail fast
     bootstrap:install
     # purge old db
-    install:purge
+    install:purge_leftovers
     install:transaction_commit
     unset LOG_INDENT
 }
@@ -54,7 +54,7 @@ bootstrap:__install() {
 bootstrap:__uninstall() {
     export LOG_INDENT=4
     install:transaction_start "$THISDIR.db"
-    install:purge
+    install:purge_leftovers
     install:transaction_commit
     unset LOG_INDENT
 }
