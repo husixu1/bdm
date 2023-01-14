@@ -55,8 +55,8 @@ source "$BDM_LIBDIR/distro.sh"
 source "$BDM_LIBDIR/read_ini.sh"
 # shellcheck source=lib/db.sh
 source "$BDM_LIBDIR/db.sh"
-# shellcheck source=lib/install.sh
-source "$BDM_LIBDIR/install.sh"
+# shellcheck source=lib/transaction.sh
+source "$BDM_LIBDIR/transaction.sh"
 # shellcheck source=lib/cache.sh
 source "$BDM_LIBDIR/cache.sh"
 # shellcheck source=lib/deps.sh
@@ -84,7 +84,7 @@ done
     exit 1
 }
 
-# for lib/install.sh to store dotfile installation information
+# for lib/transaction.sh to store dotfile installation information
 STORAGE_DIR="$LOCAL_CONFIG_DIR/bdm/.db"
 mkdir -p "$STORAGE_DIR"
 export STORAGE_DIR
