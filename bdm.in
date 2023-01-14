@@ -53,6 +53,8 @@ source "$BDM_LIBDIR/utils.sh"
 source "$BDM_LIBDIR/distro.sh"
 # shellcheck source=lib/read_ini.sh
 source "$BDM_LIBDIR/read_ini.sh"
+# shellcheck source=lib/db.sh
+source "$BDM_LIBDIR/db.sh"
 # shellcheck source=lib/install.sh
 source "$BDM_LIBDIR/install.sh"
 # shellcheck source=lib/cache.sh

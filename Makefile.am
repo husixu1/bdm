@@ -7,7 +7,8 @@ dist_pkglibexec_SCRIPTS =   \
 							lib/cache.sh               \
 							lib/deps.sh                \
 							lib/distro.sh              \
-							lib/install.sh             \
+							lib/db.sh                  \
+							lib/transaction.sh         \
 							lib/read_ini.sh            \
 							lib/utils.sh               \
 							lib/bootstrap_imports.sh
