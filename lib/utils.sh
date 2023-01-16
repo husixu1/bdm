@@ -70,6 +70,22 @@ require_and_hold_root_access() {
     trap_add "kill -- $pid" SIGINT SIGTERM EXIT
 }
 
+# from https://stackoverflow.com/questions/3338030#answer-7287873
+trap_add() {
+    trap_add_cmd=$1
+    shift || log:error "${FUNCNAME[0]} usage error"
+    for trap_add_name in "$@"; do
+        trap -- "$( # shellcheck disable=SC2317
+            # get existing trap command from output
+            extract_trap_cmd() { printf '%s\n' "${3:-:}"; }
+            # print existing trap command with newline
+            eval "extract_trap_cmd $(trap -p "${trap_add_name}")"
+            # print the new trap command
+            printf '%s\n' "${trap_add_cmd}"
+        )" "${trap_add_name}" || log:error "cannot add to trap ${trap_add_name}"
+    done
+}
+
 # Logging ######################################################################
 ################################################################################
 # $1: prefix
