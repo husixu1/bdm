@@ -52,8 +52,9 @@ Backup() { transaction:backup_if_not_installed "$@"; }
 
 # install wrapper
 bootstrap:__install() {
+    # TODO: record the hash of the bootstrap.sh, to detect bootstrap.sh changes
     export LOG_INDENT=4
-    transaction:start "$THISDIR.db"
+    transaction:start "$THISDIR"
     # install, fail fast
     bootstrap:install
     # purge old db
@@ -64,7 +65,7 @@ bootstrap:__install() {
 
 bootstrap:__uninstall() {
     export LOG_INDENT=4
-    transaction:start "$THISDIR.db"
+    transaction:start "$THISDIR"
     transaction:purge_leftovers
     transaction:commit
     unset LOG_INDENT

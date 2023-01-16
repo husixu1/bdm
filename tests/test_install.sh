@@ -38,7 +38,26 @@ test_simple_transaction() {
     transaction:start $db_name
     transaction:commit
     assert_equals 0 $?
-    assert "[ -f $STORAGE_DIR/$db_name ]"
+    assert "[ -f $STORAGE_DIR/${db_name}.db ]"
+}
+
+test_meta_record(){
+    mkdir -p "$root_dir/$db_name"
+    echo "A fake boostrap file" >| "$root_dir/$db_name/bootstrap.sh"
+
+    transaction:start "$root_dir/$db_name"
+    transaction:commit
+
+    assert_equals 0 $?
+    assert "[ -f $STORAGE_DIR/${db_name}.db ]"
+
+    # record correctly added to db
+    db:load "$STORAGE_DIR/${db_name}.db" test_db
+    assert_equals 1 "${#test_db[@]}"
+
+    meta_cmd="${test_db[meta]}"
+    eval "$meta_cmd"
+    assert_equals "${record[hash]}" "$(hash_file "$root_dir/$db_name/bootstrap.sh")"
 }
 
 # test whether soft linking works
@@ -52,7 +71,7 @@ test_install_link_file() {
     assert "[ link1 -ef file1 ]"
 
     # record correctly added to db
-    db:load "$STORAGE_DIR/$db_name" test_db
+    db:load "$STORAGE_DIR/${db_name}.db" test_db
     assert_equals 1 "${#test_db[@]}"
 
     # record content is correct
@@ -77,7 +96,7 @@ test_install_copy_file() {
     assert "[ $(stat -c "%a" file1_copy) -eq 755 ]"
 
     # record correctly added to db
-    db:load "$STORAGE_DIR/$db_name" test_db
+    db:load "$STORAGE_DIR/${db_name}.db" test_db
     assert_equals 1 "${#test_db[@]}"
 
     # record content is correct
@@ -103,7 +122,7 @@ test_install_template() {
     assert "[ $(stat -c "%a" generated_file) -eq 755 ]"
 
     # record correctly added to db
-    db:load "$STORAGE_DIR/$db_name" test_db
+    db:load "$STORAGE_DIR/${db_name}.db" test_db
     assert_equals 1 "${#test_db[@]}"
 
     # record content is correct
@@ -166,7 +185,7 @@ test_install_link_twice_across_transaction() {
     assert "[ file1_link -ef file1 ]"
 
     # record correctly added to db
-    db:load "$STORAGE_DIR/$db_name" test_db
+    db:load "$STORAGE_DIR/${db_name}.db" test_db
     assert_equals 1 "${#test_db[@]}"
 
     # change content and install again
@@ -180,7 +199,7 @@ test_install_link_twice_across_transaction() {
     assert "[ file1_link -ef file1 ]"
 
     # db is not changed
-    db:load "$STORAGE_DIR/$db_name" test_db
+    db:load "$STORAGE_DIR/${db_name}.db" test_db
     assert_equals 1 "${#test_db[@]}"
 } 1>/dev/null
 
@@ -206,7 +225,7 @@ test_install_file_twice_across_transaction() {
     assert "[ -z '$(diff file1_copy file1)' ]"
 
     # db is not changed
-    db:load "$STORAGE_DIR/$db_name" test_db
+    db:load "$STORAGE_DIR/${db_name}.db" test_db
     assert_equals 1 "${#test_db[@]}"
 } 1>/dev/null
 
@@ -232,7 +251,7 @@ test_install_template_twice_across_transaction() {
     assert_equals "$(cat generated_file)" "fdsa"
 
     # db is not changed
-    db:load "$STORAGE_DIR/$db_name" test_db
+    db:load "$STORAGE_DIR/${db_name}.db" test_db
     assert_equals 1 "${#test_db[@]}"
 } 1>/dev/null
 
@@ -260,7 +279,7 @@ test_install_resilience_to_foreign_remove() {
     assert "[ file_link -ef file1 ]"
 
     # db is not affected by foreign changes
-    db:load "$STORAGE_DIR/$db_name" test_db
+    db:load "$STORAGE_DIR/${db_name}.db" test_db
     assert_equals 1 "${#test_db[@]}"
 
     declare -A record=()
@@ -282,7 +301,7 @@ test_install_resilience_to_foreign_remove() {
     assert "[ file_link -ef file2 ]"
 
     # db is not affected by foreign changes
-    db:load "$STORAGE_DIR/$db_name" test_db
+    db:load "$STORAGE_DIR/${db_name}.db" test_db
     assert_equals 1 "${#test_db[@]}"
 
     declare -A record=()
@@ -302,7 +321,7 @@ test_install_resilience_to_foreign_modification() {
     assert "[ -f file_copy ]"
     assert "[ -z '$(diff file1 file_copy)' ]"
 
-    db:load "$STORAGE_DIR/$db_name" test_db
+    db:load "$STORAGE_DIR/${db_name}.db" test_db
     __old_db="$(declare -p test_db)"
 
     # make foreign change 1
@@ -328,7 +347,7 @@ test_install_resilience_to_foreign_modification() {
     # commit the changes
     transaction:commit
 
-    db:load "$STORAGE_DIR/$db_name" test_db
+    db:load "$STORAGE_DIR/${db_name}.db" test_db
     __new_db="$(declare -p test_db)"
 
     # db should remain unchanged after commit
@@ -384,7 +403,7 @@ test_install_resilience_to_db_removal() {
     assert "[ -z '$(diff file2_copy file2)' ]"
 
     # new records correctly added to db
-    db:load "$STORAGE_DIR/$db_name" test_db
+    db:load "$STORAGE_DIR/${db_name}.db" test_db
     assert_equals 2 "${#test_db[@]}"
 } >/dev/null 2>&1
 
@@ -398,7 +417,7 @@ test_install_directory() {
     assert "[ $(stat -c "%a" dir1) -eq 755 ]"
 
     # record correctly added to db
-    db:load "$STORAGE_DIR/$db_name" test_db
+    db:load "$STORAGE_DIR/${db_name}.db" test_db
     assert_equals 1 "${#test_db[@]}"
 
     # record content is correct
@@ -438,7 +457,7 @@ test_install_dir_twice_across_transaction() {
     assert "[ -d dir1 ]"
 
     # db still only has 1 record
-    db:load "$STORAGE_DIR/$db_name" test_db
+    db:load "$STORAGE_DIR/${db_name}.db" test_db
     assert_equals 1 "${#test_db[@]}"
 } 1>/dev/null
 
@@ -452,7 +471,7 @@ test_remove_file_within_transaction() {
     assert_fail "[ -L link1 ]"
 
     # record correctly added to db
-    db:load "$STORAGE_DIR/$db_name" test_db
+    db:load "$STORAGE_DIR/${db_name}.db" test_db
     assert_equals 0 "${#test_db[@]}"
 } 1>/dev/null
 
@@ -469,7 +488,7 @@ test_remove_file_across_transction() {
     assert_fail "[ -L link1 ]"
 
     # record correctly removed
-    db:load "$STORAGE_DIR/$db_name" test_db
+    db:load "$STORAGE_DIR/${db_name}.db" test_db
     assert_equals 0 "${#test_db[@]}"
 } 1>/dev/null
 
@@ -501,7 +520,7 @@ test_remove_file_resilience_to_foreign_remove() {
     transaction:commit
 
     # record correctly removed
-    db:load "$STORAGE_DIR/$db_name" test_db
+    db:load "$STORAGE_DIR/${db_name}.db" test_db
     assert_equals 0 "${#test_db[@]}"
 } 1>/dev/null 2>&1
 
@@ -525,7 +544,7 @@ test_remove_file_resilience_to_foreign_change() {
     assert "[ -z $(diff <(echo "$old_content") copy1) ]"
 
     # record correctly removed
-    db:load "$STORAGE_DIR/$db_name" test_db
+    db:load "$STORAGE_DIR/${db_name}.db" test_db
     assert_equals 0 "${#test_db[@]}"
 } 1>/dev/null 2>&1
 
@@ -567,7 +586,7 @@ test_remove_file_resilience_to_db_removal() {
     assert_fail "[ -f copy1 ]"
 
     # record correctly removed
-    db:load "$STORAGE_DIR/$db_name" test_db
+    db:load "$STORAGE_DIR/${db_name}.db" test_db
     assert_equals 0 "${#test_db[@]}"
 } 1>/dev/null 2>&1
 
@@ -590,7 +609,7 @@ test_remove_directory_within_transaction() {
     assert_fail "[ -d dir1 ]"
 
     # record correctly removed
-    db:load "$STORAGE_DIR/$db_name" test_db
+    db:load "$STORAGE_DIR/${db_name}.db" test_db
     assert_equals 0 "${#test_db[@]}"
 } 1>/dev/null
 
@@ -608,7 +627,7 @@ test_remove_directory_across_transaction() {
     assert_fail "[ -d dir1 ]"
 
     # record correctly removed
-    db:load "$STORAGE_DIR/$db_name" test_db
+    db:load "$STORAGE_DIR/${db_name}.db" test_db
     assert_equals 0 "${#test_db[@]}"
 } 1>/dev/null
 
@@ -631,7 +650,7 @@ test_remove_dir_resilience_to_foreign_remove() {
     assert_fail "[ -d dir1 ]"
 
     # record correctly removed
-    db:load "$STORAGE_DIR/$db_name" test_db
+    db:load "$STORAGE_DIR/${db_name}.db" test_db
     assert_equals 0 "${#test_db[@]}"
 } 1>/dev/null 2>&1
 
@@ -649,7 +668,7 @@ test_remove_foreign_directory() {
     transaction:commit
 
     # record removed
-    db:load "$STORAGE_DIR/$db_name" test_db
+    db:load "$STORAGE_DIR/${db_name}.db" test_db
     assert_equals 0 "${#test_db[@]}"
 } 1>/dev/null 2>&1
 
@@ -661,39 +680,9 @@ test_remove_non_existing_directory() {
     transaction:commit
 
     # record removed
-    db:load "$STORAGE_DIR/$db_name" test_db
+    db:load "$STORAGE_DIR/${db_name}.db" test_db
     assert_equals 0 "${#test_db[@]}"
 } 1>/dev/null 2>&1
-
-# test_clean() {
-#     transaction:start "$db_name"
-#     transaction:install_directory dir1 "$(id -u)" "$(id -g)" 755
-#     transaction:install_link file1 dir1/link1 "$(id -u)" "$(id -g)" 755
-#     transaction:install_file file2 dir1/file2 "$(id -u)" "$(id -g)" 755
-#     transaction:commit
-#
-#     # record correctly added to db
-#     db:load "$STORAGE_DIR/$db_name" test_db
-#     assert_equals 3 "${#test_db[@]}"
-#
-#     # remove one file and clean db
-#     rm file1
-#     transaction:clean "$db_name"
-#     # link removed
-#     assert_fail "[ -L dir1/link1 ]"
-#     # record removed
-#     db:load "$STORAGE_DIR/$db_name" test_db
-#     assert_equals 2 "${#test_db[@]}"
-#
-#     # remove all targets and clean db
-#     rm file2
-#     transaction:clean "$db_name"
-#     # file removed
-#     assert_fail "[ -f dir1/file2 ]"
-#     # record removed
-#     db:load "$STORAGE_DIR/$db_name" test_db
-#     assert_equals 1 "${#test_db[@]}"
-# } 1>/dev/null
 
 test_purge() {
     transaction:start "$db_name"
@@ -709,7 +698,7 @@ test_purge() {
     assert "[ -d dir1 ]"
 
     # record correctly added to db
-    db:load "$STORAGE_DIR/$db_name" test_db
+    db:load "$STORAGE_DIR/${db_name}.db" test_db
     assert_equals 3 "${#test_db[@]}"
 
     transaction:start "$db_name"
@@ -722,7 +711,7 @@ test_purge() {
     assert_fail "[ -d dir1 ]"
 
     # record removed
-    db:load "$STORAGE_DIR/$db_name" test_db
+    db:load "$STORAGE_DIR/${db_name}.db" test_db
     assert_equals 0 "${#test_db[@]}"
 } 1>/dev/null
 

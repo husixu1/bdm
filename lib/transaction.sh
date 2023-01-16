@@ -18,16 +18,21 @@ source "$(dirname "${BASH_SOURCE[0]}")"/db.sh
 # $1: dotfile directory
 declare db_file
 transaction:start() {
-    db_file="$STORAGE_DIR/$(basename "$1")"
+    db_file="$STORAGE_DIR/$(basename "$1").db"
     db:load /dev/null new_db
     if [[ -f $db_file ]]; then
         db:load "$db_file" old_db
     else
         db:load /dev/null old_db
     fi
+
+    if [[ -f "$1/bootstrap.sh" ]]; then
+        local -A meta_record=([id]='meta' [hash]="$(hash_file "$1/bootstrap.sh")")
+        transaction:db_add_meta_record new_db meta_record
+    fi
 }
 
-# $1: commit current db
+# commit current db
 transaction:commit() {
     db:save "$db_file" new_db
 }
@@ -76,8 +81,8 @@ transaction:install_link() {
         local -n rec="$1"
         [[ ${rec[target]} == "$tgt" ]]
     }
-    new_records="$(transaction:db_find_records new_db filter_tgt)"
-    old_records="$(transaction:db_find_records old_db filter_tgt)"
+    new_records="$(transaction:db_filter_records new_db filter_tgt)"
+    old_records="$(transaction:db_filter_records old_db filter_tgt)"
     if [[ -n "$new_records" ]]; then
         transaction:__error_install_once "$tgt"
         return 1
@@ -172,8 +177,8 @@ transaction:install_file() {
         local -n rec="$1"
         [[ ${rec[target]} == "$tgt" ]]
     }
-    new_records="$(transaction:db_find_records new_db filter_tgt)"
-    old_records="$(transaction:db_find_records old_db filter_tgt)"
+    new_records="$(transaction:db_filter_records new_db filter_tgt)"
+    old_records="$(transaction:db_filter_records old_db filter_tgt)"
     if [[ -n "$new_records" ]]; then
         transaction:__error_install_once "$tgt"
         return 1
@@ -278,8 +283,8 @@ transaction:install_template() {
         local -n rec="$1"
         [[ ${rec[target]} == "$tgt" ]]
     }
-    new_records="$(transaction:db_find_records new_db filter_tgt)"
-    old_records="$(transaction:db_find_records old_db filter_tgt)"
+    new_records="$(transaction:db_filter_records new_db filter_tgt)"
+    old_records="$(transaction:db_filter_records old_db filter_tgt)"
     if [[ -n "$new_records" ]]; then
         transaction:__error_install_once "$tgt"
         return 1
@@ -387,8 +392,8 @@ transaction:install_directory() {
         local -n rec="$1"
         [[ ${rec[target]} == "$tgt" && ${rec[type]} == "dir" ]]
     }
-    new_records="$(transaction:db_find_records new_db filter_tgt)"
-    old_records="$(transaction:db_find_records old_db filter_tgt)"
+    new_records="$(transaction:db_filter_records new_db filter_tgt)"
+    old_records="$(transaction:db_filter_records old_db filter_tgt)"
     if [[ -n "$new_records" ]]; then
         transaction:__error_install_once "$tgt"
         return 1
@@ -475,8 +480,8 @@ transaction:remove_link() {
         local -n rec="$1"
         [[ ${rec[source]} == "$src" && ${rec[target]} == "$tgt" ]]
     }
-    old_records="$(transaction:db_find_records old_db filter)"
-    new_records="$(transaction:db_find_records new_db filter)"
+    old_records="$(transaction:db_filter_records old_db filter)"
+    new_records="$(transaction:db_filter_records new_db filter)"
     if [[ -n "$old_records" || -n "$new_records" ]]; then
         local -a old_record_cmds=() new_record_cmds=()
         local -a old_records_to_remove=() new_records_to_remove=()
@@ -572,8 +577,8 @@ transaction:remove_file() {
         local -n rec="$1"
         [[ ${rec[source]} == "$src" && ${rec[target]} == "$tgt" ]]
     }
-    old_records="$(transaction:db_find_records old_db filter)"
-    new_records="$(transaction:db_find_records new_db filter)"
+    old_records="$(transaction:db_filter_records old_db filter)"
+    new_records="$(transaction:db_filter_records new_db filter)"
     if [[ -n "$old_records" || -n "$new_records" ]]; then
         local -a old_record_cmds=() new_record_cmds=()
         local -a old_records_to_remove=() new_records_to_remove=()
@@ -644,8 +649,8 @@ transaction:remove_directory() {
         local -n rec="$1"
         [[ ${rec[target]} == "$tgt" && ${rec[type]} == "dir" ]]
     }
-    old_records="$(transaction:db_find_records old_db filter)"
-    new_records="$(transaction:db_find_records new_db filter)"
+    old_records="$(transaction:db_filter_records old_db filter)"
+    new_records="$(transaction:db_filter_records new_db filter)"
 
     local do_rmdir=true
     if [[ -n "$old_records" || -n "$new_records" ]]; then
@@ -706,7 +711,7 @@ transaction:remove_directory() {
 # remove all records left in old_db and also remove associated targets.
 transaction:purge_leftovers() {
     local record_cmds
-    mapfile -t record_cmds <<<"$(db:all_values old_db)"
+    mapfile -t record_cmds <<<"$(transaction:db_filter_records old_db 'true')"
     if [[ -z ${record_cmds[*]} ]]; then return 0; fi
 
     local -a directories_to_purge=()
@@ -782,8 +787,8 @@ transaction:backup_if_not_installed() {
         local -n rec="$1"
         [[ ${rec[target]} == "$tgt" ]]
     }
-    old_records="$(transaction:db_find_records old_db filter)"
-    new_records="$(transaction:db_find_records new_db filter)"
+    old_records="$(transaction:db_filter_records old_db filter)"
+    new_records="$(transaction:db_filter_records new_db filter)"
     if [[ -n "${old_records}" ]]; then
         # As each target can only be installed once, we can safely assume
         # that there is only one record if target is found in old_db
@@ -826,10 +831,38 @@ transaction:backup_if_not_installed() {
 
 ## Install-DB I/O functions ####################################################
 
+readonly -A __meta_entries=(
+    ["id"]=1   # id of the meta record (default to 'meta')
+    ["hash"]=1 # hash of the bootstrap.sh file
+)
+
+# add the meta record to db
+# $1: db name
+# $2: associated array name
+# if the `id` entry is empty, will use 'meta' instead.
+transaction:db_add_meta_record() {
+    local record_cmd
+    record_cmd="$(declare -p "$2")"
+    eval "${record_cmd/ $2=/ record=}"
+
+    for key in "${!record[@]}"; do
+        if [[ -z "${__meta_entries["$key"]}" ]]; then
+            log:error "$key must exist in record"
+            return 1
+        fi
+    done
+
+    if [[ ${record[id]} != meta ]]; then
+        log:error "id of the meta record must be 'meta'"
+        return 1
+    fi
+    db:add_record "$1" "${record[id]}" "$(typeset -p record)"
+}
+
 # Records are store in a plain text file, with each record entry per row
 # the first line of that file is the maximum record id
 
-readonly -A __entries=(
+readonly -A __install_entries=(
     ["id"]=1         # a unique id to identify this record
     ["type"]=1       # type of the installation (dir|link|file|template)
     ["source"]=1     # absolute resolved source path
@@ -840,17 +873,17 @@ readonly -A __entries=(
     ["permission"]=1 # file permissions (e.g. 755)
 )
 
+# find install records with a filter (excluding the meta record)
 # $1: db name
-# $2: a function that accepts name of the associated array
+# $2: a filter function that accepts name of the associated array and returns 0/1
 # print: list of records, separated by '\n'
-transaction:db_find_records() {
+transaction:db_filter_records() {
     while read -r record_cmd; do
         if [[ -z $record_cmd ]]; then continue; fi
         unset record
         eval "$record_cmd"
-        if "$2" record; then
-            echo "$record_cmd"
-        fi
+        if [[ "${record[id]}" == meta ]]; then continue; fi
+        if "$2" record; then echo "$record_cmd"; fi
     done <<<"$(db:all_values "$1")"
 }
 
@@ -864,7 +897,7 @@ transaction:db_add_record() {
     eval "${record_cmd/ $2=/ record=}"
 
     for key in "${!record[@]}"; do
-        if [[ -z "${__entries["$key"]}" ]]; then
+        if [[ -z "${__install_entries["$key"]}" ]]; then
             log:error "$key must exist in record"
             return 1
         fi
