@@ -1,13 +1,7 @@
 #!/bin/bash
 # shellcheck disable=SC1091
-
-if [[ -n $__DEFINED_INSTALL_SH ]]; then return; fi
-declare __DEFINED_INSTALL_SH=1
-
 # shellcheck source=utils.sh
-source "$(dirname "${BASH_SOURCE[0]}")"/utils.sh
 # shellcheck source=db.sh
-source "$(dirname "${BASH_SOURCE[0]}")"/db.sh
 
 ## Transaction functions #######################################################
 

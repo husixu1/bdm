@@ -1,11 +1,8 @@
 #!/bin/bash
 
 # shellcheck source=utils.sh
-source "$BDM_LIBDIR/utils.sh"
 # shellcheck source=distro.sh
-source "$BDM_LIBDIR/distro.sh"
 # shellcheck source=transaction.sh
-source "$BDM_LIBDIR/transaction.sh"
 
 bootstrap:__check_install_instructions() {
     local line

@@ -1,12 +1,8 @@
 #!/bin/bash
 # shellcheck disable=SC1090
 # shellcheck disable=SC1091
-
-if [[ -n $__DEFINED_DEPS_SH ]]; then return; fi
-declare __DEFINED_DEPS_SH=1
-
-source "$(dirname "${BASH_SOURCE[0]}")"/utils.sh
-source "$(dirname "${BASH_SOURCE[0]}")"/cache.sh
+# shellcheck source=utils.sh
+# shellcheck source=cache.sh
 
 
 # Dependency Management ########################################################

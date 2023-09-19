@@ -50,22 +50,16 @@ export BDM_LIBDIR
 
 # Init & Includes ##############################################################
 ################################################################################
+# >>> BDM_IMPORTS_S >>>
 # shellcheck source=lib/utils.sh
-source "$BDM_LIBDIR/utils.sh"
 # shellcheck source=lib/distro.sh
-source "$BDM_LIBDIR/distro.sh"
 # shellcheck source=lib/read_ini.sh
-source "$BDM_LIBDIR/read_ini.sh"
 # shellcheck source=lib/db.sh
-source "$BDM_LIBDIR/db.sh"
 # shellcheck source=lib/transaction.sh
-source "$BDM_LIBDIR/transaction.sh"
 # shellcheck source=lib/cache.sh
-source "$BDM_LIBDIR/cache.sh"
 # shellcheck source=lib/deps.sh
-source "$BDM_LIBDIR/deps.sh"
 # shellcheck source=lib/bootstrap.sh
-source "$BDM_LIBDIR/bootstrap.sh"
+# <<< BDM_IMPORTS_E <<<
 
 # Read Configs #################################################################
 ################################################################################
