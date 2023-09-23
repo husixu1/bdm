@@ -340,6 +340,7 @@ transaction.install_link() {
     # Deal with existing (old) record and files
     [[ -z "$old_records" ]] || {
         local -a record_cmds=()
+        local -A record=()
         mapfile -t record_cmds <<<"$old_records"
         [[ "${#record_cmds[@]}" -le 1 ]] || transaction.__internal_error_dup_record "$tgt"
 
@@ -466,6 +467,7 @@ transaction.install_file() {
     # Deal with existing (old) record and files
     [[ -z "$old_records" ]] || {
         local -a record_cmds=()
+        local -A record=()
         mapfile -t record_cmds <<<"$old_records"
         [[ "${#record_cmds[@]}" -le 1 ]] || transaction.__internal_error_dup_record "$tgt"
 
@@ -589,6 +591,7 @@ transaction.install_template() {
     # Deal with existing (old) record and files
     [[ -z "$old_records" ]] || {
         local -a record_cmds=()
+        local -A record=()
         mapfile -t record_cmds <<<"$old_records"
         [[ "${#record_cmds[@]}" -le 1 ]] || transaction.__internal_error_dup_record "$tgt"
 
@@ -729,9 +732,9 @@ transaction.remove_target() {
 
     # Remove target if old records found
     local -a record_cmds=()
+    local -A record=()
     mapfile -t record_cmds <<<"$old_records"
     [[ "${#record_cmds[@]}" -le 1 ]] || transaction.__internal_error_dup_record "$tgt"
-    local -A record=()
     eval "${record_cmds[0]}"
 
     log.info "Removing $tgt ..."
@@ -749,6 +752,7 @@ transaction.purge_leftovers() {
     transaction.__prelude "$1"
 
     local -a record_cmds=()
+    local -A record=()
     transaction.db_non_meta_records "$old_db" record_cmds
     [[ -n ${#record_cmds[@]} ]] || return 0
 
