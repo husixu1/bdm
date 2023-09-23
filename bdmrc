@@ -1,14 +1,13 @@
-[bdm]
+#!/bin/bash
+# shellcheck disable=SC2034
 
-# A list of directories for searching dotfiles configs, separated by space
-# If empty, defaults to '~/.config/bdm/dotfiles'
-# use '~' at the beginning of the path to represent $HOME
-dotfile_dirs = ~/.config/bdm/dotfiles ~/.config/bdm/helpers
+
+# BDM configs #################################################################
 
 # If set to true, will use usermode by default, and use pkgsrc to manage
 # userland packages.
 # Can be overridden with command-line arguments.
-usermode = false
+CONF__bdm__usermode=false
 
 # Set how to handle dependencies required by dotfiles.
 # Possible values:
@@ -16,26 +15,23 @@ usermode = false
 #   * check: checks dependency, and refuse to install dotfile when check fails.
 #   * install: install missing dependencies using package manager or pkgsrc.
 # Can be overridden with command-line arguments.
-depends = check
+CONF__bdm__depends=check
 
 # Set AUR helper for archlinux
 # AUR packages will be installed as `<aur_helper_cmd> <pkg1> <pkg2> ...`
-aur_helper_cmd = yay -S --noconfirm
+CONF__bdm__aur_helper_cmd="yay -S --noconfirm"
 
-# Set bdm cache directory to speedup processing
-# use '~' at the beginning of the path to represent $HOME
-cache_dir = ~/.cache/bdm
 
-[pkgsrc]
+# pkgsrc configs ##############################################################
 
 # Path to the pkgsrc installation dir
 # Path can be relative (to the root of the repo), or absolute
-src_root =
+CONF__pkgsrc__src_root=
 
 # Path to the pkgsrc installation dir
 # Path must be absolute and contains no symlinks
-prefix =
+CONF__pkgsrc__prefix=
 
 # Custom additional pkgsrc packages for userland dotfile management
 # use '~' at the beginning of the path to represent $HOME
-packages_dir = ~/.config/bdm/pkgsrc_pkgs
+CONF__pkgsrc__packages_dir="$HOME/.config/bdm/pkgsrc_pkgs"

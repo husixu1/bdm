@@ -5,12 +5,51 @@ declare __DEFINED_UTILS_SH=1
 # Dotfiles Related #############################################################
 ################################################################################
 
+
 # $1: path to the file
 # print: file hash
 hash_file() {
     local md5
     read -r md5 _ <<<"$(md5sum "$1")"
     echo "${md5[0]}"
+}
+
+# $1: directory 1
+# $2: directory 2
+# return: 0 if they are the same, 1 otherwise
+compare_directories() {
+    local dir1 dir2 list1 list2
+    dir1="$1"
+    dir2="$2"
+
+    shopt -s globstar
+    # Test whether two directories have same files
+    list1="$(cd "$dir1" && printf "%s\n" **/* | sort)"
+    list2="$(cd "$dir2" && printf "%s\n" **/* | sort)"
+    [[ "$list1" == "$list2" ]] || {
+        shopt -u globstar
+        return 1
+    }
+
+    for path1 in "$dir1"/**/*; do
+        path2="$dir2/$(realpath -ms --relative-to="$dir1" "$path1")"
+        # Test existence of path2, and also type(path1) == type(path2)
+        [[ -f "path1" && -f "$path2" ]] ||
+            [[ -d "$path1" && -d "$path2" ]] || {
+            shopt -u globstar
+            return 1
+        }
+
+        # Test path1 == path2
+        if [[ -f "$path2" ]]; then
+            [[ $(hash_file "$path1") == $(hash_file "$path2") ]] || {
+                shopt -u globstar
+                return 1
+            }
+        fi
+    done
+    shopt -u globstar
+    return 0
 }
 
 gen_uuid() {
@@ -93,6 +132,8 @@ require_and_hold_root_access() {
 }
 
 # from https://stackoverflow.com/questions/3338030#answer-7287873
+# $1: cmd
+# ${@:2} signals to trap
 trap_add() {
     trap_add_cmd=$1
     shift || log:error "${FUNCNAME[0]} usage error"

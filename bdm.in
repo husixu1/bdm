@@ -64,55 +64,54 @@ source "$BDM_LIBDIR/transaction.sh"
 source "$BDM_LIBDIR/cache.sh"
 # shellcheck source=lib/deps.sh
 source "$BDM_LIBDIR/deps.sh"
+# shellcheck source=lib/bootstrap.sh
+source "$BDM_LIBDIR/bootstrap.sh"
 
 # Read Configs #################################################################
 ################################################################################
-readonly configs=(
-    "$HOME/.bdm/bdm.conf"
-    "$LOCAL_CONFIG_DIR/bdm.conf"
-    "$LOCAL_CONFIG_DIR/bdm/bdm.conf"
-    "$BDM_CONFDIR/bdm.conf"
+readonly bdm_rc_paths=(
+    "$HOME/.bdm/.bdmrc"
+    "$LOCAL_CONFIG_DIR/bdmrc"
+    "$LOCAL_CONFIG_DIR/bdm/bdmrc"
+    "$BDM_CONFDIR/bdmrc"
 )
 
-config=""
-for f in "${configs[@]}"; do
-    [[ -f "$f" ]] && {
-        config="$f"
-        read_ini --prefix CONF --booleans 0 "$config"
-        break
-    }
-done
-[[ -n $config ]] || {
-    log:error "Cannot find config file"
+# Temporary directory to store runtime files
+BDM_RUNTIME_DIR="$(mktemp -d)" || {
+    log:error "Failed to runtime directory '$BDM_RUNTIME_DIR'."
     exit 1
 }
+export BDM_RUNTIME_DIR
+trap_add "rm -rf ${BDM_RUNTIME_DIR:?}" EXIT
 
-storage_dir="$HOME/.local/share/bdm"
+# Result file to store rc processing
+export BDM_RC_RESULT="${BDM_RUNTIME_DIR}/__bdm_rc_result"
+: >"${BDM_RC_RESULT:?Failed to create "${BDM_RUNTIME_DIR}/__bdm_rc_result"}"
+
+__bdm_storage_dir="$HOME/.local/share/bdm"
+
 
 # For lib/transaction.sh to store dotfile installation information
 # In order to guarantee db integrity, this directory should not be configurable
-DB_DIR="$storage_dir/db"
+export DB_DIR="$__bdm_storage_dir/db"
 mkdir -p "$DB_DIR"
-export DB_DIR
 
-# Root directory for symlinks. Bdm will link the repo to this directory so
-# that the repo can be easily relocated without breaking the installed links.
-# This directory should not be configurable, just like DB_DIR
-SYMLINK_ROOT="$storage_dir/links"
-mkdir -p "$SYMLINK_ROOT"
-export SYMLINK_ROOT
+# Directory for storing source file caches, for tracking changes
+export CACHE_DIR="$__bdm_storage_dir/templates"
+mkdir -p "$CACHE_DIR"
 
+# Directory for storing rendered templates
+export TEMPLATE_DIR="$__bdm_storage_dir/templates"
+mkdir -p "$TEMPLATE_DIR"
 
-unset storage_dir
+unset __bdm_storage_dir
 
-# global variables
-declare -a dotfile_dirs parsed_dotfile_dirs
-read -ra dotfile_dirs <<<"${CONF__bdm__dotfile_dirs:-~/.config/bdm/dotfiles}"
-for dotfile_dir in "${dotfile_dirs[@]}"; do
-    parsed_dotfile_dirs+=("${dotfile_dir/#\~/$HOME}")
-done
-dotfile_dirs=("${parsed_dotfile_dirs[@]}")
-unset parsed_dotfile_dirs
+# Pin the dotfile dirs (repos) to be ~/.config/bdm/<repo-name>
+DOTFILE_ROOT="$LOCAL_CONFIG_DIR/bdm"
+declare -a dotfile_dirs
+while read -r dir; do
+    [[ -d "$dir" ]] && dotfile_dirs+=("$dir")
+done <<<"$(ls "${DOTFILE_ROOT}")"
 
 # Termux Support ###############################################################
 ################################################################################
@@ -129,7 +128,9 @@ unset parsed_dotfile_dirs
 ################################################################################
 readonly _OPTION_PATTERN='^--?[[:alnum:]][[:alnum:]-]*$'
 
-main() {
+bdm:main() {
+    bdm:__read_rc_file "$BDM_RC_RESULT"
+
     [[ $# -eq 0 ]] && {
         echo "$_HELP_MESSAGE"
         return 0
@@ -400,13 +401,9 @@ bdm:install() {
         (
             set -eo pipefail
             bootstrap_path="$(find_bootstrap_sh "$dotfile")" || return $?
+            # shellcheck source=/dev/null
             source "$bootstrap_path" >/dev/null
-
-            if [[ $(type -t "bootstrap:__install") == "function" ]]; then
-                bootstrap:__install
-            else
-                log:warning "'bootstrap:__install()' not defined in '$bootstrap_path', skipping."
-            fi
+            bootstrap:__install "$(dirname "$bootstrap_path")"
         )
         [[ $? == 0 ]] || {
             log:warning "Failed installing $dotfile"
@@ -477,13 +474,9 @@ bdm:remove() {
         (
             set -eo pipefail
             bootstrap_path="$(find_bootstrap_sh "$dotfile")" || return $?
+            # shellcheck source=/dev/null
             source "$bootstrap_path" >/dev/null
-
-            if [[ $(type -t "bootstrap:__uninstall") == "function" ]]; then
-                bootstrap:__uninstall >/dev/null
-            else
-                log:warning "'bootstrap:__uninstall()' not defined in '$dotfile/bootstrap.sh', skipping."
-            fi
+            bootstrap:__uninstall >/dev/null
         )
         [[ $? == 0 ]] || {
             log:warning "Failed uninstalling $dotfile"
@@ -797,6 +790,35 @@ bdm:new() {
     bdm:__edit_file "$install_dir/$1/bootstrap.sh"
 }
 
+# Read rc file and store results to file specified by $1
+# $1: file to store the results
+bdm:__read_rc_file() {
+    local result_file="$1"
+    local bdm_rc=""
+    for f in "${bdm_rc_paths[@]}"; do
+        [[ -f "$f" ]] && {
+            bdm_rc="$f"
+            # read_ini --prefix CONF --booleans 0 "$config"
+            if ! env -i "$(realpath /proc/$$/exe)" -; then
+                log:error "Error reading rc file $f"
+                return 1
+            fi <<EOF
+source "$f" || exit 1
+for var in "\${!CONF__@}"; do
+    declare -p "\${var}" >> "$result_file"
+done
+EOF
+            break
+        }
+    done
+
+    [[ -n $bdm_rc ]] || {
+        log:error "Cannot find rc file at following locations:"
+        for f in "${bdm_rc_paths[@]}"; do log:error "  - $f"; done
+        exit 1
+    }
+}
+
 # $1: file to edit
 bdm:__edit_file() {
     if command -v "$EDITOR" >/dev/null 2>&1; then
@@ -886,4 +908,4 @@ _HELP_MESSAGE="\
         -t <DIR>, --target-dir <DIR>
 "
 
-main "$@"
+bdm:main "$@"

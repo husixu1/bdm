@@ -8,12 +8,10 @@ declare __DEFINED_DB_SH=1
 # $1: db file (use /dev/null for empty db)
 # $2: db name
 db:load() {
-    local file="$1"
-    declare -gA "$2=()"
-    cmd=$(cat "$file")
-    cmd="${cmd/ db=/ $2=}"
-    cmd="${cmd/#declare /declare -g }"
-    eval "$cmd"
+    local -n __db_ref="$2"
+    __db_ref=()
+    # shellcheck source=/dev/null
+    source "$1"
 }
 
 # $1: db file
@@ -22,23 +20,23 @@ db:save() {
     mkdir -p "$(dirname "$1")"
     local cmd
     cmd="$(declare -p "$2")"
-    echo "${cmd/ $2=/ db=}" >|"$1"
+    echo "__db_ref=${cmd#*"$2"=}" >|"$1"
 }
 
 # $1: db name
 db:all_keys() {
-    local -n __db="$1"
-    if [[ ${#__db[@]} -eq 0 ]]; then return; fi
-    for key in "${!__db[@]}"; do
+    local -n __db_ref="$1"
+    [[ ${#__db_ref[@]} -ge 0 ]] || return
+    for key in "${!__db_ref[@]}"; do
         echo "$key"
     done
 }
 
 # $1: db name
 db:all_values() {
-    local -n __db="$1"
-    if [[ ${#__db[@]} -eq 0 ]]; then return; fi
-    for value in "${__db[@]}"; do
+    local -n __db_ref="$1"
+    [[ ${#__db_ref[@]} -ge 0 ]] || return
+    for value in "${__db_ref[@]}"; do
         echo "$value"
     done
 }
@@ -47,8 +45,8 @@ db:all_values() {
 # $1: db name
 # $2: key
 db:get_record() {
-    local -n __db="$1"
-    echo "${__db["$2"]}"
+    local -n __db_ref="$1"
+    echo "${__db_ref["$2"]}"
 }
 
 # add one record to currently loaded db
@@ -56,16 +54,19 @@ db:get_record() {
 # $2: key
 # $3: value
 db:add_record() {
-    eval "$1[\"$2\"]='$3'"
+    local -n __db_ref="$1"
+    __db_ref["$2"]="$3"
 }
 
 # $1: db
 # $2: key
 db:remove_record() {
-    eval "unset $1[\"$2\"]"
+    local -n __db_ref="$1"
+    unset "__db_ref['$2']"
 }
 
 #1: db
 db:purge() {
-    declare -gA "$1=()"
+    local -n __db_ref="$1"
+    __db_ref=()
 }

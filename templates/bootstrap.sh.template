@@ -1,0 +1,31 @@
+#!/bin/bash
+# shellcheck disable=SC2016
+
+declare -a tags=({{tags}})
+declare -a deps=()
+
+case "$DISTRO" in
+arch) depds+=() ;;
+debian) depds+=() ;;
+termux) deps+=() ;;
+pkgsrc) deps+=() ;;
+esac
+
+# shellcheck disable=all
+bootstrap:install() {
+#   Type  Src           Dst             Condition     Perm    UID     GID
+#   -------------------------------------------------------------------------
+    L     a.conf        /etc/a.conf
+    C     b.conf        {{HOME}}/.b.conf "$ISROOT"    644     user    user
+    C     dirA          {{HOME}}/dirA    true
+    T     c.template    /etc/{{c_tgt}}   true         755     root    root
+}
+
+
+bootstrap:post_install() {
+    : # Commands to execute after installing this package
+}
+
+bootstrap:post_install_all() {
+    : # Commands to execute after installing all packages
+}
