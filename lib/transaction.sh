@@ -63,8 +63,8 @@ transaction.start() {
         source "${BDM_RC_RESULT}"
         for var in "${!CONF__@}"; do
             [[ $var =~ ^CONF__${transaction_dotfile_name}__ ]] && {
-                declare "${var#"CONF__${transaction_dotfile_name}__"}"="${!var}"
-                typeset -p "${var#"CONF__${transaction_dotfile_name}__"}" >>"${package_vars_file}"
+                cmd="$(declare -p "$var")"
+                echo "${var#"CONF__${transaction_dotfile_name}__"}=${cmd#*"$var"=}" >>"$package_vars_file"
             }
         done
     ) || return 1
