@@ -108,6 +108,7 @@ transaction.__error_create_dir() { log.error "Failted to create directory '$1'."
 transaction.__error_create_temp_file() { log.error "Failted to create temporary file."; }
 transaction.__error_installation_failed() { log.error "Failed to install '$1' --> '$2'"; }
 transaction.__error_render_template() { log.error "Failed to render template '$1'."; }
+transaction.__error_set_perm() { log.error "Failed to set permission of '$1' to '$2'."; }
 transaction.__warn_missing() { log.warning "'$1' missing, reinstalling ..."; }
 transaction.__warn_already_installed() { log.warning "'$1' --> '$2' already installed, adding record ..."; }
 transaction.__warn_not_recorded() { log.warning "'$1' is not recorded, rEmoving anyway ..."; }
@@ -195,6 +196,19 @@ transaction.file_correctly_installed() {
     [[ (-f "$1" && -f "$2") || (-d "$1" && -d "$2") ]] && {
         [[ -f "$2" && $(hash_file "$2") == $(hash_file "$1") ]] || {
             [[ -d "$2" ]] && compare_directories "$1" "$2"
+        }
+    }
+}
+
+# $1: target to set permission
+# $2: permission
+transaction.set_permission() {
+    [[ $(stat -c %a "$1") == "$2" ]] || {
+        local cmd='chmod'
+        [[ $(stat -c %u "$1") == "$(id -u)" ]] || cmd='sudo chmod'
+        $cmd "$2" "$1" || {
+            transaction.__error_set_perm "$tgt" "$perm"
+            return 1
         }
     }
 }
@@ -494,12 +508,15 @@ transaction.install_file() {
                 }
             fi
 
+            # Update tgt permission
+            transaction.set_permission "$tgt" "$perm"
+
             # Update new record
             local -A new_record=(
                 [id]='' [type]="file" [source]="$src" [target]="$tgt"
                 [uid]="${record[uid]}" [gid]="${record[gid]}"
                 [src_cache]="$uuid" [tgt_cache]="$uuid"
-                [permission]="${record[permission]}"
+                [permission]="$perm"
             )
             transaction.db_add_record "$new_db" new_record
             db.remove_record "$old_db" "$old_id"
@@ -536,6 +553,9 @@ transaction.install_file() {
             sudo chown -R "$uid:$gid" "$tgt"
         fi
     fi
+
+    # Update tgt permission
+    transaction.set_permission "$tgt" "$perm"
 
     # Add to cache / update cache
     uuid="$(transaction.cache_src "$src")" || {
