@@ -56,5 +56,6 @@ echo "START: $start_lines, END: $termi_lines"
 chmod +x "$TARGET"
 
 # Compile manual
-command -v a2x >/dev/null 2>&1 &&
+if command -v a2x >/dev/null 2>&1; then
     a2x --doctype manpage --format manpage docs/bdm.adoc
+fi

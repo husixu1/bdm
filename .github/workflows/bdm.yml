@@ -1,0 +1,40 @@
+name: Testing commits
+on:
+  push:
+    paths-ignore:
+      - 'docs/**'
+      - 'README.adoc'
+      - 'CONTRIBUTING.adoc'
+  pull_request:
+    paths-ignore:
+      - 'docs/**'
+      - 'README.adoc'
+      - 'CONTRIBUTING.adoc'
+jobs:
+  run-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v2
+      - name: Check out pull-request head
+        uses: actions/checkout@v2
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+        if: github.event_name == 'pull_request'
+      - name: Install bash_unit
+        run: bash <(curl -s https://raw.githubusercontent.com/pgrange/bash_unit/master/install.sh)
+      - name: Build bdm
+        run: ./compile.sh && test -e bdm
+      - name: Tests and coverage report
+        run: |
+          useradd -m user
+          echo 'user ALL=(ALL:ALL) NOPASSWD:ALL' >> /etc/sudoers
+          su user -c './bash_unit tests/test-transaction.sh'
+        shell: bash {0}
+      - name: Archive dist package
+        uses: actions/upload-artifact@v2
+        with:
+          path: artifacts/bdm-*.tar.gz
+          retention-days: 5
+        if: github.ref_name == 'master' && github.event_name != 'pull_request'
+
