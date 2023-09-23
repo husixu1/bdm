@@ -58,8 +58,6 @@ transaction:__warn_dst_not_exist() { log:warning "$1 does not exist, skip removi
 
 ## Install/Uninstall functions #################################################
 
-# FIXME: install_* & remove_*: handle both relative paths and absolute paths
-
 # $1: source file
 # $2: target location
 # $3: uid
@@ -711,7 +709,7 @@ transaction:remove_directory() {
 # remove all records left in old_db and also remove associated targets.
 transaction:purge_leftovers() {
     local record_cmds
-    mapfile -t record_cmds <<<"$(transaction:db_filter_records old_db 'true')"
+    mapfile -t record_cmds <<<"$(transaction:db_non_meta_records old_db)"
     if [[ -z ${record_cmds[*]} ]]; then return 0; fi
 
     local -a directories_to_purge=()
@@ -885,6 +883,13 @@ transaction:db_filter_records() {
         if [[ "${record[id]}" == meta ]]; then continue; fi
         if "$2" record; then echo "$record_cmd"; fi
     done <<<"$(db:all_values "$1")"
+}
+
+# find install records with a filter (excluding the meta record)
+# $1: db name
+# print: list of non-meta records, separated by '\n'
+transaction:db_non_meta_records() {
+    transaction:db_filter_records "$1" true
 }
 
 # add one record to db

@@ -52,7 +52,6 @@ Backup() { transaction:backup_if_not_installed "$@"; }
 
 # install wrapper
 bootstrap:__install() {
-    # TODO: record the hash of the bootstrap.sh, to detect bootstrap.sh changes
     export LOG_INDENT=4
     transaction:start "$THISDIR"
     # install, fail fast
