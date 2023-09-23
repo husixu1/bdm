@@ -69,6 +69,7 @@ bdm.__export_macros() {
 ################################################################################
 bdm.__export_constants() {
     readonly bdm_rc_paths=(
+        "$HOME/.bdmrc"
         "$HOME/.bdm/.bdmrc"
         "$LOCAL_CONFIG_DIR/bdmrc"
         "$LOCAL_CONFIG_DIR/bdm/bdmrc"
