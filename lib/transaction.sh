@@ -40,8 +40,8 @@ transaction:start() {
     # Get old bootstrap file cache uuid (or generate a new one)
     local bootstrap_uuid="${record[bootstrap_cache]}"
     [[ -n $bootstrap_uuid ]] ||
-        bootstrap_uuid="$(transaction:cache_src "$1/bootstrap.sh")" || {
-        transaction:__error_cache_failed "$1/bootstrap.sh"
+        bootstrap_uuid="$(transaction:cache_src "bootstrap.sh")" || {
+        transaction:__error_cache_failed "bootstrap.sh"
         exit 1
     }
 
@@ -71,7 +71,7 @@ transaction:start() {
 
     # log metadata
     local -A meta_record=(
-        [id]='meta' [hash]="$(hash_file "$1/bootstrap.sh")"
+        [id]='meta' [hash]="$(hash_file "bootstrap.sh")"
         [bdmver]="$BDM_VERSION" [time]="$(date +%s)"
         [bootstrap_cache]="$bootstrap_uuid" [vars_file_cache]="$vars_file_uuid"
     )
@@ -95,7 +95,6 @@ transaction:commit() {
 
     db:save "$transaction_db_file" new_db
 }
-
 ## Private util functions ######################################################
 
 transaction:__internal_error_dup_record() { log:error "Internal Error: Duplicate db record for '$1'."; }
