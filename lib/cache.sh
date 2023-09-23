@@ -4,20 +4,9 @@
 if [[ -n $__DEFINED_CACHE_SH ]]; then return; fi
 declare __DEFINED_CACHE_SH=1
 
-declare cache_dir="${CONF__bdm__cache_dir:-$HOME/.cache/bdm}"
-cache_dir="${cache_dir/#\~/$HOME}"
-mkdir -p "$cache_dir" || return 1
-
 # Dotfile Metadata Caches ######################################################
 ################################################################################
 
-# create cache dir if not exists
-if [[ ! -d $cache_dir ]]; then
-    mkdir -p "$cache_dir" || {
-        log.error "Cannot create cache dir '$cache_dir'"
-        exit 1
-    }
-fi
 
 # dotfile dependency arrays
 # key: dotfile name
@@ -40,7 +29,7 @@ declare -A __dotfile_opts
 # and persistent file cache.
 cache.update_cache() {
     # read in old tags file
-    local cache_file="${cache_dir}/dotfiles.cache"
+    local cache_file="${BDM_CACHE_DIR}/dotfiles.cache"
     [[ -f "$cache_file" ]] && {
         local cmd=""
         while read -r cmd; do

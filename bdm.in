@@ -87,21 +87,28 @@ bdm.__export_constants() {
     export BDM_RC_RESULT="${BDM_RUNTIME_DIR}/__bdm_rc_result"
     : >"${BDM_RC_RESULT:?Failed to create "${BDM_RUNTIME_DIR}/__bdm_rc_result"}"
 
-    __bdm_storage_dir="$HOME/.local/share/bdm"
+    BDM_CACHE_DIR="$HOME/.cache/bdm"
+    mkdir -p "$BDM_CACHE_DIR" || {
+        log.error "Cannot create $BDM_CACHE_DIR"
+        exit 1
+    }
 
+    __bdm_storage_dir="$HOME/.local/share/bdm"
 
     # For lib/transaction.sh to store dotfile installation information
     # In order to guarantee db integrity, this directory should not be configurable
-    export DB_DIR="$__bdm_storage_dir/db"
-    mkdir -p "$DB_DIR"
+    export BDM_DB_DIR="$__bdm_storage_dir/db"
+    mkdir -p "$BDM_DB_DIR" || {
+        log.error "Cannot create $BDM_DB_DIR"
+        exit 1
+    }
 
     # Directory for storing source file caches, for tracking changes
-    export CACHE_DIR="$__bdm_storage_dir/templates"
-    mkdir -p "$CACHE_DIR"
-
-    # Directory for storing rendered templates
-    export TEMPLATE_DIR="$__bdm_storage_dir/templates"
-    mkdir -p "$TEMPLATE_DIR"
+    export BDM_PERSIST_DIR="$__bdm_storage_dir/persist"
+    mkdir -p "$BDM_PERSIST_DIR" || {
+        log.error "Cannot create $BDM_PERSIST_DIR"
+        exit 1
+    }
 
     unset __bdm_storage_dir
 
@@ -540,7 +547,7 @@ bdm.list() {
 
     # list all entries of installed dotfiles
     local dotfile_name
-    for db_file in "$DB_DIR"/*.db; do
+    for db_file in "$BDM_DB_DIR"/*.db; do
         if [[ ! -f "$db_file" ]]; then
             continue
         fi
@@ -559,7 +566,7 @@ bdm.list() {
 
         local dotfile_name_shown=false
         local -gA tmp_db=()
-        db.load "$DB_DIR/$dotfile.db" tmp_db
+        db.load "$BDM_DB_DIR/$dotfile.db" tmp_db
 
         # Check if bootstrap.sh is missing or changed
         local -A record=()
@@ -679,7 +686,7 @@ bdm.edit() {
 
     # Find dst file in installed dotfiles
     local dotfile_name
-    for db_file in "$DB_DIR"/*.db; do
+    for db_file in "$BDM_DB_DIR"/*.db; do
         if [[ ! -f "$db_file" ]]; then
             continue
         fi

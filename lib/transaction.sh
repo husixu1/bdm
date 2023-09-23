@@ -9,12 +9,12 @@
 # should be called to properly clean the residue of last installlation.
 #
 # When all install Ations are done, `transaction.commit` should be executed to
-# save the entries to $DB_DIR/<bootstrap-dir-name> file
+# save the entries to $BDM_DB_DIR/<bootstrap-dir-name> file
 
 # $1: dotfile directory
 transaction.__prelude() {
     transaction_dotfile_name="$(basename "$1")"
-    transaction_db_file="$DB_DIR/${transaction_dotfile_name}.db"
+    transaction_db_file="$BDM_DB_DIR/${transaction_dotfile_name}.db"
     # name of in-memory database for handling transaction
     old_db="${transaction_dotfile_name//[^[:alnum:]]/_}_old_db"
     new_db="${transaction_dotfile_name//[^[:alnum:]]/_}_new_db"
@@ -89,7 +89,7 @@ transaction.commit() {
     if [[ -f "$package_vars_file" ]]; then
         transaction.db_get_meta_record "$new_db" record_cmd
         eval "$record_cmd"
-        mv "$package_vars_file" "$CACHE_DIR/${record[vars_file_cache]}"
+        mv "$package_vars_file" "$BDM_PERSIST_DIR/${record[vars_file_cache]}"
     fi
 
     db.save "$transaction_db_file" "$new_db"
@@ -123,20 +123,20 @@ transaction.__warn_not_recorded() { log.warning "'$1' is not recorded, rEmoving 
 # $2: cache uuid
 transaction.check_cache() {
     # src and cache must exist
-    [[ -e "$1" && -e "$CACHE_DIR/$2" ]] || return 1
+    [[ -e "$1" && -e "$BDM_PERSIST_DIR/$2" ]] || return 1
 
     # src and cache must be of same type
-    [[ (-f "$1" && -f "$CACHE_DIR/$2") ||
-        (-d "$1" && -d "$CACHE_DIR/$2") ]] || return 1
+    [[ (-f "$1" && -f "$BDM_PERSIST_DIR/$2") ||
+        (-d "$1" && -d "$BDM_PERSIST_DIR/$2") ]] || return 1
 
     # test whether src and cache are the same
     if [[ -f "$1" ]]; then
         # Compare files
-        [[ $(hash_file "$1") == $(hash_file "$CACHE_DIR/$1") ]]
+        [[ $(hash_file "$1") == $(hash_file "$BDM_PERSIST_DIR/$1") ]]
         return $?
     elif [[ -d "$1" ]]; then
         # Compare directories
-        compare_directories "$1" "$CACHE_DIR/$2" || return 1
+        compare_directories "$1" "$BDM_PERSIST_DIR/$2" || return 1
     else
         # block/character devices are not supported
         return 1
@@ -150,14 +150,14 @@ transaction.cache_src() {
     local uuid
     while
         uuid="$(gen_uuid)"
-        [[ -e "$CACHE_DIR/$uuid" ]]
+        [[ -e "$BDM_PERSIST_DIR/$uuid" ]]
     do :; done
 
     if [[ -f "$1" ]]; then
-        cp "$1" "$CACHE_DIR/$uuid" || return $?
+        cp "$1" "$BDM_PERSIST_DIR/$uuid" || return $?
         echo "$uuid"
     elif [[ -d "$1" ]]; then
-        cp -r "$1" "$CACHE_DIR/$uuid" || return $?
+        cp -r "$1" "$BDM_PERSIST_DIR/$uuid" || return $?
         echo "$uuid"
     else
         return 1
@@ -166,7 +166,7 @@ transaction.cache_src() {
 
 # $1: cache uuid
 transaction.remove_cache() {
-    [[ ! -e "${CACHE_DIR:?}/$1" ]] || rm -rf "${CACHE_DIR:?}/$1"
+    [[ ! -e "${BDM_PERSIST_DIR:?}/$1" ]] || rm -rf "${BDM_PERSIST_DIR:?}/$1"
 }
 
 transaction.check_src_path() {
