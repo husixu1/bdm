@@ -19,6 +19,9 @@
 # shellcheck disable=SC1090
 # shellcheck disable=SC2181
 
+if [[ -n $__DEFINED_BDM_SH ]]; then return; fi
+declare __DEFINED_BDM_SH=1
+
 # Startup Checking #############################################################
 ################################################################################
 # This script requires bash >= 4.3, since it uses `declare -n`
@@ -29,41 +32,64 @@ bdm.__prereq_checks() {
         exit 1
     fi
 
-    [[ $EUID -eq 0 ]] && {
+    [[ $EUID -ne 0 ]] || {
         echo "This script cannot be run as root," \
             "as it might cause unexpected damage." >&2
         exit 1
     }
 }
 
-bdm.__export_macros() {
-    BDM_VERSION="@BDM_VERSION@"
-    export BDM_VERSION
-
-    BDM_PREFIX=$(
-        cd "$(dirname "$(realpath "${BASH_SOURCE[0]}")")" || exit
-        pwd
-    )
-    export BDM_PREFIX
-
-    # replaced by Makefile
-    BDM_LIBDIR="@BDM_LIBDIR@"
-    BDM_CONFDIR="@BDM_CONFDIR@"
-    export BDM_LIBDIR
-}
+bdm.__prereq_checks
 
 # Init & Includes ##############################################################
 ################################################################################
-# >>> BDM_IMPORTS_S >>>
-# shellcheck source=lib/utils.sh
-# shellcheck source=lib/distro.sh
-# shellcheck source=lib/read_ini.sh
-# shellcheck source=lib/db.sh
-# shellcheck source=lib/transaction.sh
-# shellcheck source=lib/cache.sh
-# shellcheck source=lib/deps.sh
-# shellcheck source=lib/bootstrap.sh
-# <<< BDM_IMPORTS_E <<<
+readonly BDM_VERSION="@BDM_VERSION@"
+export BDM_VERSION
+
+# Temporary directory to store runtime files
+BDM_RUNTIME_DIR="$(mktemp -p "${TMPDIR:-/tmp}" -d 'bdm-XXXXXX')" || {
+    log.error "Failed to runtime directory '$BDM_RUNTIME_DIR'."
+    exit 1
+}
+readonly BDM_RUNTIME_DIR
+export BDM_RUNTIME_DIR
+
+# Library dir
+readonly BDM_LIBDIR="$BDM_RUNTIME_DIR/libs"
+mkdir -p "$BDM_LIBDIR" || exit $?
+export BDM_LIBDIR
+
+bdm.__import_libraries() {
+    local cur_file='' lineno=0
+    cur_file="$(realpath "${BASH_SOURCE[0]}")"
+
+    # Build library location map
+    local -A lmap=()
+    while read -r line; do
+        ((++lineno))
+        [[ ! $line =~ ^##___ARCHIVE__([[:alnum:]_]+_[SE])___##$ ]] ||
+            lmap["${BASH_REMATCH[1]}"]="$lineno"
+    done <"$cur_file"
+
+    # extract and source library
+    local lib=''
+    for lib in BPT UTILS DISTRO READ_INI DB TRANSACTION CACHE DEPS BOOTSTRAP; do
+        [[ -v lmap["${lib}_S"] && -v lmap["${lib}_E"] ]] || {
+            echo "ARCHIVE $lib not found" >&2
+            return 1
+        }
+        # Extract library
+        tail -n "+$((${lmap["${lib}_S"]} + 1))" "$cur_file" |
+            head -n "$((${lmap["${lib}_E"]} - ${lmap["${lib}_S"]} - 1))" |
+            base64 -d >|"$BDM_LIBDIR/${lib,,}"
+        # Import library
+        source "$BDM_LIBDIR/${lib,,}"
+    done
+}
+
+bdm.__import_libraries
+
+trap_add "rm -rf ${BDM_RUNTIME_DIR:?}" EXIT
 
 # Read Configs #################################################################
 ################################################################################
@@ -73,16 +99,8 @@ bdm.__export_constants() {
         "$HOME/.bdm/.bdmrc"
         "$LOCAL_CONFIG_DIR/bdmrc"
         "$LOCAL_CONFIG_DIR/bdm/bdmrc"
-        "$BDM_CONFDIR/bdmrc"
+        "/etc/bdmrc"
     )
-
-    # Temporary directory to store runtime files
-    BDM_RUNTIME_DIR="$(mktemp -d)" || {
-        log.error "Failed to runtime directory '$BDM_RUNTIME_DIR'."
-        exit 1
-    }
-    export BDM_RUNTIME_DIR
-    trap_add "rm -rf ${BDM_RUNTIME_DIR:?}" EXIT
 
     # Result file to store rc processing
     export BDM_RC_RESULT="${BDM_RUNTIME_DIR}/__bdm_rc_result"
@@ -136,10 +154,11 @@ bdm.__export_constants() {
     readonly _OPTION_PATTERN='^--?[[:alnum:]][[:alnum:]-]*$'
 }
 
+bdm.__export_constants
+
+# Body #########################################################################
+################################################################################
 bdm.main() {
-    bdm.__prereq_checks
-    bdm.__export_macros
-    bdm.__export_constants
     bdm.__read_rc_file "$BDM_RC_RESULT"
 
     [[ $# -eq 0 ]] && {
@@ -919,4 +938,6 @@ _HELP_MESSAGE="\
         -t <DIR>, --target-dir <DIR>
 "
 
-(return 0 2>/dev/null) || bdm.main "$@"
+# Return 0 if sourced, otherwise run main function
+# shellcheck disable=SC2317
+return 0 2>/dev/null || bdm.main "$@"
