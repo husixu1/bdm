@@ -943,26 +943,27 @@ transaction.db_non_meta_records() {
 # $2: associated array name
 # if the `id` entry is empty, will generated a unique id instead.
 transaction.db_add_record() {
-    local record_cmd record
+    local record_cmd
+    local -A "$2_copy=()" # Avoid name clash
     record_cmd="$(declare -p "$2")"
-    record_cmd="record=${record_cmd#*"$2"=}"
+    record_cmd="$2_copy=${record_cmd#*"$2"=}"
     eval "${record_cmd}"
 
-    for key in "${!record[@]}"; do
+    local -n __record_ref="$2_copy"
+    for key in "${!__record_ref[@]}"; do
         [[ -n "${__install_entries["$key"]}" ]] || {
             log.error "$key must exist in record"
             return 1
         }
     done
-
-    if [[ -z "${record[id]}" ]]; then
+    if [[ -z "${__record_ref[id]}" ]]; then
         local max_id
         max_id=$(db.all_keys "$1" | sort -n | tail -n 1)
         max_id=${max_id:-0}
-        record[id]="$((max_id + 1))"
+        __record_ref[id]="$((max_id + 1))"
     fi
 
-    record_cmd="$(declare -p record)"
-    record_cmd="record=${record_cmd#*record=}"
-    db.add_record "$1" "${record[id]}" "$record_cmd"
+    record_cmd="$(declare -p "$2_copy")"
+    record_cmd="record=${record_cmd#*"$2_copy"=}"
+    db.add_record "$1" "${__record_ref[id]}" "$record_cmd"
 }
