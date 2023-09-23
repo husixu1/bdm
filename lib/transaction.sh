@@ -81,9 +81,8 @@ transaction.start() {
 # commit current db
 # $1: dotfile directory
 transaction.commit() {
-    local transaction_dotfile_name transaction_db_file
-    transaction_dotfile_name="$(basename "$1")"
-    transaction_db_file="$DB_DIR/${transaction_dotfile_name}.db"
+    local transaction_dotfile_name transaction_db_file old_db new_db
+    transaction.__prelude "$1"
 
     # Update the vars cache
     local package_vars_file="${BDM_RUNTIME_DIR}/vars/${transaction_dotfile_name}"
