@@ -22,31 +22,35 @@
 # Startup Checking #############################################################
 ################################################################################
 # This script requires bash >= 4.3, since it uses `declare -n`
-if [[ ${BASH_VERSINFO[0]} -lt 4 ]] ||
-    [[ ${BASH_VERSINFO[0]} -eq 4 && ${BASH_VERSINFO[1]} -lt 3 ]]; then
-    echo "This script requires Bash version >= 4.3"
-    exit 1
-fi
+bdm:__prereq_checks() {
+    if [[ ${BASH_VERSINFO[0]} -lt 4 ]] ||
+        [[ ${BASH_VERSINFO[0]} -eq 4 && ${BASH_VERSINFO[1]} -lt 3 ]]; then
+        echo "This script requires Bash version >= 4.3"
+        exit 1
+    fi
 
-[[ $EUID -eq 0 ]] && {
-    echo "This script cannot be run as root," \
-        "as it might cause unexpected damage." >&2
-    exit 1
+    [[ $EUID -eq 0 ]] && {
+        echo "This script cannot be run as root," \
+            "as it might cause unexpected damage." >&2
+        exit 1
+    }
 }
 
-BDM_VERSION="@BDM_VERSION@"
-export BDM_VERSION
+bdm:__export_macros() {
+    BDM_VERSION="@BDM_VERSION@"
+    export BDM_VERSION
 
-BDM_PREFIX=$(
-    cd "$(dirname "$(realpath "${BASH_SOURCE[0]}")")" || exit
-    pwd
-)
-export BDM_PREFIX
+    BDM_PREFIX=$(
+        cd "$(dirname "$(realpath "${BASH_SOURCE[0]}")")" || exit
+        pwd
+    )
+    export BDM_PREFIX
 
-# replaced by Makefile
-BDM_LIBDIR="@BDM_LIBDIR@"
-BDM_CONFDIR="@BDM_CONFDIR@"
-export BDM_LIBDIR
+    # replaced by Makefile
+    BDM_LIBDIR="@BDM_LIBDIR@"
+    BDM_CONFDIR="@BDM_CONFDIR@"
+    export BDM_LIBDIR
+}
 
 # Init & Includes ##############################################################
 ################################################################################
@@ -63,66 +67,71 @@ export BDM_LIBDIR
 
 # Read Configs #################################################################
 ################################################################################
-readonly bdm_rc_paths=(
-    "$HOME/.bdm/.bdmrc"
-    "$LOCAL_CONFIG_DIR/bdmrc"
-    "$LOCAL_CONFIG_DIR/bdm/bdmrc"
-    "$BDM_CONFDIR/bdmrc"
-)
+bdm:__export_constants() {
+    readonly bdm_rc_paths=(
+        "$HOME/.bdm/.bdmrc"
+        "$LOCAL_CONFIG_DIR/bdmrc"
+        "$LOCAL_CONFIG_DIR/bdm/bdmrc"
+        "$BDM_CONFDIR/bdmrc"
+    )
 
-# Temporary directory to store runtime files
-BDM_RUNTIME_DIR="$(mktemp -d)" || {
-    log:error "Failed to runtime directory '$BDM_RUNTIME_DIR'."
-    exit 1
-}
-export BDM_RUNTIME_DIR
-trap_add "rm -rf ${BDM_RUNTIME_DIR:?}" EXIT
-
-# Result file to store rc processing
-export BDM_RC_RESULT="${BDM_RUNTIME_DIR}/__bdm_rc_result"
-: >"${BDM_RC_RESULT:?Failed to create "${BDM_RUNTIME_DIR}/__bdm_rc_result"}"
-
-__bdm_storage_dir="$HOME/.local/share/bdm"
-
-
-# For lib/transaction.sh to store dotfile installation information
-# In order to guarantee db integrity, this directory should not be configurable
-export DB_DIR="$__bdm_storage_dir/db"
-mkdir -p "$DB_DIR"
-
-# Directory for storing source file caches, for tracking changes
-export CACHE_DIR="$__bdm_storage_dir/templates"
-mkdir -p "$CACHE_DIR"
-
-# Directory for storing rendered templates
-export TEMPLATE_DIR="$__bdm_storage_dir/templates"
-mkdir -p "$TEMPLATE_DIR"
-
-unset __bdm_storage_dir
-
-# Pin the dotfile dirs (repos) to be ~/.config/bdm/<repo-name>
-DOTFILE_ROOT="$LOCAL_CONFIG_DIR/bdm"
-declare -a dotfile_dirs
-while read -r dir; do
-    [[ -d "$dir" ]] && dotfile_dirs+=("$dir")
-done <<<"$(ls "${DOTFILE_ROOT}")"
-
-# Termux Support ###############################################################
-################################################################################
-# Fake a `sudo' command, since termux does not have a sudo command
-[[ $DISTRO == "termux" ]] && {
-    sudo() {
-        while [[ $1 =~ ^- ]]; do shift; done
-        "$@"
+    # Temporary directory to store runtime files
+    BDM_RUNTIME_DIR="$(mktemp -d)" || {
+        log:error "Failed to runtime directory '$BDM_RUNTIME_DIR'."
+        exit 1
     }
-    export -f sudo
-}
+    export BDM_RUNTIME_DIR
+    trap_add "rm -rf ${BDM_RUNTIME_DIR:?}" EXIT
 
-# FUNCTIONS ####################################################################
-################################################################################
-readonly _OPTION_PATTERN='^--?[[:alnum:]][[:alnum:]-]*$'
+    # Result file to store rc processing
+    export BDM_RC_RESULT="${BDM_RUNTIME_DIR}/__bdm_rc_result"
+    : >"${BDM_RC_RESULT:?Failed to create "${BDM_RUNTIME_DIR}/__bdm_rc_result"}"
+
+    __bdm_storage_dir="$HOME/.local/share/bdm"
+
+
+    # For lib/transaction.sh to store dotfile installation information
+    # In order to guarantee db integrity, this directory should not be configurable
+    export DB_DIR="$__bdm_storage_dir/db"
+    mkdir -p "$DB_DIR"
+
+    # Directory for storing source file caches, for tracking changes
+    export CACHE_DIR="$__bdm_storage_dir/templates"
+    mkdir -p "$CACHE_DIR"
+
+    # Directory for storing rendered templates
+    export TEMPLATE_DIR="$__bdm_storage_dir/templates"
+    mkdir -p "$TEMPLATE_DIR"
+
+    unset __bdm_storage_dir
+
+    # Pin the dotfile dirs (repos) to be ~/.config/bdm/<repo-name>
+    DOTFILE_ROOT="$LOCAL_CONFIG_DIR/bdm"
+    mkdir -p "$DOTFILE_ROOT"
+
+    declare -a dotfile_dirs
+    while read -r dir; do
+        [[ -d "$dir" ]] && dotfile_dirs+=("$dir")
+    done <<<"$(ls "${DOTFILE_ROOT}")"
+
+    # Termux Support ###########################################################
+    # Fake a `sudo' command, since termux does not have a sudo command
+    [[ $DISTRO == "termux" ]] && {
+        sudo() {
+            while [[ $1 =~ ^- ]]; do shift; done
+            "$@"
+        }
+        export -f sudo
+    }
+
+    # FUNCTIONS ################################################################
+    readonly _OPTION_PATTERN='^--?[[:alnum:]][[:alnum:]-]*$'
+}
 
 bdm:main() {
+    bdm:__prereq_checks
+    bdm:__export_macros
+    bdm:__export_constants
     bdm:__read_rc_file "$BDM_RC_RESULT"
 
     [[ $# -eq 0 ]] && {
@@ -902,4 +911,4 @@ _HELP_MESSAGE="\
         -t <DIR>, --target-dir <DIR>
 "
 
-bdm:main "$@"
+(return 0 2>/dev/null) || bdm:main "$@"
