@@ -47,7 +47,7 @@ transaction.start() {
 
     # Get old vars file cache uuid (or generate a new one with placeholder file)
     local vars_file_uuid="${record[vars_file_cache]}"
-    [[ -n $bootstrap_uuid ]] ||
+    [[ -n $vars_file_uuid ]] ||
         vars_file_uuid="$(transaction.cache_src /dev/null)" || {
         transaction.__error_cache_failed "/dev/null"
         exit 1
@@ -158,6 +158,9 @@ transaction.cache_src() {
         echo "$uuid"
     elif [[ -d "$1" ]]; then
         cp -r "$1" "$BDM_PERSIST_DIR/$uuid" || return $?
+        echo "$uuid"
+    elif [[ "$1" -ef /dev/null ]]; then
+        : >|"$BDM_PERSIST_DIR/$uuid" || return $?
         echo "$uuid"
     else
         return 1
