@@ -1,39 +1,46 @@
 #!/bin/bash
 # shellcheck disable=SC2317
-# This file contains some spaghetti code to unit-test the transaction.sh library
+# shellcheck disable=SC2012
 
 source ../bdm
-
 set -eo pipefail
+
+# _OUT=1 # Debug
+exec {_OUT}<>/dev/null # No debug
 
 setup_suite() {
     # playground directory
-    root_dir="$HOME/.config/bdm/repo/pkg"
-    mkdir -p "$root_dir"
-    pushd "$root_dir" >/dev/null || return 1
-    export root_dir
+    root_dir="$HOME/.config/bdm/repo"
+}
 
-    : >|bootstrap.sh
+teardown_suite() {
+    :
+}
 
-    echo "I'm file 1" >| file1
-    echo "I'm file 2" >| file2
-    echo "I'm file 3" >| file3
-    echo "A={{a}} B={{b}}" >| tpl1
+setup() {
+    mkdir -p "$root_dir/pkg"
+    pushd "$root_dir/pkg" >/dev/null || return 1
 
-    cat >"$HOME/.config/bdm/bdmrc" <<EOF
+    echo "bootstrap" >|bootstrap.sh
+
+    echo "I'm file 1" >|file1
+    echo "I'm file 2" >|file2
+    echo "I'm file 3" >|file3
+    echo "A={{a}} B={{b}}" >|tpl1
+    echo "C={{c}} D={{d}}" >|tpl2
+
+    mkdir -p dir1/dir2
+    echo "I'm file 4" >|dir1/file4
+    echo "I'm file 5" >|dir1/dir2/file5
+    echo "I'm file 6" >|dir1/dir2/file6
+
+    cat >|"$HOME/.config/bdm/bdmrc" <<ABC
 CONF__pkg__b=42
 CONF__pkg__a=1
 CONF__pkg__c="asdf"
 CONF__pkg__d=(1 2 3)
-EOF
-}
+ABC
 
-teardown_suite() {
-    popd >/dev/null || return 1
-    sudo rm -r "${root_dir:?}"
-}
-
-setup() {
     tgt_dir="$(mktemp -d)"
     bdm.__read_rc_file
 }
@@ -43,6 +50,8 @@ teardown() {
     sudo rm -rf "${BDM_CACHE_DIR:?}"/{*,.[^.]*}
     sudo rm -rf "${BDM_DB_DIR}"/{*,.[^.]*}
     sudo rm -rf "${BDM_PERSIST_DIR}"/{*,.[^.]*}
+    sudo rm -rf "${root_dir:?}"
+    popd >/dev/null || return 1
 }
 
 test_meta_records() {
@@ -69,9 +78,9 @@ test_meta_records() {
     assert "[[ -n '${record[vars_file_cache]}' ]]"
 
     # Check existence of cached files
-    assert "[[ -f '$BDM_PERSIST_DIR/${record[bootstrap_cache]}' ]]"
-    assert "[[ -f '$BDM_PERSIST_DIR/${record[vars_file_cache]}' ]]"
-    assert_no_diff "$BDM_PERSIST_DIR/${record[bootstrap_cache]}" 'bootstrap.sh'
+    assert "[[ -f '$BDM_PERSIST_DIR/pkg/${record[bootstrap_cache]}' ]]"
+    assert "[[ -f '$BDM_PERSIST_DIR/pkg/${record[vars_file_cache]}' ]]"
+    assert_no_diff "$BDM_PERSIST_DIR/pkg/${record[bootstrap_cache]}" 'bootstrap.sh'
 }
 
 test_vars() {
@@ -90,16 +99,18 @@ test_vars() {
 
     # Check existence of cached vars
     assert "[[ -n '${record[vars_file_cache]}' ]]"
-    assert "[[ -f '$BDM_PERSIST_DIR/${record[vars_file_cache]}' ]]"
+    assert "[[ -f '$BDM_PERSIST_DIR/pkg/${record[vars_file_cache]}' ]]"
 
     local a b c
     local -a d
     # shellcheck source=/dev/null
-    source "$BDM_PERSIST_DIR/${record[vars_file_cache]}"
+    source "$BDM_PERSIST_DIR/pkg/${record[vars_file_cache]}"
     assert_equals 1 "$a"
     assert_equals 42 "$b"
     assert_equals asdf "$c"
     assert_equals "1 2 3" "${d[*]}"
+
+    assert_equals 4 "$(wc -l <"$BDM_PERSIST_DIR/pkg/${record[vars_file_cache]}")"
 }
 
 # Order of variables shouldn't affect cached vars file
@@ -112,15 +123,16 @@ test_vars_order() {
     local -A record=()
     transaction.db_get_meta_record db record_cmd
     eval "${record_cmd}"
-    cp "$BDM_PERSIST_DIR/${record[vars_file_cache]}" old_vars_file
+    cp "$BDM_PERSIST_DIR/pkg/${record[vars_file_cache]}" old_vars_file
 
     # Re-order config files
-    cat >"$LOCAL_CONFIG_DIR"/bdm/bdmrc <<EOF
+    cat >|"$LOCAL_CONFIG_DIR"/bdm/bdmrc <<DEF
 CONF__pkg__a=1
 CONF__pkg__c="asdf"
 CONF__pkg__d=(1 2 3)
 CONF__pkg__b=42
-EOF
+DEF
+
     bdm.__read_rc_file
     transaction.start pkg
     transaction.commit pkg
@@ -131,12 +143,14 @@ EOF
     local -A record=()
     transaction.db_get_meta_record db record_cmd
     eval "${record_cmd}"
-    cp "$BDM_PERSIST_DIR/${record[vars_file_cache]}" new_vars_file
+    cp "$BDM_PERSIST_DIR/pkg/${record[vars_file_cache]}" new_vars_file
     assert_no_diff old_vars_file new_vars_file
+
+    assert_equals 4 "$(wc -l <"$BDM_PERSIST_DIR/pkg/${record[vars_file_cache]}")"
 }
 
 # test whether soft linking works
-test_install_link() {
+test_link_file() {
     transaction.start pkg
     transaction.install_link pkg file1 "$tgt_dir/link1" "$(id -u)" "$(id -g)"
     assert_equals 0 $?
@@ -158,7 +172,7 @@ test_install_link() {
     local -A record=()
     eval "${record_cmds[0]}"
     assert_equals 1 "${record[id]}"
-    assert_equals 'file1' "${record[source]}"
+    assert_equals "$(realpath file1)" "${record[source]}"
     assert_equals "$(realpath -s "$tgt_dir/link1")" "${record[target]}"
     assert_equals 'link' "${record[type]}"
     assert_equals "$(id -u)" "${record[uid]}"
@@ -168,13 +182,304 @@ test_install_link() {
     # Check src and tgt cache
     assert "[[ -n '${record[src_cache]}' ]]"
     assert "[[ -n '${record[tgt_cache]}' ]]"
-    assert_no_diff "$BDM_PERSIST_DIR/${record[src_cache]}" file1
-    assert_no_diff "$BDM_PERSIST_DIR/${record[tgt_cache]}" file1
-} 1>/dev/null
+    assert_no_diff "$BDM_PERSIST_DIR/pkg/${record[src_cache]}" file1
+    assert_no_diff "$BDM_PERSIST_DIR/pkg/${record[tgt_cache]}" file1
+} 1>&"$_OUT"
 
-test_install_file() {
+test_link_directory() {
     transaction.start pkg
-    transaction.install_file pkg file1 "$tgt_dir/file1_copy" "$(id -u)" "$(id -g)" 755
+    transaction.install_link pkg dir1 "$tgt_dir/link1" "$(id -u)" "$(id -g)"
+    assert_equals 0 $?
+    transaction.commit pkg
+
+    # record correctly added to db
+    local -a db=()
+    db.load "$BDM_DB_DIR/pkg.db" db
+    assert_equals 2 "${#db[@]}"
+
+    local -a record_cmds=()
+    transaction.db_non_meta_records db record_cmds
+    assert_equals 1 "${#record_cmds[@]}"
+
+    local -A record=()
+    eval "${record_cmds[0]}"
+    assert_equals 1 "${record[id]}"
+    assert_equals "$(realpath dir1)" "${record[source]}"
+    assert_equals "$(realpath -s "$tgt_dir/link1")" "${record[target]}"
+    assert_equals 'link' "${record[type]}"
+    assert_equals "$(id -u)" "${record[uid]}"
+    assert_equals "$(id -g)" "${record[gid]}"
+    assert "[[ -z '${record[permission]}' ]]"
+
+    # Check src and tgt cache
+    assert_no_diff dir1/file4 "$BDM_PERSIST_DIR/pkg/${record[src_cache]}"/file4
+    assert_no_diff dir1/dir2/file5 "$BDM_PERSIST_DIR/pkg/${record[src_cache]}"/dir2/file5
+    assert_no_diff dir1/dir2/file6 "$BDM_PERSIST_DIR/pkg/${record[src_cache]}"/dir2/file6
+    assert_no_diff dir1/file4 "$BDM_PERSIST_DIR/pkg/${record[tgt_cache]}"/file4
+    assert_no_diff dir1/dir2/file5 "$BDM_PERSIST_DIR/pkg/${record[tgt_cache]}"/dir2/file5
+    assert_no_diff dir1/dir2/file6 "$BDM_PERSIST_DIR/pkg/${record[tgt_cache]}"/dir2/file6
+} 1>&"$_OUT"
+
+test_copy_file() {
+    transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/file1_copy" "$(id -u)" "$(id -g)"
+    transaction.install_copy pkg file2 "$tgt_dir/file2_copy" "$(id -u)" "$(id -g)" 755
+    assert_equals 0 $?
+    transaction.commit pkg
+
+    # file correctly installed
+    assert "[[ -f '$tgt_dir/file1_copy' ]]"
+    assert "[[ -f '$tgt_dir/file2_copy' ]]"
+    assert_no_diff file1 "$tgt_dir/file1_copy"
+    assert_no_diff file2 "$tgt_dir/file2_copy"
+    assert_equals 644 "$(stat -c "%a" "$tgt_dir/file1_copy")"
+    assert_equals 755 "$(stat -c "%a" "$tgt_dir/file2_copy")"
+
+    # record correctly added to db
+    local -a db=()
+    db.load "$BDM_DB_DIR/pkg.db" db
+    assert_equals 3 "${#db[@]}"
+
+    local -a record_cmds=()
+    transaction.db_non_meta_records db record_cmds
+    assert_equals 2 "${#record_cmds[@]}"
+
+    local -A record=()
+    eval "${record_cmds[0]}"
+    assert_equals 1 "${record[id]}"
+    assert_equals 'file1' "${record[source]}"
+    assert_equals "$(realpath -s "$tgt_dir/file1_copy")" "${record[target]}"
+    assert_equals 'file' "${record[type]}"
+    assert_equals "$(id -u)" "${record[uid]}"
+    assert_equals "$(id -g)" "${record[gid]}"
+    assert_equals 644 "${record[permission]}"
+
+    # Check src and tgt cache
+    assert "[[ -n '${record[src_cache]}' ]]"
+    assert "[[ -n '${record[tgt_cache]}' ]]"
+    assert_no_diff "$BDM_PERSIST_DIR/pkg/${record[src_cache]}" file1
+    assert_no_diff "$BDM_PERSIST_DIR/pkg/${record[tgt_cache]}" file1
+
+    # Check redundant files (boostrap.sh cache + vars cache + 2 src cache = 4)
+    assert_equals 4 "$(ls "$BDM_PERSIST_DIR/pkg" | wc -l)"
+} 1>&"$_OUT"
+
+test_copy_directory() {
+    transaction.start pkg
+    transaction.install_copy pkg dir1 "$tgt_dir/copy1" "$(id -u)" "$(id -g)" 755
+    transaction.install_copy pkg dir1/dir2 "$tgt_dir/copy2" "$(id -u)" "$(id -g)" 777
+    assert_equals 0 $?
+    transaction.commit pkg
+
+    # file correctly installed
+    assert "[[ -d '$tgt_dir/copy1' ]]"
+    assert "[[ ! -L '$tgt_dir/copy1' ]]"
+    assert_no_diff dir1/file4 "$tgt_dir/copy1/file4"
+    assert_no_diff dir1/dir2/file5 "$tgt_dir/copy1/dir2/file5"
+    assert_no_diff dir1/dir2/file6 "$tgt_dir/copy1/dir2/file6"
+    assert_equals 755 "$(stat -c "%a" "$tgt_dir/copy1")"
+
+    assert "[[ -d '$tgt_dir/copy2' ]]"
+    assert "[[ ! -L '$tgt_dir/copy2' ]]"
+    assert_no_diff dir1/dir2/file5 "$tgt_dir/copy2/file5"
+    assert_no_diff dir1/dir2/file6 "$tgt_dir/copy2/file6"
+    assert_equals 777 "$(stat -c "%a" "$tgt_dir/copy2")"
+
+    # record correctly added to db
+    local -a db=()
+    db.load "$BDM_DB_DIR/pkg.db" db
+    assert_equals 3 "${#db[@]}"
+
+    local -a record_cmds=()
+    transaction.db_non_meta_records db record_cmds
+    assert_equals 2 "${#record_cmds[@]}"
+
+    local -A record=()
+    eval "${record_cmds[0]}"
+    assert_equals 1 "${record[id]}"
+    assert_equals 'dir1' "${record[source]}"
+    assert_equals "$(realpath -s "$tgt_dir/copy1")" "${record[target]}"
+    assert_equals 'dir' "${record[type]}"
+    assert_equals "$(id -u)" "${record[uid]}"
+    assert_equals "$(id -g)" "${record[gid]}"
+    assert_equals 755 "${record[permission]}"
+
+    # Check src and tgt cache
+    assert "[[ -n '${record[src_cache]}' ]]"
+    assert "[[ -n '${record[tgt_cache]}' ]]"
+    assert_no_diff dir1/file4 "$BDM_PERSIST_DIR/pkg/${record[src_cache]}"/file4
+    assert_no_diff dir1/dir2/file5 "$BDM_PERSIST_DIR/pkg/${record[src_cache]}"/dir2/file5
+    assert_no_diff dir1/dir2/file6 "$BDM_PERSIST_DIR/pkg/${record[src_cache]}"/dir2/file6
+    assert_no_diff dir1/file4 "$BDM_PERSIST_DIR/pkg/${record[tgt_cache]}"/file4
+    assert_no_diff dir1/dir2/file5 "$BDM_PERSIST_DIR/pkg/${record[tgt_cache]}"/dir2/file5
+    assert_no_diff dir1/dir2/file6 "$BDM_PERSIST_DIR/pkg/${record[tgt_cache]}"/dir2/file6
+} 1>&"$_OUT"
+
+test_install_template() {
+    transaction.start pkg
+    transaction.install_template pkg tpl1 "$tgt_dir/rendered1" "$(id -u)" "$(id -g)" 644
+    transaction.install_template pkg tpl2 "$tgt_dir/rendered2" "$(id -u)" "$(id -g)" 755
+    transaction.commit pkg
+
+    assert "[[ -f '$tgt_dir/rendered1' ]]"
+    assert_equals "A=1 B=42" "$(cat "$tgt_dir/rendered1")"
+    assert_equals 644 "$(stat -c "%a" "$tgt_dir/rendered1")"
+    assert_equals "C=asdf D=1" "$(cat "$tgt_dir/rendered2")"
+    assert_equals 755 "$(stat -c "%a" "$tgt_dir/rendered2")"
+
+    # record correctly added to db
+    local -a db=()
+    db.load "$BDM_DB_DIR/pkg.db" db
+    assert_equals 3 "${#db[@]}"
+
+    local -a record_cmds=()
+    transaction.db_non_meta_records db record_cmds
+    assert_equals 2 "${#record_cmds[@]}"
+
+    local -A record=()
+    eval "${record_cmds[0]}"
+    assert_equals 1 "${record[id]}"
+    assert_equals 'tpl1' "${record[source]}"
+    assert_equals "$(realpath -s "$tgt_dir/rendered1")" "${record[target]}"
+    assert_equals 'template' "${record[type]}"
+    assert_equals "$(id -u)" "${record[uid]}"
+    assert_equals "$(id -g)" "${record[gid]}"
+    assert_equals 644 "${record[permission]}"
+
+    # Check src and tgt cache
+    assert "[[ -n '${record[src_cache]}' ]]"
+    assert "[[ -n '${record[tgt_cache]}' ]]"
+    assert_no_diff "$BDM_PERSIST_DIR/pkg/${record[src_cache]}" tpl1
+    assert_no_diff "$BDM_PERSIST_DIR/pkg/${record[tgt_cache]}" "$tgt_dir/rendered1"
+
+    # Check redundant files
+    # (boostrap.sh cache + vars cache + 2 src cache + 2 dst cache = 6)
+    assert_equals 6 "$(ls "$BDM_PERSIST_DIR/pkg" | wc -l)"
+} 1>&"$_OUT"
+
+# Same target cannot be installed twice
+test_install_twice_within_transaction_1() {
+    transaction.start pkg
+
+    # two same installation with same source and destination
+    # can't happen in the same transaction
+    transaction.install_link pkg file1 "$tgt_dir/file1_link" "$(id -u)" "$(id -g)"
+    assert_equals 0 $?
+    transaction.install_link pkg file1 "$tgt_dir/file1_link" "$(id -u)" "$(id -g)"
+    assert_not_equals 0 $?
+
+    transaction.install_copy pkg file1 "$tgt_dir/file1_copy" "$(id -u)" "$(id -g)"
+    assert_equals 0 $?
+    transaction.install_copy pkg file1 "$tgt_dir/file1_copy" "$(id -u)" "$(id -g)"
+    assert_not_equals 0 $?
+
+    transaction.install_copy pkg dir1 "$tgt_dir/dir1_copy" "$(id -u)" "$(id -g)"
+    assert_equals 0 $?
+    transaction.install_copy pkg dir1 "$tgt_dir/dir1_copy" "$(id -u)" "$(id -g)"
+    assert_not_equals 0 $?
+
+    transaction.install_template pkg tpl1 "$tgt_dir/rendered1" "$(id -u)" "$(id -g)"
+    assert_equals 0 $?
+    transaction.install_template pkg tpl1 "$tgt_dir/rendered1" "$(id -u)" "$(id -g)"
+    assert_not_equals 0 $?
+} 1>&"$_OUT" 2>&1
+
+# Same target cannot be installed twice, even with different type
+test_install_twice_within_transaction_2() {
+    transaction.start pkg
+
+    # two same installation with same source and destination
+    # can't happen in the same transaction
+    transaction.install_link pkg file1 "$tgt_dir/file1_link" "$(id -u)" "$(id -g)"
+    assert_equals 0 $?
+    transaction.install_copy pkg file1 "$tgt_dir/file1_link" "$(id -u)" "$(id -g)" 644
+    assert_not_equals 0 $?
+} 1>&"$_OUT" 2>&1
+
+# Same target cannot be installed twice, even with different source
+test_install_twice_within_transaction_3() {
+    transaction.start pkg
+
+    # two same installation with same source and destination
+    # can't happen in the same transaction
+    transaction.install_link pkg file1 "$tgt_dir/file1_link" "$(id -u)" "$(id -g)"
+    assert_equals 0 $?
+    transaction.install_link pkg file2 "$tgt_dir/file1_link" "$(id -u)" "$(id -g)"
+    assert_not_equals 0 $?
+} 1>&"$_OUT" 2>&1
+
+# if the same source -> target intalled in different transaction,
+# file and db should remain unchanged
+test_install_link_twice_across_transaction() {
+    transaction.start pkg
+    transaction.install_link pkg file1 "$tgt_dir/file1_link" "$(id -u)" "$(id -g)"
+    assert_equals 0 $?
+    transaction.commit pkg
+
+    # file correctly installed
+    assert "[[ -L '$tgt_dir/file1_link' ]]"
+    assert "[[ '$tgt_dir/file1_link' -ef file1 ]]"
+
+    # record correctly added to db
+    local -a db=()
+    db.load "$BDM_DB_DIR/pkg.db" db
+    assert_equals 2 "${#db[@]}"
+
+    local -a record_cmds=()
+    transaction.db_non_meta_records db record_cmds
+    assert_equals 1 "${#record_cmds[@]}"
+
+    # change content and install again
+    echo "some spice" >>file1
+    transaction.start pkg
+    transaction.install_link pkg file1 "$tgt_dir/file1_link" "$(id -u)" "$(id -g)"
+    assert_equals 0 $?
+    transaction.commit pkg
+
+    # file remains the same
+    assert "[[ -L '$tgt_dir/file1_link' ]]"
+    assert "[[ '$tgt_dir/file1_link' -ef file1 ]]"
+
+    # record correctly added to db
+    local -a db=()
+    db.load "$BDM_DB_DIR/pkg.db" db
+    assert_equals 2 "${#db[@]}"
+
+    local -a record_cmds=()
+    transaction.db_non_meta_records db record_cmds
+    assert_equals 1 "${#record_cmds[@]}"
+
+    # Check redundant files
+    assert_equals 3 "$(ls "$BDM_PERSIST_DIR/pkg" | wc -l)"
+} 1>&"$_OUT"
+
+# if src changed, the change should be correctly propagated to tgt
+test_install_file_thrice_across_transaction() {
+    transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/file1_copy" "$(id -u)" "$(id -g)"
+    assert_equals 0 $?
+    transaction.commit pkg
+
+    # file correctly installed
+    assert "[[ -f '$tgt_dir/file1_copy' ]]"
+    assert_no_diff file1 "$tgt_dir/file1_copy"
+    assert_equals 644 "$(stat -c "%a" "$tgt_dir/file1_copy")"
+
+    # Install again -----------------------------------------------------------
+    transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/file1_copy" "$(id -u)" "$(id -g)"
+    assert_equals 0 $?
+    transaction.commit pkg
+
+    # file correctly installed
+    assert "[[ -f '$tgt_dir/file1_copy' ]]"
+    assert_no_diff file1 "$tgt_dir/file1_copy"
+    assert_equals 644 "$(stat -c "%a" "$tgt_dir/file1_copy")"
+
+    # Change content and install again ----------------------------------------
+    echo "some spice" >>file1
+    transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/file1_copy" "$(id -u)" "$(id -g)" 755
     assert_equals 0 $?
     transaction.commit pkg
 
@@ -183,7 +488,7 @@ test_install_file() {
     assert_no_diff file1 "$tgt_dir/file1_copy"
     assert_equals 755 "$(stat -c "%a" "$tgt_dir/file1_copy")"
 
-    # record correctly added to db
+    # db is not changed
     local -a db=()
     db.load "$BDM_DB_DIR/pkg.db" db
     assert_equals 2 "${#db[@]}"
@@ -205,22 +510,50 @@ test_install_file() {
     # Check src and tgt cache
     assert "[[ -n '${record[src_cache]}' ]]"
     assert "[[ -n '${record[tgt_cache]}' ]]"
-    assert_no_diff "$BDM_PERSIST_DIR/${record[src_cache]}" file1
-    assert_no_diff "$BDM_PERSIST_DIR/${record[tgt_cache]}" file1
-} 1>/dev/null
+    assert_no_diff "$BDM_PERSIST_DIR/pkg/${record[src_cache]}" file1
+    assert_no_diff "$BDM_PERSIST_DIR/pkg/${record[tgt_cache]}" "$tgt_dir/file1_copy"
 
-test_install_template() {
+    # Check redundant files
+    assert_equals 3 "$(ls "$BDM_PERSIST_DIR/pkg" | wc -l)"
+} 1>&"$_OUT"
+
+# if content of source file changed, it should be correctly propagated to
+# destination file
+test_install_template_thrice_across_transaction() {
     transaction.start pkg
-    # We need to change the library loading mechanism. We should package libraries as data,
-    # Extract the indirectly from main script and then source them.
-    transaction.install_template pkg tpl1 "$tgt_dir/rendered1" "$(id -u)" "$(id -g)" 755
+    transaction.install_template pkg tpl1 "$tgt_dir/rendered1" "$(id -u)" "$(id -g)" 644
+    assert_equals 0 $?
     transaction.commit pkg
 
+    # file correctly installed
     assert "[[ -f '$tgt_dir/rendered1' ]]"
     assert_equals "A=1 B=42" "$(cat "$tgt_dir/rendered1")"
+    assert_equals 644 "$(stat -c "%a" "$tgt_dir/rendered1")"
+
+    # Install again -----------------------------------------------------------
+    transaction.start pkg
+    transaction.install_template pkg tpl1 "$tgt_dir/rendered1" "$(id -u)" "$(id -g)" 777
+    assert_equals 0 $?
+    transaction.commit pkg
+
+    # file correctly installed
+    assert "[[ -f '$tgt_dir/rendered1' ]]"
+    assert_equals "A=1 B=42" "$(cat "$tgt_dir/rendered1")"
+    assert_equals 777 "$(stat -c "%a" "$tgt_dir/rendered1")"
+
+    # Change content and install again ----------------------------------------
+    echo "C={{c}}" >>tpl1
+    transaction.start pkg
+    transaction.install_template pkg tpl1 "$tgt_dir/rendered1" "$(id -u)" "$(id -g)" 755
+    assert_equals 0 $?
+    transaction.commit pkg
+
+    # file correctly installed
+    assert "[[ -f '$tgt_dir/rendered1' ]]"
+    assert_equals $'A=1 B=42\nC=asdf' "$(cat "$tgt_dir/rendered1")"
     assert_equals 755 "$(stat -c "%a" "$tgt_dir/rendered1")"
 
-    # record correctly added to db
+    # db is not changed
     local -a db=()
     db.load "$BDM_DB_DIR/pkg.db" db
     assert_equals 2 "${#db[@]}"
@@ -242,714 +575,1161 @@ test_install_template() {
     # Check src and tgt cache
     assert "[[ -n '${record[src_cache]}' ]]"
     assert "[[ -n '${record[tgt_cache]}' ]]"
-    assert_no_diff "$BDM_PERSIST_DIR/${record[src_cache]}" tpl1
-    assert_no_diff "$BDM_PERSIST_DIR/${record[tgt_cache]}" "$tgt_dir/rendered1"
-} 1>/dev/null
-#
-# # same target cannot be installed twice
-# test_install_twice_within_transaction_1() {
-#     transaction.start "$db_name"
-#
-#     # two same installation with same source and destination
-#     # can't happen in the same transaction
-#     transaction.install_link file1 file1_link "$(id -u)" "$(id -g)" 755
-#     assert_equals 0 $?
-#     transaction.install_link file1 file1_link "$(id -u)" "$(id -g)" 644
-#     assert_not_equals 0 $?
-# } >/dev/null 2>&1
-#
-# # same target cannot be installed twice, even with different type
-# test_install_twice_within_transaction_2() {
-#     transaction.start "$db_name"
-#
-#     # two same installation with same source and destination
-#     # can't happen in the same transaction
-#     transaction.install_link file1 file1_link "$(id -u)" "$(id -g)" 755
-#     assert_equals 0 $?
-#     transaction.install_link file1 file1_link "$(id -u)" "$(id -g)" 644
-#     assert_not_equals 0 $?
-# } >/dev/null 2>&1
-#
-# # same target cannot be installed twice, even with different source
-# test_install_twice_within_transaction_3() {
-#     transaction.start "$db_name"
-#
-#     # two same installation with same source and destination
-#     # can't happen in the same transaction
-#     transaction.install_link file1 file_link "$(id -u)" "$(id -g)" 755
-#     assert_equals 0 $?
-#     transaction.install_link file2 file_link "$(id -u)" "$(id -g)" 755
-#     assert_not_equals 0 $?
-# } >/dev/null 2>&1
-#
-# # if the same source -> target intalled in different transaction,
-# # file and db should remain unchanged
-# test_install_link_twice_across_transaction() {
-#     transaction.start "$db_name"
-#     transaction.install_link file1 file1_link "$(id -u)" "$(id -g)" 755
-#     transaction.commit
-#
-#     # file correctly installed
-#     assert "[ -L file1_link ]"
-#     assert "[ file1_link -ef file1 ]"
-#
-#     # record correctly added to db
-#     db.load "$BDM_DB_DIR/${db_name}.db" test_db
-#     assert_equals 1 "${#test_db[@]}"
-#
-#     # change content and install again
-#     echo "some spice" >>file1
-#     transaction.start "$db_name"
-#     transaction.install_link file1 file1_link "$(id -u)" "$(id -g)" 755
-#     transaction.commit
-#
-#     # file remains the same
-#     assert "[ -L file1_link ]"
-#     assert "[ file1_link -ef file1 ]"
-#
-#     # db is not changed
-#     db.load "$BDM_DB_DIR/${db_name}.db" test_db
-#     assert_equals 1 "${#test_db[@]}"
-# } 1>/dev/null
-#
-# # if content of source file changed, it should be correctly propagated to
-# # destination file
-# test_install_file_twice_across_transaction() {
-#     transaction.start "$db_name"
-#     transaction.install_file file1 file1_copy "$(id -u)" "$(id -g)" 755
-#     transaction.commit
-#
-#     # file correctly installed
-#     assert "[ -f file1_copy ]"
-#     assert "[ -z '$(diff file1_copy file1)' ]"
-#
-#     # change content and install again
-#     echo "some spice" >>file1
-#     transaction.start "$db_name"
-#     transaction.install_file file1 file1_copy "$(id -u)" "$(id -g)" 755
-#     transaction.commit
-#
-#     # file remains the same
-#     assert "[ -f file1_copy ]"
-#     assert "[ -z '$(diff file1_copy file1)' ]"
-#
-#     # db is not changed
-#     db.load "$BDM_DB_DIR/${db_name}.db" test_db
-#     assert_equals 1 "${#test_db[@]}"
-# } 1>/dev/null
-#
-# # if content of source file changed, it should be correctly propagated to
-# # destination file
-# test_install_template_twice_across_transaction() {
-#     transaction.start "$db_name"
-#     transaction.install_template echo "asdf" -- generated_file "$(id -u)" "$(id -g)" 755
-#     transaction.commit
-#
-#     # file correctly installed
-#     assert "[ -f generated_file ]"
-#     assert_equals "$(cat generated_file)" "asdf"
-#
-#     # change content and install again
-#     echo "some spice" >>file1
-#     transaction.start "$db_name"
-#     transaction.install_template echo "fdsa" -- generated_file "$(id -u)" "$(id -g)" 755
-#     transaction.commit
-#
-#     # file remains the same
-#     assert "[ -f generated_file ]"
-#     assert_equals "$(cat generated_file)" "fdsa"
-#
-#     # db is not changed
-#     db.load "$BDM_DB_DIR/${db_name}.db" test_db
-#     assert_equals 1 "${#test_db[@]}"
-# } 1>/dev/null
-#
-# # foreign file removal to installed file should not break next installation
-# test_install_resilience_to_foreign_remove() {
-#     # link file1 -> file_link
-#     transaction.start "$db_name"
-#     transaction.install_link file1 file_link "$(id -u)" "$(id -g)" 755
-#     transaction.commit
-#
-#     # file correctly installed
-#     assert "[ -L file_link ]"
-#
-#     # make foreign change 1
-#     #######################
-#     unlink file_link
-#
-#     # link file1 -> file_link again
-#     transaction.start "$db_name"
-#     transaction.install_link file1 file_link "$(id -u)" "$(id -g)" 755
-#     transaction.commit
-#
-#     # new link correctly installed
-#     assert "[ -L file_link ]"
-#     assert "[ file_link -ef file1 ]"
-#
-#     # db is not affected by foreign changes
-#     db.load "$BDM_DB_DIR/${db_name}.db" test_db
-#     assert_equals 1 "${#test_db[@]}"
-#
-#     declare -A record=()
-#     value_arr=("${test_db[@]}")
-#     eval "${value_arr[0]}"
-#     assert_equals "$(realpath file1)" "${record[source]}"
-#
-#     # make foreign change 2
-#     #######################
-#     unlink file_link
-#
-#     # link file2 -> file_link
-#     transaction.start "$db_name"
-#     transaction.install_link file2 file_link "$(id -u)" "$(id -g)" 755
-#     transaction.commit
-#
-#     # new link correctly installed
-#     assert "[ -L file_link ]"
-#     assert "[ file_link -ef file2 ]"
-#
-#     # db is not affected by foreign changes
-#     db.load "$BDM_DB_DIR/${db_name}.db" test_db
-#     assert_equals 1 "${#test_db[@]}"
-#
-#     declare -A record=()
-#     value_arr=("${test_db[@]}")
-#     eval "${value_arr[0]}"
-#     assert_equals "$(realpath file2)" "${record[source]}"
-# } 1>/dev/null 2>&1
-#
-# # foreign file modification to installed file should not break next installation
-# test_install_resilience_to_foreign_modification() {
-#     # copy file1 -> file_copy
-#     transaction.start "$db_name"
-#     transaction.install_file file1 file_copy "$(id -u)" "$(id -g)" 755
-#     transaction.commit
-#
-#     # file correctly installed
-#     assert "[ -f file_copy ]"
-#     assert "[ -z '$(diff file1 file_copy)' ]"
-#
-#     db.load "$BDM_DB_DIR/${db_name}.db" test_db
-#     __old_db="$(declare -p test_db)"
-#
-#     # make foreign change 1
-#     #######################
-#     echo "some modifications" >>file_copy
-#
-#     # copy file1 -> file_copy again
-#     transaction.start "$db_name"
-#     stderr=$(transaction.install_file file1 file_copy "$(id -u)" "$(id -g)" 755 2>&1 >/dev/null)
-#
-#     # check error output
-#     [[ "${stderr//$'\n'/ }" == *"changed externally"* ]] ||
-#         fail "should complain that the target file is changed externally"
-#     echo "$stderr"
-#
-#     # Rerun. The last command is run in subshell and cannot change the `test_db` in this shell
-#     transaction.install_file file1 file_copy "$(id -u)" "$(id -g)" 755 >/dev/null 2>&1
-#
-#     # this should fail, since foreign changes are made, and we should not
-#     # overwrite user's change.
-#     assert_not_equals 0 $?
-#
-#     # commit the changes
-#     transaction.commit
-#
-#     db.load "$BDM_DB_DIR/${db_name}.db" test_db
-#     __new_db="$(declare -p test_db)"
-#
-#     # db should remain unchanged after commit
-#     assert "[ \"\$__old_db\" == \"\$__new_db\" ]"
-# } 1>/dev/null
-#
-# # installation on a existing file that is not inside the db should fail
-# test_install_over_foreign_file() {
-#     echo "this is an existing file" >>file_copy
-#
-#     # copy file1 -> file_copy again
-#     transaction.start "$db_name"
-#     stderr=$(transaction.install_file file1 file_copy "$(id -u)" "$(id -g)" 755 2>&1 >/dev/null)
-#
-#     # this should fail, since foreign changes are made, and we should not
-#     # overwrite user's change.
-#     assert_not_equals 0 $?
-#
-#     # check error output
-#     [[ "${stderr//$'\n'/ }" == *"not managed"* ]] ||
-#         fail "should complain that the target file is not managed"
-# }
-#
-# # if db accidentally removed, existing installation
-# # should not be affected in the next round
-# test_install_resilience_to_db_removal() {
-#     # do a base installation
-#     transaction.start "$db_name"
-#     transaction.install_link file1 file1_link "$(id -u)" "$(id -g)" 755
-#     transaction.install_file file2 file2_copy "$(id -u)" "$(id -g)" 644
-#     transaction.commit
-#
-#     # file correctly installed
-#     assert "[ -L file1_link ]"
-#     assert "[ file1_link -ef file1 ]"
-#     assert "[ -f file2_copy ]"
-#     assert "[ -z '$(diff file2_copy file2)' ]"
-#
-#     # remove db
-#     rm "$BDM_DB_DIR/$db_name"
-#     assert_fail "[ -f $BDM_DB_DIR/$db_name ]"
-#
-#     # install again
-#     transaction.start "$db_name"
-#     transaction.install_link file1 file1_link "$(id -u)" "$(id -g)" 755
-#     transaction.install_file file2 file2_copy "$(id -u)" "$(id -g)" 644
-#     transaction.commit
-#
-#     # file still correctly installed
-#     assert "[ -L file1_link ]"
-#     assert "[ file1_link -ef file1 ]"
-#     assert "[ -f file2_copy ]"
-#     assert "[ -z '$(diff file2_copy file2)' ]"
-#
-#     # new records correctly added to db
-#     db.load "$BDM_DB_DIR/${db_name}.db" test_db
-#     assert_equals 2 "${#test_db[@]}"
-# } >/dev/null 2>&1
-#
-# test_install_directory() {
-#     transaction.start "$db_name"
-#     transaction.install_directory dir1 "$(id -u)" "$(id -g)" 755
-#     transaction.commit
-#
-#     # dir correctly installed
-#     assert "[ -d dir1 ]"
-#     assert "[ $(stat -c "%a" dir1) -eq 755 ]"
-#
-#     # record correctly added to db
-#     db.load "$BDM_DB_DIR/${db_name}.db" test_db
-#     assert_equals 1 "${#test_db[@]}"
-#
-#     # record content is correct
-#     for cmd in "${test_db[@]}"; do
-#         declare -A record=()
-#         eval "$cmd"
-#         assert_equals "" "${record[source]}"
-#         assert_equals "$(realpath dir1)" "${record[target]}"
-#         assert_equals "dir" "${record[type]}"
-#         assert_equals "" "${record[hash]}"
-#         assert_equals 755 "${record[permission]}"
-#     done
-# } 1>/dev/null
-#
-# # install the same directory twice with the same should fail
-# test_install_dir_twice_within_transaction() {
-#     transaction.start "$db_name"
-#     transaction.install_directory dir1 "$(id -u)" "$(id -g)" 755
-#     assert_equals 0 $?
-#     transaction.install_directory dir1 "$(id -u)" "$(id -g)" 755
-#     assert_not_equals 0 $?
-# } 1>/dev/null 2>&1
-#
-# test_install_dir_twice_across_transaction() {
-#     transaction.start "$db_name"
-#     transaction.install_directory dir1 "$(id -u)" "$(id -g)" 755
-#     transaction.commit
-#
-#     # directory installed correctly
-#     assert "[ -d dir1 ]"
-#
-#     transaction.start "$db_name"
-#     transaction.install_directory dir1 "$(id -u)" "$(id -g)" 755
-#     transaction.commit
-#
-#     # directory installed correctly
-#     assert "[ -d dir1 ]"
-#
-#     # db still only has 1 record
-#     db.load "$BDM_DB_DIR/${db_name}.db" test_db
-#     assert_equals 1 "${#test_db[@]}"
-# } 1>/dev/null
-#
-# test_remove_file_within_transaction() {
-#     transaction.start "$db_name"
-#     transaction.install_link file1 link1 "$(id -u)" "$(id -g)" 755
-#     transaction.remove_link file1 link1
-#     transaction.commit
-#
-#     # file correctly removed
-#     assert_fail "[ -L link1 ]"
-#
-#     # record correctly added to db
-#     db.load "$BDM_DB_DIR/${db_name}.db" test_db
-#     assert_equals 0 "${#test_db[@]}"
-# } 1>/dev/null
-#
-# test_remove_file_across_transction() {
-#     transaction.start "$db_name"
-#     transaction.install_link file1 link1 "$(id -u)" "$(id -g)" 755
-#     transaction.commit
-#
-#     transaction.start "$db_name"
-#     transaction.remove_link file1 link1
-#     transaction.commit
-#
-#     # file correctly removed
-#     assert_fail "[ -L link1 ]"
-#
-#     # record correctly removed
-#     db.load "$BDM_DB_DIR/${db_name}.db" test_db
-#     assert_equals 0 "${#test_db[@]}"
-# } 1>/dev/null
-#
-# # if file is removed by user, subsequent removal by bdm should still work
-# test_remove_file_resilience_to_foreign_remove() {
-#     transaction.start "$db_name"
-#     transaction.install_link file1 link1 "$(id -u)" "$(id -g)" 755
-#     transaction.install_file file2 copy2 "$(id -u)" "$(id -g)" 755
-#     transaction.install_link file2 link2 "$(id -u)" "$(id -g)" 755
-#     transaction.commit
-#
-#     # manual removal
-#     rm copy2
-#     unlink link1
-#     unlink link2
-#
-#     # verify removal
-#     assert_fail "[ -L link1 ]"
-#     assert_fail "[ -f copy2 ]"
-#     assert_fail "[ -L link2 ]"
-#
-#     transaction.start "$db_name"
-#     transaction.remove_link file1 link1
-#     assert_equals 0 $?
-#     transaction.remove_file file2 copy2
-#     assert_equals 0 $?
-#     transaction.remove_link file2 link2
-#     assert_equals 0 $?
-#     transaction.commit
-#
-#     # record correctly removed
-#     db.load "$BDM_DB_DIR/${db_name}.db" test_db
-#     assert_equals 0 "${#test_db[@]}"
-# } 1>/dev/null 2>&1
-#
-# # if file is changed by user, subsequent removal by bdm should only remove
-# # records in db, as we should not always respect user's change
-# test_remove_file_resilience_to_foreign_change() {
-#     transaction.start "$db_name"
-#     transaction.install_file file1 copy1 "$(id -u)" "$(id -g)" 755
-#     transaction.commit
-#
-#     # change file content
-#     echo "some spice" >>copy1
-#     old_content="$(cat copy1)"
-#
-#     # remove the installation
-#     transaction.start "$db_name"
-#     transaction.remove_file file1 copy1
-#     transaction.commit
-#
-#     # file remains unchanged
-#     assert "[ -z $(diff <(echo "$old_content") copy1) ]"
-#
-#     # record correctly removed
-#     db.load "$BDM_DB_DIR/${db_name}.db" test_db
-#     assert_equals 0 "${#test_db[@]}"
-# } 1>/dev/null 2>&1
-#
-# # foreign file should not be removed
-# test_remove_foreign_file() {
-#     # change file content
-#     echo "some spice" >>copy1
-#     old_content="$(cat copy1)"
-#
-#     # remove the installation
-#     transaction.start "$db_name"
-#     stderr="$(transaction.remove_link file1 copy1 2>&1 >/dev/null)"
-#     # function call should return success
-#     assert_equals 0 $?
-#     transaction.commit
-#
-#     # check error output
-#     [[ "${stderr//$'\n'/ }" == *"not managed"* ]] ||
-#         fail "should warn about the foreign file"
-# }
-#
-# # if db accidentally removed, removal should not be affected in the next round
-# test_remove_file_resilience_to_db_removal() {
-#     transaction.start "$db_name"
-#     transaction.install_file file1 copy1 "$(id -u)" "$(id -g)" 755
-#     transaction.commit
-#
-#     # remove db
-#     rm "$BDM_DB_DIR/$db_name"
-#     assert_fail "[ -f $BDM_DB_DIR/$db_name ]"
-#
-#     # remove the installation
-#     transaction.start "$db_name"
-#     transaction.remove_file file1 copy1
-#     assert_equals 0 $?
-#     transaction.commit
-#
-#     # file removed
-#     assert_fail "[ -f copy1 ]"
-#
-#     # record correctly removed
-#     db.load "$BDM_DB_DIR/${db_name}.db" test_db
-#     assert_equals 0 "${#test_db[@]}"
-# } 1>/dev/null 2>&1
-#
-# # non-existing file should just be skipped
-# test_remove_non_existing_file() {
-#     # remove the installation
-#     transaction.start "$db_name"
-#     transaction.remove_link file1 some_copy
-#     assert_equals 0 $?
-#     transaction.commit
-# } 1>/dev/null 2>&1
-#
-# test_remove_directory_within_transaction() {
-#     transaction.start "$db_name"
-#     transaction.install_directory dir1 "$(id -u)" "$(id -g)" 755
-#     transaction.remove_directory dir1
-#     transaction.commit
-#
-#     # dir correctly removed
-#     assert_fail "[ -d dir1 ]"
-#
-#     # record correctly removed
-#     db.load "$BDM_DB_DIR/${db_name}.db" test_db
-#     assert_equals 0 "${#test_db[@]}"
-# } 1>/dev/null
-#
-# test_remove_directory_across_transaction() {
-#     transaction.start "$db_name"
-#     transaction.install_directory dir1 "$(id -u)" "$(id -g)" 755
-#     transaction.commit
-#
-#     transaction.start "$db_name"
-#     transaction.remove_directory dir1
-#     assert_equals 0 $?
-#     transaction.commit
-#
-#     # dir correctly removed
-#     assert_fail "[ -d dir1 ]"
-#
-#     # record correctly removed
-#     db.load "$BDM_DB_DIR/${db_name}.db" test_db
-#     assert_equals 0 "${#test_db[@]}"
-# } 1>/dev/null
-#
-# # if directory is remove by user, subsequent removal should still succeed
-# test_remove_dir_resilience_to_foreign_remove() {
-#     transaction.start "$db_name"
-#     transaction.install_directory dir1 "$(id -u)" "$(id -g)" 755
-#     transaction.commit
-#
-#     # remove directory manually
-#     rm -r dir1
-#     assert_fail "[ -d dir1 ]"
-#
-#     transaction.start "$db_name"
-#     transaction.remove_directory dir1
-#     assert_equals 0 $?
-#     transaction.commit
-#
-#     # dir correctly removed
-#     assert_fail "[ -d dir1 ]"
-#
-#     # record correctly removed
-#     db.load "$BDM_DB_DIR/${db_name}.db" test_db
-#     assert_equals 0 "${#test_db[@]}"
-# } 1>/dev/null 2>&1
-#
-# # remove foreign directory should always succeess, in the directory case,
-# # it is equvalent to `resistance_to_db_removal`, since the foreign dir is
-# # not recorded in the db.
-# test_remove_foreign_directory() {
-#     # create the directory
-#     mkdir dir1
-#     assert "[ -d dir1 ]"
-#
-#     transaction.start "$db_name"
-#     transaction.remove_directory dir1
-#     assert_equals 0 $?
-#     transaction.commit
-#
-#     # record removed
-#     db.load "$BDM_DB_DIR/${db_name}.db" test_db
-#     assert_equals 0 "${#test_db[@]}"
-# } 1>/dev/null 2>&1
-#
-# # this should just skip
-# test_remove_non_existing_directory() {
-#     transaction.start "$db_name"
-#     transaction.remove_directory some_dir
-#     assert_equals 0 $?
-#     transaction.commit
-#
-#     # record removed
-#     db.load "$BDM_DB_DIR/${db_name}.db" test_db
-#     assert_equals 0 "${#test_db[@]}"
-# } 1>/dev/null 2>&1
-#
-# test_purge() {
-#     transaction.start "$db_name"
-#     transaction.install_directory dir1 "$(id -u)" "$(id -g)" 755
-#     transaction.install_link file1 dir1/link1 "$(id -u)" "$(id -g)" 755
-#     transaction.install_file file2 dir1/file2 "$(id -u)" "$(id -g)" 755
-#     transaction.commit
-#
-#     # targets installed
-#     assert "[[ -L dir1/link1 && dir1/link1 -ef file1 ]]"
-#     assert "[ -f dir1/file2 ]"
-#     assert_equals "$(hash_file dir1/file2)" "$(hash_file file2)"
-#     assert "[ -d dir1 ]"
-#
-#     # record correctly added to db
-#     db.load "$BDM_DB_DIR/${db_name}.db" test_db
-#     assert_equals 3 "${#test_db[@]}"
-#
-#     transaction.start "$db_name"
-#     transaction.purge_leftovers
-#     transaction.commit
-#
-#     # targets removed
-#     assert_fail "[ -L dir1/link1 ]"
-#     assert_fail "[ -f dir1/file2 ]"
-#     assert_fail "[ -d dir1 ]"
-#
-#     # record removed
-#     db.load "$BDM_DB_DIR/${db_name}.db" test_db
-#     assert_equals 0 "${#test_db[@]}"
-# } 1>/dev/null
-#
-# test_backup_non_existing_target() {
-#     transaction.start "$db_name"
-#     # nothing should happen
-#     transaction.backup_if_not_installed foreign_file
-#     assert_equals 0 $?
-#     transaction.commit
-# }
-#
-# test_backup_foreign_file() {
-#     transaction.start "$db_name"
-#
-#     # create a foreign file
-#     echo "foreign file" >foreign_file
-#     assert "[ -f foreign_file ]"
-#
-#     transaction.backup_if_not_installed foreign_file
-#     assert_equals 0 $?
-#
-#     # file successfully backed
-#     assert_fail "[ -f foreign_file ]"
-#     assert "[ -f foreign_file.bdm_bak_* ]"
-#
-#     transaction.commit
-# }
-#
-# test_backup_with_src() {
-#     transaction.start "$db_name"
-#
-#     # install file manually
-#     ln -s "file1" "link1"
-#     assert "[ -L link1 ]"
-#
-#     transaction.backup_if_not_installed file1 link1
-#     assert_equals 0 $?
-#
-#     # link1 should not be backed up
-#     assert "[ -L link1 ]"
-#     assert_fail "[ -L link1.bdm_bak_* ]"
-#
-#     transaction.commit
-# }
-#
-# test_backup_file_with_sudo() {
-#     transaction.start "$db_name"
-#
-#     # create a foreign file
-#     echo "foreign file" >foreign_file
-#     sudo chown root:root foreign_file
-#     assert "[ -f foreign_file ]"
-#     assert "[[ $(stat -c %u foreign_file) == $(id -u root) ]]"
-#
-#     transaction.backup_if_not_installed foreign_file
-#     assert_equals 0 $?
-#
-#     # file successfully backed
-#     assert_fail "[ -f foreign_file ]"
-#     assert "[ -f foreign_file.bdm_bak_* ]"
-#
-#     transaction.commit
-# }
-#
-# test_backup_installed_file_1() {
-#     transaction.start "$db_name"
-#     transaction.install_link file1 link1 "$(id -u)" "$(id -g)" 755
-#     transaction.commit
-#
-#     transaction.start "$db_name"
-#     transaction.backup_if_not_installed link1
-#     assert_equals 0 $?
-#
-#     # link1 should not be backed up
-#     assert "[ -L link1 ]"
-#     assert_fail "[ -L link1.bdm_bak_* ]"
-#
-#     transaction.commit
-# } 1>/dev/null
-#
-# test_backup_installed_file_2() {
-#     transaction.start "$db_name"
-#     transaction.install_link file1 link1 "$(id -u)" "$(id -g)" 755
-#     transaction.commit
-#
-#     # remove source file
-#     rm file1
-#     assert_fail "[ -f file1 ]"
-#
-#     transaction.start "$db_name"
-#     transaction.backup_if_not_installed link1
-#     assert_equals 0 $?
-#
-#     # link1 should be backed up, if source file is removed (not installed anymore)
-#     assert_fail "[ -L link1 ]"
-#     assert "[ -L link1.bdm_bak_* ]"
-#
-#     transaction.commit
-# } 1>/dev/null
-#
-# test_backup_installed_modified_file() {
-#     transaction.start "$db_name"
-#     transaction.install_file file1 file1_copy "$(id -u)" "$(id -g)" 755
-#     transaction.commit
-#
-#     # modify the destination file
-#     echo "some spice" >>file1_copy
-#
-#     transaction.start "$db_name"
-#     transaction.backup_if_not_installed file1_copy
-#     assert_equals 0 $?
-#
-#     # link1 should be backed up, if target file is no longer managed by bdm
-#     assert_fail "[ -f file1_copy ]"
-#     assert "[ -f file1_copy.bdm_bak_* ]"
-#
-#     transaction.commit
-# } 1>/dev/null
-#
-# test_backup_within_transaction() {
-#     transaction.start "$db_name"
-#     transaction.install_file file1 file1_copy "$(id -u)" "$(id -g)" 755
-#
-#     transaction.backup_if_not_installed file1_copy
-#     assert_equals 0 $?
-#
-#     transaction.commit
-#
-#     # link1 should not be backed up, if tgt is installed within same transaction
-#     assert "[ -f file1_copy ]"
-#     assert_fail "[ -f file1_copy.bdm_bak_* ]"
-# } 1>/dev/null
+    assert_no_diff "$BDM_PERSIST_DIR/pkg/${record[src_cache]}" tpl1
+    assert_no_diff "$BDM_PERSIST_DIR/pkg/${record[tgt_cache]}" "$tgt_dir/rendered1"
+
+    # Check redundant files
+    assert_equals 4 "$(ls "$BDM_PERSIST_DIR/pkg" | wc -l)"
+} 1>&"$_OUT"
+
+# Bdm should be able to correctly handle installation type change
+test_change_install_type_across_transaction_1() {
+    transaction.start pkg
+    transaction.install_link pkg file1 "$tgt_dir/tgt" "$(id -u)" "$(id -g)"
+    assert_equals 0 $?
+    transaction.commit pkg
+
+    assert "[[ -L '$tgt_dir/tgt' ]]"
+    assert "[[ '$tgt_dir/tgt' -ef file1 ]]"
+
+    # Reinstall Copy ----------------------------------------------------------
+    transaction.start pkg
+    transaction.install_copy pkg file2 "$tgt_dir/tgt" "$(id -u)" "$(id -g)" 666
+    assert_equals 0 $?
+    transaction.commit pkg
+
+    # file correctly installed
+    assert "[[ -f '$tgt_dir/tgt' ]]"
+    assert "[[ ! -L '$tgt_dir/tgt' ]]"
+    assert_no_diff file2 "$tgt_dir/tgt"
+    assert_equals 666 "$(stat -c "%a" "$tgt_dir/tgt")"
+
+    # db is not changed
+    local -a db=()
+    db.load "$BDM_DB_DIR/pkg.db" db
+    assert_equals 2 "${#db[@]}"
+    local -a record_cmds=()
+    transaction.db_non_meta_records db record_cmds
+    assert_equals 1 "${#record_cmds[@]}"
+
+    local -A record=()
+    eval "${record_cmds[0]}"
+    assert_equals 1 "${record[id]}"
+    assert_equals 'file2' "${record[source]}"
+    assert_equals "$(realpath -s "$tgt_dir/tgt")" "${record[target]}"
+    assert_equals 'file' "${record[type]}"
+    assert_equals 666 "${record[permission]}"
+
+    # Check src and tgt cache
+    assert "[[ -n '${record[src_cache]}' ]]"
+    assert "[[ -n '${record[tgt_cache]}' ]]"
+    assert_no_diff "$BDM_PERSIST_DIR/pkg/${record[src_cache]}" file2
+    assert_no_diff "$BDM_PERSIST_DIR/pkg/${record[tgt_cache]}" "$tgt_dir/tgt"
+
+    # Reinstall Template ------------------------------------------------------
+    transaction.start pkg
+    transaction.install_template pkg tpl1 "$tgt_dir/tgt" "$(id -u)" "$(id -g)" 777
+    assert_equals 0 $?
+    transaction.commit pkg
+
+    assert "[[ -f '$tgt_dir/tgt' ]]"
+    assert "[[ ! -L '$tgt_dir/tgt' ]]"
+    assert_equals 'A=1 B=42' "$(cat "$tgt_dir/tgt")"
+    assert_equals 777 "$(stat -c "%a" "$tgt_dir/tgt")"
+
+    # db is not changed
+    local -a db=()
+    db.load "$BDM_DB_DIR/pkg.db" db
+    assert_equals 2 "${#db[@]}"
+    local -a record_cmds=()
+    transaction.db_non_meta_records db record_cmds
+    assert_equals 1 "${#record_cmds[@]}"
+
+    local -A record=()
+    eval "${record_cmds[0]}"
+    assert_equals 1 "${record[id]}"
+    assert_equals 'tpl1' "${record[source]}"
+    assert_equals "$(realpath -s "$tgt_dir/tgt")" "${record[target]}"
+    assert_equals 'template' "${record[type]}"
+    assert_equals 777 "${record[permission]}"
+
+    # Check src and tgt cache
+    assert "[[ -n '${record[src_cache]}' ]]"
+    assert "[[ -n '${record[tgt_cache]}' ]]"
+    assert_no_diff "$BDM_PERSIST_DIR/pkg/${record[src_cache]}" tpl1
+    assert_no_diff "$BDM_PERSIST_DIR/pkg/${record[tgt_cache]}" "$tgt_dir/tgt"
+
+    # Check redundant files
+    assert_equals 4 "$(ls "$BDM_PERSIST_DIR/pkg" | wc -l)"
+} 1>&"$_OUT"
+
+# Bdm should be able to correctly handle installation type change
+test_change_install_type_across_transaction_2() {
+    transaction.start pkg
+    transaction.install_link pkg file1 "$tgt_dir/tgt" "$(id -u)" "$(id -g)"
+    assert_equals 0 $?
+    transaction.commit pkg
+
+    assert "[[ -L '$tgt_dir/tgt' ]]"
+    assert "[[ '$tgt_dir/tgt' -ef file1 ]]"
+
+    # Reinstall Copy ----------------------------------------------------------
+    transaction.start pkg
+    transaction.install_copy pkg dir1 "$tgt_dir/tgt" "$(id -u)" "$(id -g)" 777
+    assert_equals 0 $?
+    transaction.commit pkg
+
+    # file correctly installed
+    assert "[[ -d '$tgt_dir/tgt' ]]"
+    assert "[[ ! -L '$tgt_dir/tgt' ]]"
+    assert_no_diff dir1/file4 "$tgt_dir/tgt/file4"
+    assert_no_diff dir1/dir2/file5 "$tgt_dir/tgt/dir2/file5"
+    assert_no_diff dir1/dir2/file6 "$tgt_dir/tgt/dir2/file6"
+    assert_equals 777 "$(stat -c "%a" "$tgt_dir/tgt")"
+
+    # db is not changed
+    local -a db=()
+    db.load "$BDM_DB_DIR/pkg.db" db
+    assert_equals 2 "${#db[@]}"
+    local -a record_cmds=()
+    transaction.db_non_meta_records db record_cmds
+    assert_equals 1 "${#record_cmds[@]}"
+
+    local -A record=()
+    eval "${record_cmds[0]}"
+    assert_equals 1 "${record[id]}"
+    assert_equals 'dir1' "${record[source]}"
+    assert_equals "$(realpath -s "$tgt_dir/tgt")" "${record[target]}"
+    assert_equals 'dir' "${record[type]}"
+    assert_equals 777 "${record[permission]}"
+
+    # Check src and tgt cache
+    assert "[[ -n '${record[src_cache]}' ]]"
+    assert "[[ -n '${record[tgt_cache]}' ]]"
+    assert_no_diff "$BDM_PERSIST_DIR/pkg/${record[src_cache]}/file4" dir1/file4
+    assert_no_diff "$BDM_PERSIST_DIR/pkg/${record[src_cache]}/dir2/file5" dir1/dir2/file5
+    assert_no_diff "$BDM_PERSIST_DIR/pkg/${record[src_cache]}/dir2/file6" dir1/dir2/file6
+
+    # Reinstall Template ------------------------------------------------------
+    transaction.start pkg
+    transaction.install_template pkg tpl1 "$tgt_dir/tgt" "$(id -u)" "$(id -g)" 777
+    assert_equals 0 $?
+    transaction.commit pkg
+
+    assert "[[ -f '$tgt_dir/tgt' ]]"
+    assert "[[ ! -L '$tgt_dir/tgt' ]]"
+    assert_equals 'A=1 B=42' "$(cat "$tgt_dir/tgt")"
+    assert_equals 777 "$(stat -c "%a" "$tgt_dir/tgt")"
+
+    # db is not changed
+    local -a db=()
+    db.load "$BDM_DB_DIR/pkg.db" db
+    assert_equals 2 "${#db[@]}"
+    local -a record_cmds=()
+    transaction.db_non_meta_records db record_cmds
+    assert_equals 1 "${#record_cmds[@]}"
+
+    local -A record=()
+    eval "${record_cmds[0]}"
+    assert_equals 1 "${record[id]}"
+    assert_equals 'tpl1' "${record[source]}"
+    assert_equals "$(realpath -s "$tgt_dir/tgt")" "${record[target]}"
+    assert_equals 'template' "${record[type]}"
+    assert_equals 777 "${record[permission]}"
+
+    # Check src and tgt cache
+    assert "[[ -n '${record[src_cache]}' ]]"
+    assert "[[ -n '${record[tgt_cache]}' ]]"
+    assert_no_diff "$BDM_PERSIST_DIR/pkg/${record[src_cache]}" tpl1
+    assert_no_diff "$BDM_PERSIST_DIR/pkg/${record[tgt_cache]}" "$tgt_dir/tgt"
+
+    # Check redundant files
+    assert_equals 4 "$(ls "$BDM_PERSIST_DIR/pkg" | wc -l)"
+} 1>&"$_OUT"
+
+# foreign file removal to installed file should not break next installation
+test_install_resilience_to_foreign_remove() {
+    # link file1 -> file_link
+    transaction.start pkg
+    transaction.install_link pkg file1 "$tgt_dir/link1" "$(id -u)" "$(id -g)"
+    assert_equals 0 $?
+    transaction.commit pkg
+
+    # file correctly installed
+    assert "[[ -L $tgt_dir/link1 ]]"
+
+    # Make foreign change 1 ---------------------------------------------------
+    unlink "$tgt_dir/link1"
+
+    # link file1 -> file_link again
+    transaction.start pkg
+    transaction.install_link pkg file1 "$tgt_dir/link1" "$(id -u)" "$(id -g)"
+    assert_equals 0 $?
+    transaction.commit pkg
+
+    # new link correctly installed
+    assert "[[ -L $tgt_dir/link1 ]]"
+    assert "[[ '$tgt_dir/link1' -ef file1 ]]"
+
+    # db is not affected by foreign changes
+    local -a db=()
+    db.load "$BDM_DB_DIR/pkg.db" db
+    assert_equals 2 "${#db[@]}"
+    local -a record_cmds=()
+    transaction.db_non_meta_records db record_cmds
+    assert_equals 1 "${#record_cmds[@]}"
+
+    local -A record=()
+    eval "${record_cmds[0]}"
+    assert_equals 1 "${record[id]}"
+    assert_equals "$(realpath file1)" "${record[source]}"
+    assert_equals "$(realpath -s "$tgt_dir/link1")" "${record[target]}"
+    assert_equals 'link' "${record[type]}"
+
+    # Make foreign change 2 ---------------------------------------------------
+    unlink "$tgt_dir/link1"
+
+    # link file1 -> file_link again
+    transaction.start pkg
+    transaction.install_link pkg file2 "$tgt_dir/link1" "$(id -u)" "$(id -g)"
+    transaction.commit pkg
+
+    # new link correctly installed
+    assert "[[ -L '$tgt_dir/link1' ]]"
+    assert "[[ '$tgt_dir/link1' -ef file2 ]]"
+
+    # db is not affected by foreign changes
+    local -a db=()
+    db.load "$BDM_DB_DIR/pkg.db" db
+    assert_equals 2 "${#db[@]}"
+    local -a record_cmds=()
+    transaction.db_non_meta_records db record_cmds
+    assert_equals 1 "${#record_cmds[@]}"
+
+    local -A record=()
+    eval "${record_cmds[0]}"
+    assert_equals 1 "${record[id]}"
+    assert_equals "$(realpath file2)" "${record[source]}"
+    assert_equals "$(realpath -s "$tgt_dir/link1")" "${record[target]}"
+    assert_equals 'link' "${record[type]}"
+} 1>&"$_OUT"
+
+# foreign file modification to installed file should not break next installation
+test_install_resilience_to_foreign_modification() {
+    # copy file1 -> file_copy
+    transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/copy1" "$(id -u)" "$(id -g)" 755
+    assert_equals 0 $?
+    transaction.commit pkg
+
+    # file correctly installed
+    assert "[[ -f '$tgt_dir/copy1' ]]"
+    assert_no_diff file1 "$tgt_dir/copy1"
+
+    local -a db=()
+    db.load "$BDM_DB_DIR/pkg.db" db
+    __old_db="$(declare -p db)"
+
+    # Make foreign change 1 ---------------------------------------------------
+    echo "some modifications" >>"$tgt_dir/copy1"
+
+    # copy file1 -> file_copy again
+    local stderr
+    transaction.start pkg
+
+    exec 3<> <(:)
+    transaction.install_copy pkg file1 "$tgt_dir/copy1" "$(id -u)" "$(id -g)" 755 2>&3 >/dev/null
+    assert_not_equals 0 $?
+    read -r -t1 -u3 stderr
+    exec 3>&-
+    assert_matches '.*modified externally.*' "$stderr"
+
+    transaction.rollback pkg
+    assert_equals 0 $?
+
+    # db should remain unchanged after rollback
+    local -a db=()
+    db.load "$BDM_DB_DIR/pkg.db" db
+    __new_db="$(declare -p db)"
+    assert_equals "$__old_db" "$__new_db"
+
+    local -a record_cmds=()
+    transaction.db_non_meta_records db record_cmds
+    assert_equals 1 "${#record_cmds[@]}"
+
+    local -A record=()
+    eval "${record_cmds[0]}"
+    assert_equals 1 "${record[id]}"
+    assert_equals "file1" "${record[source]}"
+    assert_equals "$(realpath -s "$tgt_dir/copy1")" "${record[target]}"
+    assert_equals 'file' "${record[type]}"
+
+    # Cache should remain unchanged after rollback
+    assert "[[ -n '${record[src_cache]}' ]]"
+    assert "[[ -n '${record[tgt_cache]}' ]]"
+    assert_no_diff file1 "$BDM_PERSIST_DIR/pkg/${record[src_cache]}"
+    assert_no_diff <(head -n -1 "$tgt_dir/copy1") "$BDM_PERSIST_DIR/pkg/${record[tgt_cache]}"
+} 1>&"$_OUT"
+
+# installation on a existing file that is not inside the db should fail
+test_install_over_foreign_file() {
+    local content="this is an existing file"
+    echo "$content" >>"$tgt_dir/copy"
+
+    # copy file1 -> file_copy again
+    transaction.start pkg
+    exec 3<> <(:)
+    transaction.install_copy pkg file1 "$tgt_dir/copy" "$(id -u)" "$(id -g)" 755 2>&3 >/dev/null
+    assert_not_equals 0 $?
+    read -r -t1 -u3 stderr
+    exec 3>&-
+
+    # Should complain taht the file is not managed
+    assert_matches '.*not managed.*' "$stderr"
+
+    transaction.rollback pkg
+    assert_equals 0 $?
+
+    # No db should be saved
+    assert_fail "[[ -f '$BDM_DB_DIR/pkg.db' ]]"
+
+    # Tgt file shouldn't be changed
+    assert_equals "$content" "$(cat "$tgt_dir/copy")"
+}
+
+# if db accidentally removed, existing installation
+# should not be affected in the next round
+test_install_resilience_to_db_removal() {
+    # do a base installation
+    transaction.start pkg
+    transaction.install_link pkg file1 "$tgt_dir/link" "$(id -u)" "$(id -g)"
+    transaction.install_copy pkg file2 "$tgt_dir/copy" "$(id -u)" "$(id -g)" 644
+    transaction.commit pkg
+
+    # file correctly installed
+    assert "[[ -L '$tgt_dir/link' ]]"
+    assert "[[ '$tgt_dir/link' -ef file1 ]]"
+    assert "[[ -f '$tgt_dir/copy' ]]"
+    assert_no_diff file2 "$tgt_dir/copy"
+
+    # remove db
+    rm "$BDM_DB_DIR/pkg.db"
+    assert_fail "[[ -f $BDM_DB_DIR/pkg.db ]]"
+
+    # install again
+    transaction.start pkg
+    transaction.install_link pkg file1 "$tgt_dir/link" "$(id -u)" "$(id -g)"
+    transaction.install_copy pkg file2 "$tgt_dir/copy" "$(id -u)" "$(id -g)" 644
+    transaction.commit pkg
+
+    # file still correctly installed
+    assert "[[ -L '$tgt_dir/link' ]]"
+    assert "[[ '$tgt_dir/link' -ef file1 ]]"
+    assert "[[ -f '$tgt_dir/copy' ]]"
+    assert_no_diff file2 "$tgt_dir/copy"
+
+    # new records correctly added to db
+    local -a db=()
+    db.load "$BDM_DB_DIR/pkg.db" db
+    assert_equals 3 "${#db[@]}"
+
+    # Old cache cleared
+    assert_equals 4 "$(ls "$BDM_PERSIST_DIR/pkg" | wc -l)"
+} 1>&"$_OUT" 2>&1
+
+test_purge() {
+    transaction.start pkg
+    transaction.install_link pkg file1 "$tgt_dir/link1" "$(id -u)" "$(id -g)"
+    transaction.install_copy pkg file2 "$tgt_dir/file2" "$(id -u)" "$(id -g)" 755
+    transaction.install_copy pkg dir1 "$tgt_dir/dir1" "$(id -u)" "$(id -g)" 755
+    transaction.install_template pkg tpl1 "$tgt_dir/rendered1" "$(id -u)" "$(id -g)" 755
+    transaction.commit pkg
+    assert_equals 0 $?
+
+    # targets installed
+    assert "[[ '$tgt_dir/link1' -ef file1 ]]"
+    assert_no_diff file2 "$tgt_dir/file2"
+    assert "[[ -d '$tgt_dir/dir1' ]]"
+    assert "[[ -f '$tgt_dir/rendered1' ]]"
+
+    # record correctly added to db
+    local -a db=()
+    db.load "$BDM_DB_DIR/pkg.db" db
+    assert_equals 5 "${#db[@]}"
+    assert_equals 7 "$(ls "$BDM_PERSIST_DIR/pkg" | wc -l)"
+
+    # Start second transaction with only one file installed -------------------
+    transaction.start pkg
+    transaction.install_link pkg file1 "$tgt_dir/link1" "$(id -u)" "$(id -g)"
+    transaction.commit pkg
+    assert_equals 0 $?
+
+    # Purge leftovers
+    transaction.purge_leftovers pkg
+    assert_equals 0 $?
+
+    # Targets removed
+    assert "[[ -L '$tgt_dir/link1' ]]"
+    assert "[[ '$tgt_dir/link1' -ef file1 ]]"
+    assert_fail "[[ -e '$tgt_dir/file2' ]]"
+    assert_fail "[[ -e '$tgt_dir/dir1' ]]"
+    assert_fail "[[ -e '$tgt_dir/rendered1' ]]"
+
+    # Record correctly added to db
+    local -a db=()
+    db.load "$BDM_DB_DIR/pkg.db" db
+    assert_equals 2 "${#db[@]}"
+
+    # Persist files correctly removed
+    assert_equals 3 "$(ls "$BDM_PERSIST_DIR/pkg" | wc -l)"
+} 1>&"$_OUT"
+
+# If file is removed by user, subsequent removal by bdm should still work
+test_purge_resilience_to_foreign_remove() {
+    transaction.start pkg
+    transaction.install_link pkg file1 "$tgt_dir/link1" "$(id -u)" "$(id -g)"
+    transaction.install_copy pkg file2 "$tgt_dir/copy2" "$(id -u)" "$(id -g)" 755
+    transaction.install_template pkg tpl1 "$tgt_dir/rendered1" "$(id -u)" "$(id -g)" 755
+    transaction.commit pkg
+    assert_equals 0 $?
+
+    # verify installation
+    assert "[[ -L '$tgt_dir/link1' ]]"
+    assert "[[ -f '$tgt_dir/copy2' ]]"
+    assert "[[ -f '$tgt_dir/rendered1' ]]"
+
+    # manual removal
+    unlink "$tgt_dir/link1"
+    rm "$tgt_dir/copy2"
+    rm "$tgt_dir/rendered1"
+
+    # verify removal
+    assert_fail "[[ -L '$tgt_dir/link1' ]]"
+    assert_fail "[[ -f '$tgt_dir/copy2' ]]"
+    assert_fail "[[ -f '$tgt_dir/rendered1' ]]"
+
+    transaction.start pkg
+    transaction.commit pkg
+    assert_equals 0 $?
+    transaction.purge_leftovers pkg
+    assert_equals 0 $?
+
+    # record correctly removed
+    local -a db=()
+    db.load "$BDM_DB_DIR/pkg.db" db
+    assert_equals 1 "${#db[@]}"
+    assert_equals 2 "$(ls "$BDM_PERSIST_DIR/pkg" | wc -l)"
+} 1>&"$_OUT" 2>&1
+
+# if file is changed by user, subsequent removal by bdm should only remove
+# records in db, as we should not always respect user's change
+test_purge_resilience_to_foreign_change() {
+    transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/copy1" "$(id -u)" "$(id -g)" 755
+    transaction.commit pkg
+
+    # Cache correctly installed
+    assert_equals 3 "$(ls "$BDM_PERSIST_DIR/pkg" | wc -l)"
+
+    # change file content
+    echo "some spice" >>"$tgt_dir/copy1"
+    old_content="$(cat "$tgt_dir/copy1")"
+
+    # remove the installation
+    transaction.start pkg
+    transaction.commit pkg
+
+    # file remains unchanged
+    local stderr=''
+    exec 3<> <(:)
+    transaction.purge_leftovers pkg 2>&3
+    assert_equals 0 $?
+    read -r -t1 -u3 stderr
+    exec 3>&-
+
+    assert_matches '.*modified externally.*' "$stderr"
+    assert_equals "$old_content" "$(cat "$tgt_dir/copy1")"
+
+    # record correctly removed
+    db.load "$BDM_DB_DIR/pkg.db" db
+    assert_equals 1 "${#db[@]}"
+
+    # Cache correctly removed
+    assert_equals 2 "$(ls "$BDM_PERSIST_DIR/pkg" | wc -l)"
+} 1>&"$_OUT"
+
+# if db accidentally removed, removal should not be affected in the next round
+test_purge_resilience_to_db_removal() {
+    transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/copy1" "$(id -u)" "$(id -g)" 755
+    transaction.commit pkg
+    assert_equals 0 $?
+
+    # remove db
+    rm "$BDM_DB_DIR/pkg.db"
+    assert_fail "[[ -f $BDM_DB_DIR/pkg.db ]]"
+
+    # remove the installation
+    transaction.start pkg
+    transaction.commit pkg
+    transaction.purge_leftovers pkg
+    assert_equals 0 $?
+
+    # file removed
+    # assert_fail "[[ -f '$tgt_dir/copy1' ]]"
+    assert "[[ -f '$tgt_dir/copy1' ]]"
+
+    # record correctly removed
+    local -a db=()
+    db.load "$BDM_DB_DIR/pkg.db" db
+    assert_equals 1 "${#db[@]}"
+} 1>&"$_OUT"
+
+test_rollback_to_empty_state() {
+    transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/copy1" "$(id -u)" "$(id -g)" 755
+    assert_equals 0 $?
+
+    local stderr=''
+    exec 3<> <(:)
+    transaction.install_copy pkg file2 "/copy2" "$(id -u)" "$(id -g)" 755 2>&3
+    assert_not_equals 0 $?
+    read -r -t1 -u3 stderr
+    exec 3>&-
+    assert_matches '.*Permission denied.*' "$stderr"
+
+    # Rollback should succeed
+    transaction.rollback pkg
+    assert_equals 0 $?
+
+    # Everything should return to the original state
+    assert_fail "[[ -f '$tgt_dir/copy1' ]]"
+} 1>&"$_OUT"
+
+test_rollback_installed_file() {
+    # First pass install
+    transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/copy1" "$(id -u)" "$(id -g)" 755
+    transaction.commit pkg
+    assert_equals 0 $?
+
+    # Change file1 content
+    local original_file1_content=''
+    original_file1_content="$(cat file1)"
+    echo "Some spice" >>file1
+
+    local -a db=()
+    db.load "$BDM_DB_DIR/pkg.db" db
+    local old_db_content="${db[*]}"
+
+    # Second pass install
+    transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/copy1" "$(id -u)" "$(id -g)" 755
+    assert_equals 0 $?
+    # Install file2 should fail due to permission
+    local stderr=''
+    exec 3<> <(:)
+    transaction.install_copy pkg file2 "/copy2" "$(id -u)" "$(id -g)" 755 2>&3
+    assert_not_equals 0 $?
+    read -r -t1 -u3 stderr
+    exec 3>&-
+    assert_matches '.*Permission denied.*' "$stderr"
+
+    # Rollback should succeed
+    transaction.rollback pkg
+    assert_equals 0 $?
+
+    # Everything should return to the original state
+    assert "[[ -f '$tgt_dir/copy1' ]]"
+    assert_equals "$original_file1_content" "$(cat "$tgt_dir/copy1")"
+
+    local -a db=()
+    db.load "$BDM_DB_DIR/pkg.db" db
+    local new_db_content="${db[*]}"
+    assert_equals "$old_db_content" "$new_db_content"
+} 1>&"$_OUT" 2>&1
+
+test_rollback_installed_link() {
+    # First pass install
+    transaction.start pkg
+    transaction.install_link pkg file1 "$tgt_dir/tgt1" "$(id -u)" "$(id -g)"
+    transaction.commit pkg
+    assert_equals 0 $?
+
+    # Change file1 content
+    assert "[[ -L '$tgt_dir/tgt1' && '$tgt_dir/tgt1' -ef file1 ]]"
+
+    # Second pass install
+    transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/tgt1" "$(id -u)" "$(id -g)" 755
+    assert_equals 0 $?
+    assert_no_diff file1 "$tgt_dir/tgt1"
+
+    # Install file2 should fail due to permission
+    local stderr=''
+    exec 3<> <(:)
+    transaction.install_copy pkg file2 "/copy2" "$(id -u)" "$(id -g)" 755 2>&3
+    assert_not_equals 0 $?
+    read -r -t1 -u3 stderr
+    exec 3>&-
+    assert_matches '.*Permission denied.*' "$stderr"
+
+    # Rollback should succeed
+    transaction.rollback pkg
+    assert_equals 0 $?
+
+    # Everything should return to the original state
+    assert "[[ -L '$tgt_dir/tgt1' && '$tgt_dir/tgt1' -ef file1 ]]"
+} 1>&"$_OUT" 2>&1
+
+test_rollback_installed_dir() {
+    # First pass install
+    transaction.start pkg
+    transaction.install_link pkg dir1 "$tgt_dir/copy1" "$(id -u)" "$(id -g)"
+    transaction.commit pkg
+    assert_equals 0 $?
+
+    # Change file1 content
+    assert "[[ -d '$tgt_dir/copy1' ]]"
+    assert_no_diff dir1 "$tgt_dir/copy1"
+
+    # Second pass install
+    transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/copy1" "$(id -u)" "$(id -g)" 755
+    assert_equals 0 $?
+    # Install file2 should fail due to permission
+    local stderr=''
+    exec 3<> <(:)
+    transaction.install_copy pkg file2 "/copy2" "$(id -u)" "$(id -g)" 755 2>&3
+    assert_not_equals 0 $?
+    read -r -t1 -u3 stderr
+    exec 3>&-
+    assert_matches '.*Permission denied.*' "$stderr"
+
+    # Rollback should succeed
+    transaction.rollback pkg
+    assert_equals 0 $?
+
+    # Everything should return to the original state
+    assert "[[ -d '$tgt_dir/copy1' ]]"
+    assert_no_diff dir1 "$tgt_dir/copy1"
+} 1>&"$_OUT" 2>&1
+
+test_rollback_installed_template() {
+    # First pass install
+    transaction.start pkg
+    transaction.install_template pkg tpl1 "$tgt_dir/rendered1" "$(id -u)" "$(id -g)" 755
+    transaction.commit pkg
+    assert_equals 0 $?
+
+    # Change file1 content
+    assert "[[ -f '$tgt_dir/rendered1' ]]"
+    # Change file1 content
+    local original_rendered_content=''
+    original_rendered_content="$(cat "$tgt_dir/rendered1")"
+    echo "Some spice" >>"tpl1"
+
+    # Second pass install
+    transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/rendered1" "$(id -u)" "$(id -g)" 755
+    assert_equals 0 $?
+    assert_not_equals "$original_file1_content" "$(cat "$tgt_dir/rendered1")"
+
+    # Install file2 should fail due to permission
+    local stderr=''
+    exec 3<> <(:)
+    transaction.install_copy pkg file2 "/copy2" "$(id -u)" "$(id -g)" 755 2>&3
+    assert_not_equals 0 $?
+    read -r -t1 -u3 stderr
+    exec 3>&-
+    assert_matches '.*Permission denied.*' "$stderr"
+
+    # Rollback should succeed
+    transaction.rollback pkg
+    assert_equals 0 $?
+
+    # Everything should return to the original state
+    assert "[[ -f '$tgt_dir/rendered1' ]]"
+    assert_equals "$original_rendered_content" "$(cat "$tgt_dir/rendered1")"
+} 1>&"$_OUT" 2>&1
+
+test_install_file_managed_by_other_packages() {
+    # First pass install
+    transaction.start pkg
+    transaction.install_link pkg file1 "$tgt_dir/tgt1" "$(id -u)" "$(id -g)"
+    transaction.commit pkg
+    assert_equals 0 $?
+
+    # Copy to another package
+    cd .. && cp -r pkg pkg2 && cd pkg2
+
+    __test_install() {
+        local stderr=''
+        exec 3<> <(:)
+        transaction.start pkg2
+        "$@" 2>&3
+        assert_not_equals 0 $?
+        read -r -t1 -u3 stderr
+        assert_matches '.*already managed by.*pkg.*' "$stderr"
+        exec 3>&-
+    }
+
+    __test_install transaction.install_link pkg2 file1 "$tgt_dir/tgt1" "$(id -u)" "$(id -g)"
+    __test_install transaction.install_copy pkg2 file1 "$tgt_dir/tgt1" "$(id -u)" "$(id -g)" 755
+
+    # Forced install or backup install should also fail
+    __test_install transaction.install_copy pkg2 file1 "$tgt_dir/tgt1" "$(id -u)" "$(id -g)" 755 -1
+    __test_install transaction.install_copy pkg2 file1 "$tgt_dir/tgt1" "$(id -u)" "$(id -g)" 755 2
+
+    unset -f __test_install
+} 1>&"$_OUT"
+
+test_forced_install_over_not_managed_file() {
+    # Create file in advance
+    echo "some random text" >|"$tgt_dir/tgt1"
+
+    # Non-forced install should fail
+    transaction.start pkg
+    transaction.install_link pkg file1 "$tgt_dir/tgt1" "$(id -u)" "$(id -g)"
+    assert_not_equals 0 $?
+
+    # forced install should succeed
+    transaction.start pkg
+    transaction.install_link pkg file1 "$tgt_dir/tgt1" "$(id -u)" "$(id -g)" -1
+    assert_equals 0 $?
+    transaction.commit pkg
+    assert_no_diff file1 "$tgt_dir/tgt1"
+} 1>&"$_OUT" 2>&1
+
+test_forced_install_over_changed_file() {
+    transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/tgt1" "$(id -u)" "$(id -g)" 755
+    assert_equals 0 $?
+    transaction.commit pkg
+    assert_no_diff file1 "$tgt_dir/tgt1"
+
+    # Change the target file
+    echo "some spice" >>"$tgt_dir/tgt1"
+
+    # Non-forced install should fail
+    transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/tgt1" "$(id -u)" "$(id -g)" 644
+    assert_not_equals 0 $?
+
+    # Forced install should succeed
+    transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/tgt1" "$(id -u)" "$(id -g)" 644 -1
+    assert_equals 0 $?
+    transaction.commit pkg
+    assert_equals 0 $?
+    assert_no_diff file1 "$tgt_dir/tgt1"
+
+    # Subsequent install should succeed
+    transaction.start pkg
+    transaction.install_link pkg file1 "$tgt_dir/tgt1" "$(id -u)" "$(id -g)"
+    assert_equals 0 $?
+    transaction.commit pkg
+    assert_equals 0 $?
+    assert "[[ -L '$tgt_dir/tgt1' && file1 -ef '$tgt_dir/tgt1' ]]"
+} 1>&"$_OUT" 2>&1
+
+test_backup_not_managed_file() {
+    # Create file in advance
+    echo "some random text" >|"$tgt_dir/tgt1"
+
+    # Non-forced install should fail
+    transaction.start pkg
+    transaction.install_link pkg file1 "$tgt_dir/tgt1" "$(id -u)" "$(id -g)"
+    assert_not_equals 0 $?
+
+    # forced install should succeed
+    transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/tgt1" "$(id -u)" "$(id -g)" 644 2
+    assert_equals 0 $?
+    transaction.commit pkg
+    assert_no_diff file1 "$tgt_dir/tgt1"
+
+    assert "[[ -f '$tgt_dir/tgt1.bdm_bak.1' ]]"
+    assert_no_diff <(echo "some random text") "$tgt_dir/tgt1.bdm_bak.1"
+
+    echo "cat + dog = fox" >|"$tgt_dir/tgt1"
+
+    # forced install should succeed
+    transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/tgt1" "$(id -u)" "$(id -g)" 755 2
+    assert_equals 0 $?
+    transaction.commit pkg
+    assert_no_diff file1 "$tgt_dir/tgt1"
+
+    assert "[[ -f '$tgt_dir/tgt1.bdm_bak.1' ]]"
+    assert_no_diff <(echo "some random text") "$tgt_dir/tgt1.bdm_bak.1"
+    assert "[[ -f '$tgt_dir/tgt1.bdm_bak.2' ]]"
+    assert_no_diff <(echo "cat + dog = fox") "$tgt_dir/tgt1.bdm_bak.2"
+} 1>&"$_OUT" 2>&1
+
+test_backup_changed_file() {
+    transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/tgt1" "$(id -u)" "$(id -g)" 755
+    assert_equals 0 $?
+    transaction.commit pkg
+    assert_no_diff file1 "$tgt_dir/tgt1"
+
+    # Change the target file
+    echo "some salt" >|"$tgt_dir/tgt1"
+
+    # forced install should succeed
+    transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/tgt1" "$(id -u)" "$(id -g)" 644 2
+    assert_equals 0 $?
+    transaction.commit pkg
+    assert_no_diff file1 "$tgt_dir/tgt1"
+
+    assert "[[ -f '$tgt_dir/tgt1.bdm_bak.1' ]]"
+    assert_no_diff <(echo "some salt") "$tgt_dir/tgt1.bdm_bak.1"
+
+    # Change the target file
+    echo "some pepper" >|"$tgt_dir/tgt1"
+
+    # forced install should succeed
+    transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/tgt1" "$(id -u)" "$(id -g)" 644 2
+    assert_equals 0 $?
+    transaction.commit pkg
+    assert_no_diff file1 "$tgt_dir/tgt1"
+
+    assert "[[ -f '$tgt_dir/tgt1.bdm_bak.1' ]]"
+    assert_no_diff <(echo "some salt") "$tgt_dir/tgt1.bdm_bak.1"
+    assert "[[ -f '$tgt_dir/tgt1.bdm_bak.2' ]]"
+    assert_no_diff <(echo "some pepper") "$tgt_dir/tgt1.bdm_bak.2"
+
+    # Change the target file
+    echo "some paprika" >|"$tgt_dir/tgt1"
+
+    # forced install should succeed
+    transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/tgt1" "$(id -u)" "$(id -g)" 755 2
+    assert_equals 0 $?
+    transaction.commit pkg
+    assert_no_diff file1 "$tgt_dir/tgt1"
+
+    # backup should conform the limit
+    assert_fail "[[ -f '$tgt_dir/tgt.bdm_bak.3' ]]"
+
+    assert "[[ -f '$tgt_dir/tgt1.bdm_bak.1' ]]"
+    assert_no_diff <(echo "some pepper") "$tgt_dir/tgt1.bdm_bak.1"
+    assert "[[ -f '$tgt_dir/tgt1.bdm_bak.2' ]]"
+    assert_no_diff <(echo "some paprika") "$tgt_dir/tgt1.bdm_bak.2"
+} 1>&"$_OUT" 2>&1
+
+# Error tests -----------------------------------------------------------------
+
+test_src_outside_directory_error() {
+    local stderr=''
+    exec 3<> <(:)
+    transaction.start pkg
+    transaction.install_link pkg /file1 "$tgt_dir/tgt1" "$(id -u)" "$(id -g)" 2>&3
+    assert_not_equals 0 $?
+    read -r -t1 -u3 stderr
+    assert_matches '.*outside.*directory.*' "$stderr"
+    exec 3>&-
+} 1>&"$_OUT"
+
+test_src_nonexist_directory_error() {
+    local stderr=''
+    exec 3<> <(:)
+    transaction.start pkg
+    transaction.install_link pkg a-file "$tgt_dir/tgt1" "$(id -u)" "$(id -g)" 2>&3
+    assert_not_equals 0 $?
+    read -r -t1 -u3 stderr
+    assert_matches '.*a-file.*not exist.*' "$stderr"
+    exec 3>&-
+} 1>&"$_OUT"
+
+test_src_not_file_error() {
+    local stderr=''
+    exec 3<> <(:)
+    mkdir a-file
+    transaction.start pkg
+    transaction.install_template pkg a-file "$tgt_dir/tgt1" "$(id -u)" "$(id -g)" 644 2>&3
+    assert_not_equals 0 $?
+    read -r -t1 -u3 stderr
+    assert_matches '.*a-file.*is not a file.*' "$stderr"
+    exec 3>&-
+} 1>&"$_OUT"
+
+test_unrecognized_type_error() {
+    local stderr=''
+    exec 3<> <(:)
+    mkfifo a-file
+    transaction.start pkg
+    transaction.install_copy pkg a-file "$tgt_dir/tgt1" "$(id -u)" "$(id -g)" 644 2>&3
+    assert_not_equals 0 $?
+    read -r -t1 -u3 stderr
+    assert_matches '.*a-file.*neither a file nor a directory.*' "$stderr"
+    exec 3>&-
+}
+
+test_cached_failed_error() {
+    transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/tgt1" "$(id -u)" "$(id -g)" 755
+    assert_equals 0 $?
+    transaction.commit pkg
+    assert_no_diff file1 "$tgt_dir/tgt1"
+
+    local -a db=()
+    db.load "$BDM_DB_DIR/pkg.db" db
+    local record_cmd=''
+    local -A record=()
+    transaction.db_non_meta_records db record_cmds
+    assert_equals 1 "${#record_cmds[@]}"
+    eval "${record_cmds[0]}"
+    assert_no_diff file1 "$BDM_PERSIST_DIR/pkg/${record[tgt_cache]}"
+    rm "$BDM_PERSIST_DIR/pkg/${record[tgt_cache]}"
+
+    # Re-install should compelte the records
+    transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/tgt1" "$(id -u)" "$(id -g)" 755
+    assert_equals 0 $?
+    transaction.commit pkg
+    assert_no_diff file1 "$tgt_dir/tgt1"
+
+    local -a db=()
+    db.load "$BDM_DB_DIR/pkg.db" db
+    local record_cmd=''
+    local -A record=()
+    transaction.db_non_meta_records db record_cmds
+    assert_equals 1 "${#record_cmds[@]}"
+    eval "${record_cmds[0]}"
+    assert_no_diff file1 "$BDM_PERSIST_DIR/pkg/${record[tgt_cache]}"
+
+    # if record cannot be adeed, error should be raised
+    local stderr=''
+    exec 3<> <(:)
+    rm "$BDM_PERSIST_DIR/pkg/${record[tgt_cache]}"
+    transaction.start pkg
+    rm -r "$BDM_RUNTIME_DIR/persist"
+    transaction.install_copy pkg file1 "$tgt_dir/tgt1" "$(id -u)" "$(id -g)" 755 2>&3
+    assert_not_equals 0 $?
+
+    read -r -t1 -u3 stderr # First line reports cp failure
+    assert_matches '.*cannot create.*' "$stderr"
+    read -r -t1 -u3 stderr # Second line raise the expected error
+    assert_matches '.*Failed to cache.*' "$stderr"
+    exec 3>&-
+} 1>&"$_OUT"
+
+test_remove_old_tgt_error() {
+    transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/tgt1" "$(id -u)" "$(id -g)" 755
+    assert_equals 0 $?
+    transaction.commit pkg
+    assert_no_diff file1 "$tgt_dir/tgt1"
+
+    echo "some spice" >>"$tgt_dir/tgt1"
+    chmod 500 "$tgt_dir"
+
+    local stderr=''
+    exec 3<> <(:)
+    transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/tgt1" "$(id -u)" "$(id -g)" 755 -1 2>&3
+    assert_not_equals 0 $?
+
+    read -r -t1 -u3 stderr # First line reports rm failure
+    assert_matches '.*cannot remove.*' "$stderr"
+    read -r -t1 -u3 stderr # Second line raise the expected error
+    assert_matches '.*Cannot remove old target.*tgt1.*' "$stderr"
+    exec 3>&-
+} 1>&"$_OUT"
+
+test_backup_old_tgt_error() {
+    transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/tgt1" "$(id -u)" "$(id -g)" 755
+    assert_equals 0 $?
+    transaction.commit pkg
+    assert_no_diff file1 "$tgt_dir/tgt1"
+
+    echo "some spice" >>"$tgt_dir/tgt1"
+    chmod 500 "$tgt_dir"
+
+    local stderr=''
+    exec 3<> <(:)
+    transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/tgt1" "$(id -u)" "$(id -g)" 755 2 2>&3
+    assert_not_equals 0 $?
+
+    read -r -t1 -u3 stderr # First line reports cp failure
+    assert_matches '.*cannot move.*' "$stderr"
+    read -r -t1 -u3 stderr
+    assert_matches '.*Cannot backup old target.*tgt1.*' "$stderr"
+    exec 3>&-
+} 1>&"$_OUT"
+
+test_not_dir_error() {
+    echo "Placeholder" >|"$tgt_dir/dir"
+
+    local stderr=''
+    exec 3<> <(:)
+    transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/dir/tgt1" "$(id -u)" "$(id -g)" 755 2>&3
+    assert_not_equals 0 $?
+
+    read -r -t1 -u3 stderr # First line reports cp failure
+    assert_matches '.*is not a directory.*' "$stderr"
+    exec 3>&-
+} 1>&"$_OUT"
+
+test_create_dir_error() {
+    chmod 500 "$tgt_dir"
+
+    local stderr=''
+    exec 3<> <(:)
+    transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/dir/tgt1" "$(id -u)" "$(id -g)" 755 2>&3
+    assert_not_equals 0 $?
+
+    read -r -t1 -u3 stderr # First line reports cp failure
+    assert_matches '.*cannot create.*' "$stderr"
+    read -r -t1 -u3 stderr # Second line raise the expected error
+    assert_matches '.*Cannot create directory.*' "$stderr"
+    exec 3>&-
+} 1>&"$_OUT"
+
+test_create_temp_file_error() {
+    local stderr=''
+    exec 3<> <(:)
+    transaction.start pkg
+    chmod 500 "$BDM_RUNTIME_DIR"
+
+    transaction.install_template pkg tpl1 "$tgt_dir/rendered1" "$(id -u)" "$(id -g)" 755 2>&3
+    assert_not_equals 0 $?
+
+    read -r -t1 -u3 stderr # First line reports cp failure
+    assert_matches '.*mktemp.*failed to create.*' "$stderr"
+    read -r -t1 -u3 stderr # Second line raise the expected error
+    assert_matches '.*Cannot create temporary file.*' "$stderr"
+    exec 3>&-
+
+    # Revert runtime dir permission for other tests
+    chmod 755 "$BDM_RUNTIME_DIR"
+} 1>&"$_OUT"
+
+test_installation_failed_error() {
+    mkdir -p "$tgt_dir/dir"
+    chmod 500 "$tgt_dir/dir"
+
+    local stderr=''
+    exec 3<> <(:)
+    transaction.start pkg
+
+    transaction.install_link pkg file1 "$tgt_dir/dir/link1" "$(id -u)" "$(id -g)" 2>&3
+    assert_not_equals 0 $?
+
+    read -r -t1 -u3 stderr # First line reports cp failure
+    assert_matches '.*ln.*failed to create.*' "$stderr"
+    read -r -t1 -u3 stderr # Second line raise the expected error
+    assert_matches '.*Failed to install.*' "$stderr"
+    exec 3>&-
+} 1>&"$_OUT"
+
+test_render_template_error() {
+    echo 'Wrong template A={{seq: "abc"}}' >|tpl1
+    # Seems like we can't get this error to be raised
+    # fingerprint error always come before this one if template is erroneous.
+    local stderr=''
+    exec 3<> <(:)
+    transaction.start pkg
+    transaction.install_template pkg tpl1 "$tgt_dir/rendered1" "$(id -u)" "$(id -g)" 755 2>&3
+    assert_not_equals 0 $?
+
+    read -r -t1 -u3 stderr # First two lines report render error
+    assert_matches '.*seq.*invalid.*' "$stderr"
+    read -r -t1 -u3 stderr
+    assert_matches '.*Try.*seq.*' "$stderr"
+    read -r -t1 -u3 stderr # Thrid line report process terminated
+    assert_matches '.*Terminated.*' "$stderr"
+
+    read -r -t1 -u3 stderr # Last line raise the expected error
+    assert_matches '.*Failed to render template.*' "$stderr"
+    exec 3>&-
+} 1>&"$_OUT"
+
+test_fingerprint_template_error() {
+    echo "Wrong template: A={{a}} B={{b" >|tpl1
+
+    local stderr=''
+    exec 3<> <(:)
+    transaction.start pkg
+
+    transaction.install_template pkg tpl1 "$tgt_dir/rendered1" "$(id -u)" "$(id -g)" 755 2>&3
+    assert_not_equals 0 $?
+
+    read -r -t1 -u3 stderr # First five lines report render error
+    assert_matches '.*Error:.*' "$stderr"
+    read -r -t1 -u3 stderr
+    assert_matches '.*Expecting.*but got.*' "$stderr"
+    read -r -t1 -u3 stderr
+    read -r -t1 -u3 stderr
+    read -r -t1 -u3 stderr
+
+    read -r -t1 -u3 stderr # Last line raise the expected error
+    assert_matches '.*Failed to fingerprint template.*' "$stderr"
+    exec 3>&-
+} 1>&"$_OUT"
+
+test_set_perm_error() {
+    fake chmod false
+
+    local stderr=''
+    exec 3<> <(:)
+    transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/copy1" "$(id -u)" "$(id -g)" 755 2>&3
+    assert_not_equals 0 $?
+
+    read -r -t1 -u3 stderr
+    assert_matches '.*Failed to set permission.*' "$stderr"
+    exec 3>&-
+} 1>&"$_OUT"
+
+test_set_owner_error() {
+    fake chown false
+
+    local stderr=''
+    exec 3<> <(:)
+    transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/copy1" "$(id -u)" root 755 2>&3
+    assert_not_equals 0 $?
+
+    read -r -t1 -u3 stderr
+    assert_matches '.*Failed to set ownership.*' "$stderr"
+    exec 3>&-
+}
+
+test_set_uid_error() {
+    local stderr=''
+    exec 3<> <(:)
+    transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/copy1" spice "$(id -g)" 755 2>&3
+    assert_not_equals 0 $?
+
+    read -r -t1 -u3 stderr # First line reports id error
+    assert_matches '.*id.*spice.*no such user.*' "$stderr"
+    read -r -t1 -u3 stderr # Second line raises expected error
+    assert_matches '.*Cannot get uid of.*spice.*' "$stderr"
+    echo "$stderr"
+    exec 3>&-
+} 1>&"$_OUT"
+
+test_set_gid_error() {
+    local stderr=''
+    exec 3<> <(:)
+    transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/copy1" "$(id -u)" wolf 755 2>&3
+    assert_not_equals 0 $?
+
+    read -r -t1 -u3 stderr # First line reports id error
+    assert_matches '.*id.*wolf.*no such user.*' "$stderr"
+    read -r -t1 -u3 stderr # Second line raises expected error
+    assert_matches '.*Cannot get gid of.*wolf.*' "$stderr"
+    echo "$stderr"
+    exec 3>&-
+} 1>&"$_OUT"
