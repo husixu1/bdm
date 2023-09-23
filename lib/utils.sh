@@ -93,7 +93,7 @@ find_dotfile_dir() {
 # return: 1 if not found
 find_bootstrap_sh() {
     dir=$(find_dotfile_dir "$1") || {
-        log:error "Cannot find bootstrap.sh for $1"
+        log.error "Cannot find bootstrap.sh for $1"
         return 1
     }
     echo "$dir/bootstrap.sh"
@@ -102,7 +102,7 @@ find_bootstrap_sh() {
 require_and_hold_root_access() {
     # At least `sudo` is needed
     type sudo >/dev/null 2>&1 || {
-        log:error "the 'sudo' program is needed for running this script"
+        log.error "the 'sudo' program is needed for running this script"
         exit 1
     }
 
@@ -110,7 +110,7 @@ require_and_hold_root_access() {
     if sudo -v; then
         export ISROOT=true
     else
-        log:warning "Require root failed."
+        log.warning "Require root failed."
         echo "All installation process will be done in user mode."
         echo -n "Those dotfiles that requires root are doomed to fail. Proceed? [y/N]: "
         read -r ans
@@ -136,7 +136,7 @@ require_and_hold_root_access() {
 # ${@:2} signals to trap
 trap_add() {
     trap_add_cmd=$1
-    shift || log:error "${FUNCNAME[0]} usage error"
+    shift || log.error "${FUNCNAME[0]} usage error"
     for trap_add_name in "$@"; do
         trap -- "$( # shellcheck disable=SC2317
             # get existing trap command from output
@@ -145,7 +145,7 @@ trap_add() {
             eval "extract_trap_cmd $(trap -p "${trap_add_name}")"
             # print the new trap command
             printf '%s\n' "${trap_add_cmd}"
-        )" "${trap_add_name}" || log:error "cannot add to trap ${trap_add_name}"
+        )" "${trap_add_name}" || log.error "cannot add to trap ${trap_add_name}"
     done
 }
 
@@ -153,7 +153,7 @@ trap_add() {
 ################################################################################
 # $1: prefix
 # ${@:1} messages
-log:__print() {
+log.__print() {
     local prefix="$1"
     shift
     local indent=""
@@ -175,14 +175,14 @@ log:__print() {
 
 # env $INDENT: indent width
 # $@: message, printed one per line
-log:error() {
-    log:__print "[1m[91mERR:[0m" "$@" >&2
+log.error() {
+    log.__print "[1m[91mERR:[0m" "$@" >&2
 }
 
-log:warning() {
-    log:__print "[1m[93mWRN:[0m" "$@" >&2
+log.warning() {
+    log.__print "[1m[93mWRN:[0m" "$@" >&2
 }
 
-log:info() {
-    log:__print "[1m[92mINF:[0m" "$@" >&1
+log.info() {
+    log.__print "[1m[92mINF:[0m" "$@" >&1
 }

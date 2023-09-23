@@ -38,9 +38,9 @@ bdm.template
 ~~~~~~~~~~~~
 Some important functions in the main script are:
 
-* `main()`: Parse command line arguments and dispatch tasks to `bdm:*` functions (such as `bdm:install`).
-* `update_cache()`: Called before executing `bdm:*`, load metadata of `bootstrap.sh` (tags, deps, opts) to memory (`__dotfile_*` arrays in `bdm.template`) to speed up subsequent processing (otherwise every dotfile needs to be sourced at every run, which can be slow when the user's dotfiles repo is large). All subsequent `bdm:*` functions only read from the cache. (Strictly speaking is not a cache system, since there's no mechanism to handle cache miss, but anyway).
-* `bdm:*()`: Where `*` being one of `install`, `search`, `list`, `new`, `uninstall`. Performs corresponding tasks, as their names indicate.
+* `main()`: Parse command line arguments and dispatch tasks to `bdm.*` functions (such as `bdm:install`).
+* `update_cache()`: Called before executing `bdm.*`, load metadata of `bootstrap.sh` (tags, deps, opts) to memory (`__dotfile_*` arrays in `bdm.template`) to speed up subsequent processing (otherwise every dotfile needs to be sourced at every run, which can be slow when the user's dotfiles repo is large). All subsequent `bdm:*` functions only read from the cache. (Strictly speaking is not a cache system, since there's no mechanism to handle cache miss, but anyway).
+* `bdm.*()`: Where `*` being one of `install`, `search`, `list`, `new`, `uninstall`. Performs corresponding tasks, as their names indicate.
 * `dependency_loop_detection()`: Given one or more dotfiles, use DFS to check whether there's a dependency loop among their `bootstrap.sh`. For example, if the dependency array of `dotfile_a` contains `d:dotfile_b` and that of `dotfile_b` contains `d:dotfile_a`, these two dotfiles forms a dependency loop. Once a dependency loop is detected, BDM will stop and ask the user to break the loop manually.
 * `list_and_sort_dependencies()`: Given one or more dotfiles, use BFS to give a topological order of them and all their dependencies, so that for each dotfile, the dotfiles it depends on will be installed before it.
 
@@ -49,13 +49,13 @@ For other functions, reading their source should give a general idea of what the
 lib/transaction.sh
 ~~~~~~~~~~~~~~~~~~
 
-For each `bootstrap.sh`, a transaction is started with `transaction:start()`, which load the old dotfiles installation info (if exists) from disk into the `db` array, and when all the `Link`, `Copy`, and `NewDir` commands are executed by `bootstrap:install()` function, the `transaction:commit()` function commit all the changes (now stored in `tmp_db`) onto disk. In this way, we can track what files are installed by the user and perform re/un-installation without letting the user to provide corresponding functions.
+For each `bootstrap.sh`, a transaction is started with `transaction.start()`, which load the old dotfiles installation info (if exists) from disk into the `db` array, and when all the `Link`, `Copy`, and `NewDir` commands are executed by `bootstrap.install()` function, the `transaction.commit()` function commit all the changes (now stored in `tmp_db`) onto disk. In this way, we can track what files are installed by the user and perform re/un-installation without letting the user to provide corresponding functions.
 
-`Link`, `Copy` and `NewDir` (defined in `lib/bootstrap_imports.sh`) are simply wrappers of `transaction:install_link_or_file()` and `transaction:install_directory()`. They provide the user a clean interface to the wrapped functions.
+`Link`, `Copy` and `NewDir` (defined in `lib/bootstrap_imports.sh`) are simply wrappers of `transaction.install_link_or_file()` and `transaction.install_directory()`. They provide the user a clean interface to the wrapped functions.
 
-The transaction is guaranteed by the `bootstrap:__install()` and `bootstrap:__uninstall()` functions in `lib/bootstrap_imports.sh`, of which the former is wrapper of the `bootstrap:install()` in each `bootstrap.sh`. The main script directly calls these wrapper function instead of user-provided functions.
+The transaction is guaranteed by the `bootstrap.__install()` and `bootstrap.__uninstall()` functions in `lib/bootstrap_imports.sh`, of which the former is wrapper of the `bootstrap.install()` in each `bootstrap.sh`. The main script directly calls these wrapper function instead of user-provided functions.
 
-The function `transaction:clean()` deals with source dotfiles removal, but is currently _not_ used anywhere, since all tasks can already be completed by the `transaction:purge_leftovers()`. This function is preserved in the source code in hope that it'll be useful someday. Currently, it can be safely ignored.
+The function `transaction.clean()` deals with source dotfiles removal, but is currently _not_ used anywhere, since all tasks can already be completed by the `transaction.purge_leftovers()`. This function is preserved in the source code in hope that it'll be useful someday. Currently, it can be safely ignored.
 
 lib/distro.sh
 ~~~~~~~~~~~~~

@@ -14,7 +14,7 @@ mkdir -p "$cache_dir" || return 1
 # create cache dir if not exists
 if [[ ! -d $cache_dir ]]; then
     mkdir -p "$cache_dir" || {
-        log:error "Cannot create cache dir '$cache_dir'"
+        log.error "Cannot create cache dir '$cache_dir'"
         exit 1
     }
 fi
@@ -38,7 +38,7 @@ declare -A __dotfile_opts
 
 # Update metadata of all dotfiles packages and update both the in-memory cache
 # and persistent file cache.
-cache:update_cache() {
+cache.update_cache() {
     # read in old tags file
     local cache_file="${cache_dir}/dotfiles.cache"
     [[ -f "$cache_file" ]] && {
@@ -60,7 +60,7 @@ cache:update_cache() {
         new_hash="$(md5sum "$bootstrap_path" | cut -d' ' -f1)"
 
         # if new has is equal to old hash, we need further judgement
-        if [[ "$new_hash" == "$(cache:dotfile_hash "$dotfile")" ]]; then
+        if [[ "$new_hash" == "$(cache.dotfile_hash "$dotfile")" ]]; then
             local -A opts=()
             eval "${__dotfile_opts["$dotfile"]}"
             for opt in "${!opts[@]}"; do
@@ -107,7 +107,7 @@ cache:update_cache() {
             echo "${__opts_cmd/ __opts_dict/ opts}"
         )
         if [[ "${#cmds[@]}" -eq 0 ]]; then
-            log:warning "'$dotfile' can't be parsed given current config, using empty metadata instead."
+            log.warning "'$dotfile' can't be parsed given current config, using empty metadata instead."
             new_hashs["$dotfile"]="$new_hash"
             new_tags["$dotfile"]="declare -a tags=()"
             new_deps["$dotfile"]="declare -a deps=()"
@@ -141,13 +141,13 @@ cache:update_cache() {
 
 # read deps from cache
 # $1: name of the dotfile
-cache:dotfile_hash() {
+cache.dotfile_hash() {
     echo "${__dotfile_hashs["$1"]}"
 }
 
 # read deps from cache
 # $1: name of the dotfile
-cache:dotfile_deps() {
+cache.dotfile_deps() {
     declare -a deps=()
     eval "${__dotfile_deps["$1"]}"
     for dep in "${deps[@]}"; do
@@ -157,7 +157,7 @@ cache:dotfile_deps() {
 
 # read deps from cache
 # $1: name of the dotfile
-cache:dotfile_tags() {
+cache.dotfile_tags() {
     declare -a tags=()
     eval "${__dotfile_tags["$1"]}"
     for tag in "${tags[@]}"; do
@@ -168,7 +168,7 @@ cache:dotfile_tags() {
 # read existing opts from cache
 # echo: opt_name="opt_value" ..., one per line. This can be read into an array
 # and passed to the 'env'  command
-cache:dotfile_opts() {
+cache.dotfile_opts() {
     declare -a opts=()
     eval "${__dotfile_opts["$1"]}"
     for opt in "${!opts[@]}"; do
@@ -178,10 +178,10 @@ cache:dotfile_opts() {
 
 # find dotfiles trough tags
 # $@: tags
-cache:tags_to_dotfiles() {
+cache.tags_to_dotfiles() {
     for dotfile in "${!__dotfile_hashs[@]}"; do
         local dotfile_tags=()
-        mapfile -t dotfile_tags < <(cache:dotfile_tags "$dotfile")
+        mapfile -t dotfile_tags < <(cache.dotfile_tags "$dotfile")
         for tag in "$@"; do
             if [[ " ${dotfile_tags[*]} " == *" $tag "* ]]; then
                 echo "$dotfile"

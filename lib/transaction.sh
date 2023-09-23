@@ -5,14 +5,14 @@
 
 ## Transaction functions #######################################################
 
-# Before executing the `install*/purge/clean` commands, `transaction:start`
+# Before executing the `install*/purge/clean` commands, `transaction.start`
 # should be called to properly clean the residue of last installlation.
 #
-# When all install Ations are done, `transaction:commit` should be executed to
+# When all install Ations are done, `transaction.commit` should be executed to
 # save the entries to $DB_DIR/<bootstrap-dir-name> file
 
 # $1: dotfile directory
-transaction:__prelude() {
+transaction.__prelude() {
     transaction_dotfile_name="$(basename "$1")"
     transaction_db_file="$DB_DIR/${transaction_dotfile_name}.db"
     # name of in-memory database for handling transaction
@@ -22,34 +22,34 @@ transaction:__prelude() {
 
 # $1: dotfile directory
 # ${@:2}: variable assignment list (to be cached)
-transaction:start() {
+transaction.start() {
     local transaction_dotfile_name transaction_db_file old_db new_db
-    transaction:__prelude "$1"
+    transaction.__prelude "$1"
 
-    db:load /dev/null "$new_db"
+    db.load /dev/null "$new_db"
     if [[ -f $transaction_db_file ]]; then
-        db:load "$transaction_db_file" "$old_db"
+        db.load "$transaction_db_file" "$old_db"
     else
-        db:load /dev/null "$old_db"
+        db.load /dev/null "$old_db"
     fi
 
     local record_cmd
-    transaction:db_get_meta_record "$old_db" record_cmd
+    transaction.db_get_meta_record "$old_db" record_cmd
     eval "${record_cmd}"
 
     # Get old bootstrap file cache uuid (or generate a new one)
     local bootstrap_uuid="${record[bootstrap_cache]}"
     [[ -n $bootstrap_uuid ]] ||
-        bootstrap_uuid="$(transaction:cache_src "bootstrap.sh")" || {
-        transaction:__error_cache_failed "bootstrap.sh"
+        bootstrap_uuid="$(transaction.cache_src "bootstrap.sh")" || {
+        transaction.__error_cache_failed "bootstrap.sh"
         exit 1
     }
 
     # Get old vars file cache uuid (or generate a new one with placeholder file)
     local vars_file_uuid="${record[vars_file_cache]}"
     [[ -n $bootstrap_uuid ]] ||
-        vars_file_uuid="$(transaction:cache_src /dev/null)" || {
-        transaction:__error_cache_failed "/dev/null"
+        vars_file_uuid="$(transaction.cache_src /dev/null)" || {
+        transaction.__error_cache_failed "/dev/null"
         exit 1
     }
 
@@ -75,12 +75,12 @@ transaction:start() {
         [bdmver]="$BDM_VERSION" [time]="$(date +%s)"
         [bootstrap_cache]="$bootstrap_uuid" [vars_file_cache]="$vars_file_uuid"
     )
-    transaction:db_add_meta_record "$new_db" meta_record
+    transaction.db_add_meta_record "$new_db" meta_record
 }
 
 # commit current db
 # $1: dotfile directory
-transaction:commit() {
+transaction.commit() {
     local transaction_dotfile_name transaction_db_file
     transaction_dotfile_name="$(basename "$1")"
     transaction_db_file="$DB_DIR/${transaction_dotfile_name}.db"
@@ -88,30 +88,30 @@ transaction:commit() {
     # Update the vars cache
     local package_vars_file="${BDM_RUNTIME_DIR}/vars/${transaction_dotfile_name}"
     if [[ -f "$package_vars_file" ]]; then
-        transaction:db_get_meta_record "$new_db" record_cmd
+        transaction.db_get_meta_record "$new_db" record_cmd
         eval "$record_cmd"
         mv "$package_vars_file" "$CACHE_DIR/${record[vars_file_cache]}"
     fi
 
-    db:save "$transaction_db_file" "$new_db"
+    db.save "$transaction_db_file" "$new_db"
 }
 ## Private util functions ######################################################
 
-transaction:__internal_error_dup_record() { log:error "Internal Error: Duplicate db record for '$1'."; }
-transaction:__error_src_outside_dir() { log:error "'$1' is outside dotfile's directory."; }
-transaction:__error_src_not_exist() { log:error "'$1' does not exist."; }
-transaction:__error_src_not_file() { log:error "'$1' is not a file."; }
-transaction:__error_cache_failed() { log:error "Failed to cache '$1'."; }
-transaction:__error_install_once() { log:error "... --> '$1' can only be installed once in a transaction."; }
-transaction:__error_modified_externally() { log:error "Target '$1' modified externally."; }
-transaction:__error_not_dir() { log:error "'$1' is not a directory."; }
-transaction:__error_create_dir() { log:error "Failted to create directory '$1'."; }
-transaction:__error_create_temp_file() { log:error "Failted to create temporary file."; }
-transaction:__error_installation_failed() { log:error "Failed to install '$1' --> '$2'"; }
-transaction:__error_render_template() { log:error "Failed to render template '$1'."; }
-transaction:__warn_missing() { log:warning "'$1' missing, reinstalling ..."; }
-transaction:__warn_already_installed() { log:warning "'$1' --> '$2' already installed, adding record ..."; }
-transaction:__warn_not_recorded() { log:warning "'$1' is not recorded, rEmoving anyway ..."; }
+transaction.__internal_error_dup_record() { log.error "Internal Error: Duplicate db record for '$1'."; }
+transaction.__error_src_outside_dir() { log.error "'$1' is outside dotfile's directory."; }
+transaction.__error_src_not_exist() { log.error "'$1' does not exist."; }
+transaction.__error_src_not_file() { log.error "'$1' is not a file."; }
+transaction.__error_cache_failed() { log.error "Failed to cache '$1'."; }
+transaction.__error_install_once() { log.error "... --> '$1' can only be installed once in a transaction."; }
+transaction.__error_modified_externally() { log.error "Target '$1' modified externally."; }
+transaction.__error_not_dir() { log.error "'$1' is not a directory."; }
+transaction.__error_create_dir() { log.error "Failted to create directory '$1'."; }
+transaction.__error_create_temp_file() { log.error "Failted to create temporary file."; }
+transaction.__error_installation_failed() { log.error "Failed to install '$1' --> '$2'"; }
+transaction.__error_render_template() { log.error "Failed to render template '$1'."; }
+transaction.__warn_missing() { log.warning "'$1' missing, reinstalling ..."; }
+transaction.__warn_already_installed() { log.warning "'$1' --> '$2' already installed, adding record ..."; }
+transaction.__warn_not_recorded() { log.warning "'$1' is not recorded, rEmoving anyway ..."; }
 
 ## Cache/utility functions #####################################################
 
@@ -122,7 +122,7 @@ transaction:__warn_not_recorded() { log:warning "'$1' is not recorded, rEmoving 
 
 # $1: orig file
 # $2: cache uuid
-transaction:check_cache() {
+transaction.check_cache() {
     # src and cache must exist
     [[ -e "$1" && -e "$CACHE_DIR/$2" ]] || return 1
 
@@ -146,7 +146,7 @@ transaction:check_cache() {
 
 # $1: source file or directory to cache
 # print: cache uuid
-transaction:cache_src() {
+transaction.cache_src() {
     # Generate uuid
     local uuid
     while
@@ -166,30 +166,30 @@ transaction:cache_src() {
 }
 
 # $1: cache uuid
-transaction:remove_cache() {
+transaction.remove_cache() {
     [[ ! -e "${CACHE_DIR:?}/$1" ]] || rm -rf "${CACHE_DIR:?}/$1"
 }
 
-transaction:check_src_path() {
+transaction.check_src_path() {
     [[ ${src:0:1} != / ]] || {
-        transaction:__error_src_outside_dir "$src"
+        transaction.__error_src_outside_dir "$src"
         return 1
     }
     [[ -e $src ]] || {
-        transaction:__error_src_not_exist "$src"
+        transaction.__error_src_not_exist "$src"
         return 1
     }
 }
 
 # $1: src
 # $2: tgt
-transaction:link_correctly_installed() {
+transaction.link_correctly_installed() {
     [[ -L "$2" && "$2" -ef "$1" ]]
 }
 
 # $1: src
 # $2: tgt
-transaction:file_correctly_installed() {
+transaction.file_correctly_installed() {
     [[ (-f "$1" && -f "$2") || (-d "$1" && -d "$2") ]] && {
         [[ -f "$2" && $(hash_file "$2") == $(hash_file "$1") ]] || {
             [[ -d "$2" ]] && compare_directories "$1" "$2"
@@ -199,7 +199,7 @@ transaction:file_correctly_installed() {
 
 # $1: rendered_file
 # $2: tgt
-transaction:template_correctly_installed() {
+transaction.template_correctly_installed() {
     # This avoids rendering but introduces cache ...
     #
     # If this check fails (due to cache missing or whatever), we then render the src and compare it with tgt
@@ -209,7 +209,7 @@ transaction:template_correctly_installed() {
 # $1: tgt (to remove)
 # $2: old_type
 # $3: old_tgt_cache
-transaction:remove_managed_tgt_file() {
+transaction.remove_managed_tgt_file() {
     local tgt="$1"
     local old_type="$2"
     local old_tgt_cache="$3"
@@ -221,16 +221,16 @@ transaction:remove_managed_tgt_file() {
     { [[ (-L "$tgt" && "$old_type" == link) ||
         (-f "$tgt" && ("$old_type" == file || "$old_type" == template)) ||
         (-d "$tgt" && "$old_type" == dir) ]] &&
-        transaction:check_cache "$tgt" "$old_tgt_cache"; } || {
-        transaction:__error_modified_externally "$tgt"
+        transaction.check_cache "$tgt" "$old_tgt_cache"; } || {
+        transaction.__error_modified_externally "$tgt"
         return 1
     }
 
-    transaction:remove_tgt_file "$tgt"
+    transaction.remove_tgt_file "$tgt"
 }
 
 # $1: tgt (to remove)
-transaction:remove_tgt_file() {
+transaction.remove_tgt_file() {
     # Remove old target (still managed by bdm)
     if [[ "$(stat -c %u "$tgt")" == "$(id -u)" ]]; then
         rm -rf "$tgt" && ret=$?
@@ -245,22 +245,22 @@ transaction:remove_tgt_file() {
 
 # $1: directory to creates
 # $2: uid
-transaction:create_target_dir() {
+transaction.create_target_dir() {
     local tgt_dir="$1"
     [[ -d "$tgt_dir" ]] || {
         [[ ! -e "$tgt_dir" ]] || {
-            transaction:__error_not_dir "$tgt_dir"
+            transaction.__error_not_dir "$tgt_dir"
             return 1
         }
 
         if [[ "$uid" == "$(id -u)" ]]; then
             mkdir -p "$tgt_dir" || {
-                transaction:__error_create_dir "$tgt_dir"
+                transaction.__error_create_dir "$tgt_dir"
                 return 1
             }
         else
             sudo mkdir -p "$tgt_dir" || {
-                transaction:__error_create_dir "$tgt_dir"
+                transaction.__error_create_dir "$tgt_dir"
                 return 1
             }
         fi
@@ -270,11 +270,11 @@ transaction:create_target_dir() {
 # $1: dotfile name
 # $2: src
 # $3: output file
-transaction:render_template() {
+transaction.render_template() {
     local package_vars_file="${BDM_RUNTIME_DIR}/vars/$1"
     # If not, we need to refuse rendering
     if ! env -i "$(realpath /proc/$$/exe)" -; then
-        transaction:__error_render_template "$src"
+        transaction.__error_render_template "$src"
         return 1
     fi <<-EOF
 	source "$package_vars_file" || exit 1
@@ -285,16 +285,16 @@ transaction:render_template() {
 # $1: dotfile name
 # $2: src
 # $3: name of the result string
-transaction:fingerprint_template() {
+transaction.fingerprint_template() {
     local package_vars_file="${BDM_RUNTIME_DIR}/vars/$1"
     local -n __res_ref="$3"
     local result_file=""
     result_file="$(mktemp)" || {
-        transaction:__error_create_temp_file
+        transaction.__error_create_temp_file
         return 1
     }
     if ! env -i "$(realpath /proc/$$/exe)" -; then
-        transaction:__error_fingerprint_template "$src"
+        transaction.__error_fingerprint_template "$src"
         return 1
     fi <<-EOF
 	source "$package_vars_file" || exit 1
@@ -312,9 +312,9 @@ transaction:fingerprint_template() {
 # $4: uid
 # $5: gid
 # shellcheck disable=SC2034
-transaction:install_link() {
+transaction.install_link() {
     local transaction_dotfile_name transaction_db_file old_db new_db
-    transaction:__prelude "$1"
+    transaction.__prelude "$1"
 
     local rel_src src tgt uid gid perm old_records new_records uuid
     rel_src="$2"
@@ -323,7 +323,7 @@ transaction:install_link() {
     uid="$(id -u "$4")"
     gid="$(id -g "$5")"
 
-    transaction:check_src_path || return 1
+    transaction.check_src_path || return 1
 
     # error if same target installed twice
     # shellcheck disable=SC2317
@@ -331,10 +331,10 @@ transaction:install_link() {
         local -n rec="$1"
         [[ ${rec[target]} == "$tgt" ]]
     }
-    transaction:db_filter_records "$new_db" filter_tgt new_records
-    transaction:db_filter_records "$old_db" filter_tgt old_records
+    transaction.db_filter_records "$new_db" filter_tgt new_records
+    transaction.db_filter_records "$old_db" filter_tgt old_records
     [[ -z "$new_records" ]] || {
-        transaction:__error_install_once "$tgt"
+        transaction.__error_install_once "$tgt"
         return 1
     }
 
@@ -342,7 +342,7 @@ transaction:install_link() {
     [[ -z "$old_records" ]] || {
         local -a record_cmds=()
         mapfile -t record_cmds <<<"$old_records"
-        [[ "${#record_cmds[@]}" -le 1 ]] || transaction:__internal_error_dup_record "$tgt"
+        [[ "${#record_cmds[@]}" -le 1 ]] || transaction.__internal_error_dup_record "$tgt"
 
         eval "${record_cmds[0]}"
         local old_id="${record[id]}"
@@ -351,14 +351,14 @@ transaction:install_link() {
         local old_tgt_cache="${record[tgt_cache]}"
 
         # If old record is correctly installed, simply move the records
-        ! transaction:link_correctly_installed "$src" "$tgt" || {
+        ! transaction.link_correctly_installed "$src" "$tgt" || {
             # If src != cache, update cache
             uuid="$old_src_cache"
-            if ! transaction:check_cache "$src" "$old_src_cache"; then
-                transaction:remove_cache "$old_src_cache"
-                transaction:remove_cache "$old_tgt_cache"
-                uuid="$(transaction:cache_src "$src")" || {
-                    transaction:__error_cache_failed "$src"
+            if ! transaction.check_cache "$src" "$old_src_cache"; then
+                transaction.remove_cache "$old_src_cache"
+                transaction.remove_cache "$old_tgt_cache"
+                uuid="$(transaction.cache_src "$src")" || {
+                    transaction.__error_cache_failed "$src"
                     return 1
                 }
             fi
@@ -371,28 +371,28 @@ transaction:install_link() {
                 [src_cache]="$uuid" [tgt_cache]="$uuid" [permission]=""
             )
 
-            transaction:db_add_record "$new_db" new_record
-            db:remove_record "$old_db" "$old_id"
+            transaction.db_add_record "$new_db" new_record
+            db.remove_record "$old_db" "$old_id"
             return 0
         }
 
         # Cleanup old record remnants (remove both the link and cache)
-        transaction:remove_managed_tgt_file "$tgt" "$old_type" "$old_tgt_cache"
-        db:remove_record "$old_db" "$old_id"
-        transaction:remove_cache "$old_src_cache"
-        transaction:remove_cache "$old_tgt_cache"
+        transaction.remove_managed_tgt_file "$tgt" "$old_type" "$old_tgt_cache"
+        db.remove_record "$old_db" "$old_id"
+        transaction.remove_cache "$old_src_cache"
+        transaction.remove_cache "$old_tgt_cache"
     }
 
     # Create directory
     local tgt_dir
     tgt_dir="$(dirname "$tgt")"
-    transaction:create_target_dir "$tgt_dir" "$uid" || return 1
+    transaction.create_target_dir "$tgt_dir" "$uid" || return 1
 
     # Install link
     if [[ -e "$tgt" ]]; then
         # Test whether already installed
-        transaction:link_correctly_installed "$src" "$tgt" || {
-            transaction:__error_tgt_not_managed "$tgt"
+        transaction.link_correctly_installed "$src" "$tgt" || {
+            transaction.__error_tgt_not_managed "$tgt"
             return 1
         }
     else
@@ -411,14 +411,14 @@ transaction:install_link() {
             ret=$?
         fi
         [[ $ret -eq 0 ]] || {
-            transaction:__error_installation_failed "$src" "$tgt"
+            transaction.__error_installation_failed "$src" "$tgt"
             return 1
         }
     fi
 
     # Add to cache / update cache
-    uuid="$(transaction:cache_src "$src")" || {
-        transaction:__error_cache_failed "$src"
+    uuid="$(transaction.cache_src "$src")" || {
+        transaction.__error_cache_failed "$src"
         return 1
     }
 
@@ -428,8 +428,8 @@ transaction:install_link() {
         [uid]="$uid" [gid]="$gid"
         [src_cache]="$uuid" [tgt_cache]="$uuid" [permission]=""
     )
-    transaction:db_add_record "$new_db" record
-    log:info "Link $src --> $tgt ... OK"
+    transaction.db_add_record "$new_db" record
+    log.info "Link $src --> $tgt ... OK"
 }
 
 # $1: dotfile directory
@@ -438,9 +438,9 @@ transaction:install_link() {
 # $4: uid
 # $5: gid
 # $6: permission
-transaction:install_file() {
+transaction.install_file() {
     local transaction_dotfile_name transaction_db_file old_db new_db
-    transaction:__prelude "$1"
+    transaction.__prelude "$1"
 
     local src tgt uid gid perm old_records new_records uuid
     src="$(realpath --relative-base=. "$2")"
@@ -449,7 +449,7 @@ transaction:install_file() {
     gid="$(id -g "$5")"
     perm="$6"
 
-    transaction:check_src_path || return 1
+    transaction.check_src_path || return 1
 
     # error if same target installed twice
     # shellcheck disable=SC2317
@@ -457,10 +457,10 @@ transaction:install_file() {
         local -n rec="$1"
         [[ ${rec[target]} == "$tgt" ]]
     }
-    transaction:db_filter_records "$new_db" filter_tgt new_records
-    transaction:db_filter_records "$old_db" filter_tgt old_records
+    transaction.db_filter_records "$new_db" filter_tgt new_records
+    transaction.db_filter_records "$old_db" filter_tgt old_records
     [[ -z "$new_records" ]] || {
-        transaction:__error_install_once "$tgt"
+        transaction.__error_install_once "$tgt"
         return 1
     }
 
@@ -468,7 +468,7 @@ transaction:install_file() {
     [[ -z "$old_records" ]] || {
         local -a record_cmds=()
         mapfile -t record_cmds <<<"$old_records"
-        [[ "${#record_cmds[@]}" -le 1 ]] || transaction:__internal_error_dup_record "$tgt"
+        [[ "${#record_cmds[@]}" -le 1 ]] || transaction.__internal_error_dup_record "$tgt"
 
         eval "${record_cmds[0]}"
         local old_id="${record[id]}"
@@ -477,15 +477,15 @@ transaction:install_file() {
         local old_tgt_cache="${record[tgt_cache]}"
 
         # If old record is correctly installed, simply move the records
-        # if transaction:check_link "$src" "$old_src_cache" "$tgt"; then
-        ! transaction:file_correctly_installed "$src" "$tgt" || {
+        # if transaction.check_link "$src" "$old_src_cache" "$tgt"; then
+        ! transaction.file_correctly_installed "$src" "$tgt" || {
             # If src != cache, update cache
             uuid="$old_src_cache"
-            if ! transaction:check_cache "$src" "$old_src_cache"; then
-                transaction:remove_cache "$old_src_cache"
-                transaction:remove_cache "$old_tgt_cache"
-                uuid="$(transaction:cache_src "$src")" || {
-                    transaction:__error_cache_failed "$src"
+            if ! transaction.check_cache "$src" "$old_src_cache"; then
+                transaction.remove_cache "$old_src_cache"
+                transaction.remove_cache "$old_tgt_cache"
+                uuid="$(transaction.cache_src "$src")" || {
+                    transaction.__error_cache_failed "$src"
                     return 1
                 }
             fi
@@ -497,28 +497,28 @@ transaction:install_file() {
                 [src_cache]="$uuid" [tgt_cache]="$uuid"
                 [permission]="${record[permission]}"
             )
-            transaction:db_add_record "$new_db" new_record
-            db:remove_record "$old_db" "$old_id"
+            transaction.db_add_record "$new_db" new_record
+            db.remove_record "$old_db" "$old_id"
             return 0
         }
 
         # Cleanup old record remnants (remove both the link and cache)
-        transaction:remove_managed_tgt_file "$tgt" "$old_type" "$old_tgt_cache"
-        db:remove_record "$old_db" "$old_id"
-        transaction:remove_cache "$old_src_cache"
-        transaction:remove_cache "$old_tgt_cache"
+        transaction.remove_managed_tgt_file "$tgt" "$old_type" "$old_tgt_cache"
+        db.remove_record "$old_db" "$old_id"
+        transaction.remove_cache "$old_src_cache"
+        transaction.remove_cache "$old_tgt_cache"
     }
 
     # Create directory
     local tgt_dir
     tgt_dir="$(dirname "$tgt")"
-    transaction:create_target_dir "$tgt_dir" "$uid" || return 1
+    transaction.create_target_dir "$tgt_dir" "$uid" || return 1
 
     # Install file
     if [[ -e "$tgt" ]]; then
         # Test whether already installed
-        transaction:file_correctly_installed "$src" "$tgt" || {
-            transaction:__error_tgt_not_managed "$tgt"
+        transaction.file_correctly_installed "$src" "$tgt" || {
+            transaction.__error_tgt_not_managed "$tgt"
             return 1
         }
     else
@@ -534,8 +534,8 @@ transaction:install_file() {
     fi
 
     # Add to cache / update cache
-    uuid="$(transaction:cache_src "$src")" || {
-        transaction:__error_cache_failed "$src"
+    uuid="$(transaction.cache_src "$src")" || {
+        transaction.__error_cache_failed "$src"
         return 1
     }
 
@@ -545,8 +545,8 @@ transaction:install_file() {
         [uid]="$uid" [gid]="$gid"
         [src_cache]="$uuid" [tgt_cache]="$uuid" [permission]="$perm"
     )
-    transaction:db_add_record "$new_db" record
-    log:info "Copy $src --> $tgt ... OK"
+    transaction.db_add_record "$new_db" record
+    log.info "Copy $src --> $tgt ... OK"
 }
 
 # $1: dotfile directory
@@ -555,9 +555,9 @@ transaction:install_file() {
 # $4: uid
 # $5: gid
 # $6: permission
-transaction:install_template() {
+transaction.install_template() {
     local transaction_dotfile_name transaction_db_file old_db new_db
-    transaction:__prelude "$1"
+    transaction.__prelude "$1"
 
     local src tgt uid gid perm old_records new_records
     src="$(realpath --relative-base=. "$2")"
@@ -566,11 +566,11 @@ transaction:install_template() {
     gid="$(id -g "$5")"
     perm="$6"
 
-    transaction:check_src_path || return 1
+    transaction.check_src_path || return 1
 
     # Src must be a file
     [[ -f "$src" ]] || {
-        transaction:__error_src_not_file "$src"
+        transaction.__error_src_not_file "$src"
         return 1
     }
 
@@ -580,10 +580,10 @@ transaction:install_template() {
         local -n rec="$1"
         [[ ${rec[target]} == "$tgt" ]]
     }
-    transaction:db_filter_records "$new_db" filter_tgt new_records
-    transaction:db_filter_records "$old_db" filter_tgt old_records
+    transaction.db_filter_records "$new_db" filter_tgt new_records
+    transaction.db_filter_records "$old_db" filter_tgt old_records
     [[ -z "$new_records" ]] || {
-        transaction:__error_install_once "$tgt"
+        transaction.__error_install_once "$tgt"
         return 1
     }
 
@@ -591,7 +591,7 @@ transaction:install_template() {
     [[ -z "$old_records" ]] || {
         local -a record_cmds=()
         mapfile -t record_cmds <<<"$old_records"
-        [[ "${#record_cmds[@]}" -le 1 ]] || transaction:__internal_error_dup_record "$tgt"
+        [[ "${#record_cmds[@]}" -le 1 ]] || transaction.__internal_error_dup_record "$tgt"
 
         eval "${record_cmds[0]}"
         local old_id="${record[id]}"
@@ -603,12 +603,12 @@ transaction:install_template() {
     # The goal of this block is to get a valid $rendered_file (for the new src)
     # for comparison, and try to avoid rendering/fingerprinting (since it's an expensive operation)
     local fingerprint
-    transaction:fingerprint_template "$transaction_dotfile_name" "$src" fingerprint
+    transaction.fingerprint_template "$transaction_dotfile_name" "$src" fingerprint
     local rendered_file="$old_tgt_cache"
     [[ ! (-n "$old_tgt_cache" && -f "$old_tgt_cache" &&
         "$fingerprint" == "${record[fingerprint]}") ]] || {
         rendered_file="$(mktemp)"
-        transaction:render_template "$transaction_dotfile_name" "$src" "$rendered_file"
+        transaction.render_template "$transaction_dotfile_name" "$src" "$rendered_file"
         # shellcheck disable=SC2064 # Auto cleanup temporary file
         trap "rm '${rendered_file:?}'" RETURN
     }
@@ -617,24 +617,24 @@ transaction:install_template() {
     [[ -z "$old_records" ]] || {
         # If old record is correctly installed, simply move the records
         # Check whether dst is already correctly installed
-        ! transaction:template_correctly_installed "$rendered_file" "$tgt" || {
+        ! transaction.template_correctly_installed "$rendered_file" "$tgt" || {
             local src_uuid="$old_src_cache" tgt_uuid="$old_tgt_cache"
 
             # If src != cache, update cache
-            if ! transaction:check_cache "$src" "$old_src_cache"; then
-                transaction:remove_cache "$old_src_cache"
-                src_uuid="$(transaction:cache_src "$src")" || {
-                    transaction:__error_cache_failed "$src"
+            if ! transaction.check_cache "$src" "$old_src_cache"; then
+                transaction.remove_cache "$old_src_cache"
+                src_uuid="$(transaction.cache_src "$src")" || {
+                    transaction.__error_cache_failed "$src"
                     return 1
                 }
                 record[src_cache]="$src_uuid"
             fi
 
             # If tgt != cache, update cache
-            if ! transaction:check_cache "$tgt" "$old_tgt_cache"; then
-                transaction:remove_cache "$old_tgt_cache"
-                tgt_uuid="$(transaction:cache_src "$tgt")" || {
-                    transaction:__error_cache_failed "$tgt"
+            if ! transaction.check_cache "$tgt" "$old_tgt_cache"; then
+                transaction.remove_cache "$old_tgt_cache"
+                tgt_uuid="$(transaction.cache_src "$tgt")" || {
+                    transaction.__error_cache_failed "$tgt"
                     return 1
                 }
                 record[tgt_cache]="$tgt_uuid"
@@ -648,28 +648,28 @@ transaction:install_template() {
                 [permission]="${record[permission]}"
                 [fingerprint]="$fingerprint"
             )
-            transaction:db_add_record "$new_db" record
-            db:remove_record "$old_db" "$old_id"
+            transaction.db_add_record "$new_db" record
+            db.remove_record "$old_db" "$old_id"
             return 0
         }
 
         # Cleanup old record remnants (remove both the link and cache)
-        transaction:remove_managed_tgt_file "$tgt" "$old_type" "$old_tgt_cache"
-        db:remove_record "$old_db" "$old_id"
-        transaction:remove_cache "$old_src_cache"
-        transaction:remove_cache "$old_tgt_cache"
+        transaction.remove_managed_tgt_file "$tgt" "$old_type" "$old_tgt_cache"
+        db.remove_record "$old_db" "$old_id"
+        transaction.remove_cache "$old_src_cache"
+        transaction.remove_cache "$old_tgt_cache"
     }
 
     # Create directory
     local tgt_dir
     tgt_dir="$(dirname "$tgt")"
-    transaction:create_target_dir "$tgt_dir" "$uid" || return 1
+    transaction.create_target_dir "$tgt_dir" "$uid" || return 1
 
     # Install tempalte
     if [[ -e "$tgt" ]]; then
         # Test whether already installed
-        transaction:template_correctly_installed "$rendered_file" "$tgt" || {
-            transaction:__error_tgt_not_managed "$tgt"
+        transaction.template_correctly_installed "$rendered_file" "$tgt" || {
+            transaction.__error_tgt_not_managed "$tgt"
             return 1
         }
     else
@@ -686,12 +686,12 @@ transaction:install_template() {
 
     # Add to cache / update cache
     local src_uuid tgt_uuid
-    src_uuid="$(transaction:cache_src "$src")" || {
-        transaction:__error_cache_failed "$src"
+    src_uuid="$(transaction.cache_src "$src")" || {
+        transaction.__error_cache_failed "$src"
         return 1
     }
-    tgt_uuid="$(transaction:cache_src "$tgt")" || {
-        transaction:__error_cache_failed "$tgt"
+    tgt_uuid="$(transaction.cache_src "$tgt")" || {
+        transaction.__error_cache_failed "$tgt"
         return 1
     }
 
@@ -702,15 +702,15 @@ transaction:install_template() {
         [src_cache]="$src_uuid" [tgt_cache]="$tgt_uuid" [permission]="$perm"
         [fingerprint]="$fingerprint"
     )
-    transaction:db_add_record "$new_db" record
-    log:info "Tmpl $src --> $tgt ... OK"
+    transaction.db_add_record "$new_db" record
+    log.info "Tmpl $src --> $tgt ... OK"
 }
 
 # $1: dotfile directory
 # $2: target location
-transaction:remove_target() {
+transaction.remove_target() {
     local transaction_dotfile_name transaction_db_file old_db new_db
-    transaction:__prelude "$1"
+    transaction.__prelude "$1"
 
     local tgt old_records new_records
     tgt="$(realpath -ms "$2")"
@@ -720,45 +720,45 @@ transaction:remove_target() {
         local -n rec="$1"
         [[ ${rec[target]} == "$tgt" ]]
     }
-    transaction:db_filter_records "$old_db" filter_tgt old_records
+    transaction.db_filter_records "$old_db" filter_tgt old_records
 
     [[ -n "$old_records" ]] || {
         # Remove target anyway (if old records not found)
-        transaction:__warn_not_recorded "$tgt"
-        transaction:remove_tgt_file "$tgt"
+        transaction.__warn_not_recorded "$tgt"
+        transaction.remove_tgt_file "$tgt"
     }
 
     # Remove target if old records found
     local -a record_cmds=()
     mapfile -t record_cmds <<<"$old_records"
-    [[ "${#record_cmds[@]}" -le 1 ]] || transaction:__internal_error_dup_record "$tgt"
+    [[ "${#record_cmds[@]}" -le 1 ]] || transaction.__internal_error_dup_record "$tgt"
     local -A record=()
     eval "${record_cmds[0]}"
 
-    log:info "Removing $tgt ..."
-    transaction:remove_managed_tgt_file \
+    log.info "Removing $tgt ..."
+    transaction.remove_managed_tgt_file \
         "${record[target]}" "${record[type]}" "${record[tgt_cache]}"
-    db:remove_record "$old_db" "${record[id]}"
-    transaction:remove_cache "${record[src_cache]}"
-    transaction:remove_cache "${record[tgt_cache]}"
+    db.remove_record "$old_db" "${record[id]}"
+    transaction.remove_cache "${record[src_cache]}"
+    transaction.remove_cache "${record[tgt_cache]}"
 }
 
 # remove all records left in old_db and also remove associated targets.
 # $1: dotfile directory
-transaction:purge_leftovers() {
+transaction.purge_leftovers() {
     local transaction_dotfile_name transaction_db_file old_db new_db
-    transaction:__prelude "$1"
+    transaction.__prelude "$1"
 
     local -a record_cmds=()
-    transaction:db_non_meta_records "$old_db" record_cmds
+    transaction.db_non_meta_records "$old_db" record_cmds
     [[ -n ${#record_cmds[@]} ]] || return 0
 
     for record_cmd in "${record_cmds[@]}"; do
         eval "$record_cmd"
         local target="${record[target]}"
-        transaction:remove_target "$1" "$target"
+        transaction.remove_target "$1" "$target"
     done
-    db:purge "$old_db"
+    db.purge "$old_db"
 }
 
 
@@ -767,7 +767,7 @@ transaction:purge_leftovers() {
 # also check if the target file matches the source file if database check fails.
 # $1: source file (optional)
 # $2: target location
-transaction:backup_if_not_installed() {
+transaction.backup_if_not_installed() {
     if [[ $# -eq 1 ]]; then
         tgt="$(realpath -ms "$1")"
     else
@@ -796,8 +796,8 @@ transaction:backup_if_not_installed() {
         local -n rec="$1"
         [[ ${rec[target]} == "$tgt" ]]
     }
-    transaction:db_filter_records "$new_db" filter_tgt new_records
-    transaction:db_filter_records "$old_db" filter_tgt old_records
+    transaction.db_filter_records "$new_db" filter_tgt new_records
+    transaction.db_filter_records "$old_db" filter_tgt old_records
     if [[ -n "${old_records}" ]]; then
         # As each target can only be installed once, we can safely assume
         # that there is only one record if target is found in old_db
@@ -818,7 +818,7 @@ transaction:backup_if_not_installed() {
         else
             # if modified externally, backup and remove record from old_db
             backup_target "$tgt"
-            db:remove_record "$old_db" "$old_id"
+            db.remove_record "$old_db" "$old_id"
             return 0
         fi
     elif [[ -n "${new_records}" ]]; then
@@ -853,28 +853,28 @@ readonly -A __meta_entries=(
 # $1: db name
 # $2: associated array name
 # if the `id` entry is empty, will use 'meta' instead.
-transaction:db_add_meta_record() {
+transaction.db_add_meta_record() {
     local record_cmd
     record_cmd="$(declare -p "$2")"
     eval "${record_cmd/ $2=/ record=}"
 
     for key in "${!record[@]}"; do
         if [[ -z "${__meta_entries["$key"]}" ]]; then
-            log:error "$key must exist in record"
+            log.error "$key must exist in record"
             return 1
         fi
     done
 
     if [[ ${record[id]} != meta ]]; then
-        log:error "id of the meta record must be 'meta'"
+        log.error "id of the meta record must be 'meta'"
         return 1
     fi
-    db:add_record "$1" "${record[id]}" "$(typeset -p record)"
+    db.add_record "$1" "${record[id]}" "$(typeset -p record)"
 }
 
 # $1: db name
 # $2: name of result string
-transaction:db_get_meta_record() {
+transaction.db_get_meta_record() {
     local -n __db_ref="$1"
     local -n __res_ref="$2"
     [[ ${#__db_ref[@]} -ge 0 ]] || return
@@ -910,7 +910,7 @@ readonly -A __install_entries=(
 # $1: db name
 # $2: a filter function that accepts name of the associated array and returns 0/1
 # $3: name of the result array (will be emptied if non-empty)
-transaction:db_filter_records() {
+transaction.db_filter_records() {
     local -n __db_ref="$1"
     local -n __res_ref="$3"
     __res_ref=()
@@ -928,15 +928,15 @@ transaction:db_filter_records() {
 # Find install records with a filter (excluding the meta record)
 # $1: db name
 # $2: name of the result array (will be emptied if non-empty)
-transaction:db_non_meta_records() {
-    transaction:db_filter_records "$1" true "$2"
+transaction.db_non_meta_records() {
+    transaction.db_filter_records "$1" true "$2"
 }
 
 # Add one record to db
 # $1: db name
 # $2: associated array name
 # if the `id` entry is empty, will generated a unique id instead.
-transaction:db_add_record() {
+transaction.db_add_record() {
     local record_cmd record
     record_cmd="$(declare -p "$2")"
     record_cmd="record=${record_cmd#*"$2"=}"
@@ -944,19 +944,19 @@ transaction:db_add_record() {
 
     for key in "${!record[@]}"; do
         [[ -n "${__install_entries["$key"]}" ]] || {
-            log:error "$key must exist in record"
+            log.error "$key must exist in record"
             return 1
         }
     done
 
     if [[ -z "${record[id]}" ]]; then
         local max_id
-        max_id=$(db:all_keys "$1" | sort -n | tail -n 1)
+        max_id=$(db.all_keys "$1" | sort -n | tail -n 1)
         max_id=${max_id:-0}
         record[id]="$((max_id + 1))"
     fi
 
     record_cmd="$(declare -p record)"
     record_cmd="record=${record_cmd#*record=}"
-    db:add_record "$1" "${record[id]}" "$record_cmd"
+    db.add_record "$1" "${record[id]}" "$record_cmd"
 }

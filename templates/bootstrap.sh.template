@@ -12,7 +12,7 @@ pkgsrc) deps+=() ;;
 esac
 
 # shellcheck disable=all
-bootstrap:install() {
+bootstrap.install() {
 #   Type  Src           Dst             Condition     Perm    UID     GID
 #   -------------------------------------------------------------------------
     L     a.conf        /etc/a.conf
@@ -22,10 +22,10 @@ bootstrap:install() {
 }
 
 
-bootstrap:post_install() {
+bootstrap.post_install() {
     : # Commands to execute after installing this package
 }
 
-bootstrap:post_install_all() {
+bootstrap.post_install_all() {
     : # Commands to execute after installing all packages
 }

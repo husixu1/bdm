@@ -143,7 +143,7 @@ dependency_loop_detection() {
                 fi
             done
             loop+="[1m[31m$cur_dotfile[0m"
-            log:error "Dependency loop detected: $loop"
+            log.error "Dependency loop detected: $loop"
             unset loop
             return 1
         fi
@@ -153,7 +153,7 @@ dependency_loop_detection() {
             local chain
             chain=$(printf "%s -> " "${deps_stack[@]}")
             chain+="$cur_dotfile"
-            log:error "Dependency chain: $chain," \
+            log.error "Dependency chain: $chain," \
                 "but 'bootstrap.sh' script for '$cur_dotfile' does not exist."
             return 1
         fi
@@ -206,7 +206,7 @@ list_and_sort_dependencies() {
 extract_dotfile_depends() {
     # avoid variable contamination of parent shell
     local -a deps=()
-    mapfile -t deps < <(cache:dotfile_deps "$1")
+    mapfile -t deps < <(cache.dotfile_deps "$1")
     if [[ "${#deps[@]}" -eq 0 ]]; then return 0; fi
 
     for dep in "${deps[@]}"; do
@@ -228,7 +228,7 @@ check_depends() {
 
         unset tags
         local -a deps=()
-        mapfile -t deps <<<"$(cache:dotfile_deps "$1")"
+        mapfile -t deps <<<"$(cache.dotfile_deps "$1")"
         if [[ -z ${deps[*]} ]]; then return 0; fi
 
         # these variables are defined in subshell and
@@ -277,14 +277,14 @@ check_depends() {
                 : # Skip. dotfile dependency is already handled before checking.
                 ;;
             'unknown')
-                log:error "$dotfile: unrecognized dependency prefix in '$dep'"
+                log.error "$dotfile: unrecognized dependency prefix in '$dep'"
                 return 1
                 ;;
             esac
         done
 
         if [[ ${#missing_deps[@]} -gt 0 ]]; then
-            log:warning "$dotfile: Dependency missing: ${missing_deps[*]}" >&2
+            log.warning "$dotfile: Dependency missing: ${missing_deps[*]}" >&2
         fi
 
         local able_to_meet_dependency=true
@@ -297,7 +297,7 @@ check_depends() {
             read -r _ _ install_type install_name <<<"$(parse_dep_info "$dep")"
             if [[ $install_type == 'unknown' || \
                 $install_type == 'unspecified' ]]; then
-                log:error "$dotfile: Dependency '$dep': installation method $install_type."
+                log.error "$dotfile: Dependency '$dep': installation method $install_type."
                 able_to_meet_dependency=false
             fi
         done
@@ -351,7 +351,7 @@ install_depends() {
                 $install_pkg_command
             )
             [[ $? == 0 ]] || {
-                log:error "$dotfile: Failed to process dependency $dep. Aborting ..."
+                log.error "$dotfile: Failed to process dependency $dep. Aborting ..."
                 return 1
             }
             set -e

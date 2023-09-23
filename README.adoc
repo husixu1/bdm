@@ -88,7 +88,7 @@ fi
 export deps tags opts
 
 ## Dotfiles ###########################################
-bootstrap:install() {
+bootstrap.install() {
     Link "$THISDIR/xava" "$LOCAL_CONFIG_DIR/xava"   <4>
 }
 ----
@@ -97,7 +97,7 @@ bootstrap:install() {
 <3> dependencies
 <4> dotfile installation command
 
-For simple dotfiles, we only need to add a few instructions to the `tags` and `deps` array, plus the `bootstrap:install` function.
+For simple dotfiles, we only need to add a few instructions to the `tags` and `deps` array, plus the `bootstrap.install` function.
 
 The `tags` array is for categorization purposes, so what tags are added are not important.
 
@@ -107,7 +107,7 @@ For other dependency types, and more complex `bootstrap.sh`, refer to the <<deta
 
 Installing Dotfiles
 ~~~~~~~~~~~~~~~~~~~
-To install the configured dotfile, simply execute `bdm install <name>` or `bdm execute <tag>`. This will check if the dependencies specified in the `deps` array exists, and execute `bootstrap:install` it all check passes.
+To install the configured dotfile, simply execute `bdm install <name>` or `bdm execute <tag>`. This will check if the dependencies specified in the `deps` array exists, and execute `bootstrap.install` it all check passes.
 
 You may also use `bdm install -i <name>` to install the dependencies if some check failed (which often means dependencies are missing), or use `bdm install -s <name>` to skip the dependency checks.
 
@@ -169,7 +169,7 @@ There are several variables exposed to `bootstrap.sh`:
 - `$THISDIR`: The directory where the `bootstrap.sh` resides. Users should _always_ use this variable to specify the locations relative to `bootstrap.sh`, since BDM can be called from any working directory.
 - `$LOCAL_CONFIG_DIR`: Defaults to `$XDG_CONFIG_HOME`. If that variable is empty, defaults to `$HOME/.config`
 
-Also, there are several functions can be used in `bootstrap:install()`:
+Also, there are several functions can be used in `bootstrap.install()`:
 
 - `Link <src> <tgt>`: Symlink `<src>` to `<tgt>`.
 - `Copy <src> <tgt>`: Copy `<src>` to `<tgt>`.
@@ -177,16 +177,16 @@ Also, there are several functions can be used in `bootstrap:install()`:
 
 Their `AsRoot` versions are `LinkAsRoot` `CopyAsRoot` and `NewDirAsRoot`, which, as their names indicate, perform these actions as the root user.
 
-Other types of file manipulation programs such as `cp` or `ln` can also be used directly in `bootstrap:install()`, but they will not be recorded into the database and thus not uninstalled when uninstalling the dotfile.
+Other types of file manipulation programs such as `cp` or `ln` can also be used directly in `bootstrap.install()`, but they will not be recorded into the database and thus not uninstalled when uninstalling the dotfile.
 
 Functions Called by BDM
 ~~~~~~~~~~~~~~~~~~~~~~~
 
-The function `bootstrap:install()` defines how should the resources being installed onto the user's system. Usually this involves linking or copying files to specific locations. Other functionalities can also be added to this function.
+The function `bootstrap.install()` defines how should the resources being installed onto the user's system. Usually this involves linking or copying files to specific locations. Other functionalities can also be added to this function.
 
-If the function `bootstrap:evaluate()` exists in `bootstrap.sh`, it will be called after `boostrap:install()` returns. The difference between these two functions is that `bootstrap:evaluate()` is evaluated in the same shell as the main `BDM` script, while `boostrap:install()` is evaluated in a subshell. If some variables are to be export and used by the next dotfile in the installation queue, the export command can be written in `bootstrap:evaluate()`
+If the function `bootstrap.evaluate()` exists in `bootstrap.sh`, it will be called after `boostrap:install()` returns. The difference between these two functions is that `bootstrap.evaluate()` is evaluated in the same shell as the main `BDM` script, while `boostrap:install()` is evaluated in a subshell. If some variables are to be export and used by the next dotfile in the installation queue, the export command can be written in `bootstrap.evaluate()`
 
-If the function `bootstrap:post_install()` function exists in `bootstrap.sh`, it will be called after all installation is finished, in a subshell. This function is useful for printing customized messages at the end of the installation process.
+If the function `bootstrap.post_install()` function exists in `bootstrap.sh`, it will be called after all installation is finished, in a subshell. This function is useful for printing customized messages at the end of the installation process.
 
 Multi-Distro Support for Dependencies
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

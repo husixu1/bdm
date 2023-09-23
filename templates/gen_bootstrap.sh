@@ -33,7 +33,7 @@ fi"'
 export deps tags opts
 
 ## Dotfiles ####################################################################
-bootstrap:install() {
+bootstrap.install() {
     # NewDir "$LOCAL_CONFIG_DIR/a"
     # Link "$THISDIR/a" "$LOCAL_CONFIG_DIR/a/b"
     # Copy "$THISDIR/a" "$LOCAL_CONFIG_DIR/a/b"

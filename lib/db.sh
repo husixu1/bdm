@@ -7,7 +7,7 @@ declare __DEFINED_DB_SH=1
 
 # $1: db file (use /dev/null for empty db)
 # $2: db name
-db:load() {
+db.load() {
     local -n __db_ref="$2"
     __db_ref=()
     # shellcheck source=/dev/null
@@ -16,7 +16,7 @@ db:load() {
 
 # $1: db file
 # $2: db name
-db:save() {
+db.save() {
     mkdir -p "$(dirname "$1")"
     local cmd
     cmd="$(declare -p "$2")"
@@ -24,7 +24,7 @@ db:save() {
 }
 
 # $1: db name
-db:all_keys() {
+db.all_keys() {
     local -n __db_ref="$1"
     [[ ${#__db_ref[@]} -ge 0 ]] || return
     for key in "${!__db_ref[@]}"; do
@@ -33,7 +33,7 @@ db:all_keys() {
 }
 
 # $1: db name
-db:all_values() {
+db.all_values() {
     local -n __db_ref="$1"
     [[ ${#__db_ref[@]} -ge 0 ]] || return
     for value in "${__db_ref[@]}"; do
@@ -44,7 +44,7 @@ db:all_values() {
 # get record by key
 # $1: db name
 # $2: key
-db:get_record() {
+db.get_record() {
     local -n __db_ref="$1"
     echo "${__db_ref["$2"]}"
 }
@@ -53,20 +53,20 @@ db:get_record() {
 # $1: db name
 # $2: key
 # $3: value
-db:add_record() {
+db.add_record() {
     local -n __db_ref="$1"
     __db_ref["$2"]="$3"
 }
 
 # $1: db
 # $2: key
-db:remove_record() {
+db.remove_record() {
     local -n __db_ref="$1"
     unset "__db_ref['$2']"
 }
 
 #1: db
-db:purge() {
+db.purge() {
     local -n __db_ref="$1"
     __db_ref=()
 }

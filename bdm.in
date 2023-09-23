@@ -22,7 +22,7 @@
 # Startup Checking #############################################################
 ################################################################################
 # This script requires bash >= 4.3, since it uses `declare -n`
-bdm:__prereq_checks() {
+bdm.__prereq_checks() {
     if [[ ${BASH_VERSINFO[0]} -lt 4 ]] ||
         [[ ${BASH_VERSINFO[0]} -eq 4 && ${BASH_VERSINFO[1]} -lt 3 ]]; then
         echo "This script requires Bash version >= 4.3"
@@ -36,7 +36,7 @@ bdm:__prereq_checks() {
     }
 }
 
-bdm:__export_macros() {
+bdm.__export_macros() {
     BDM_VERSION="@BDM_VERSION@"
     export BDM_VERSION
 
@@ -67,7 +67,7 @@ bdm:__export_macros() {
 
 # Read Configs #################################################################
 ################################################################################
-bdm:__export_constants() {
+bdm.__export_constants() {
     readonly bdm_rc_paths=(
         "$HOME/.bdm/.bdmrc"
         "$LOCAL_CONFIG_DIR/bdmrc"
@@ -77,7 +77,7 @@ bdm:__export_constants() {
 
     # Temporary directory to store runtime files
     BDM_RUNTIME_DIR="$(mktemp -d)" || {
-        log:error "Failed to runtime directory '$BDM_RUNTIME_DIR'."
+        log.error "Failed to runtime directory '$BDM_RUNTIME_DIR'."
         exit 1
     }
     export BDM_RUNTIME_DIR
@@ -128,11 +128,11 @@ bdm:__export_constants() {
     readonly _OPTION_PATTERN='^--?[[:alnum:]][[:alnum:]-]*$'
 }
 
-bdm:main() {
-    bdm:__prereq_checks
-    bdm:__export_macros
-    bdm:__export_constants
-    bdm:__read_rc_file "$BDM_RC_RESULT"
+bdm.main() {
+    bdm.__prereq_checks
+    bdm.__export_macros
+    bdm.__export_constants
+    bdm.__read_rc_file "$BDM_RC_RESULT"
 
     [[ $# -eq 0 ]] && {
         echo "$_HELP_MESSAGE"
@@ -157,7 +157,7 @@ bdm:main() {
         ;;
     esac
 
-    cache:update_cache || return $?
+    cache.update_cache || return $?
     case $cmd in
     i*)
         # Install a package
@@ -195,7 +195,7 @@ bdm:main() {
                 install_options[holdsudo]=false
                 ;;
             *)
-                log:error "Option $1 unrecognized"
+                log.error "Option $1 unrecognized"
                 return 1
                 ;;
             esac
@@ -203,29 +203,29 @@ bdm:main() {
         done
 
         [[ ' skip check install ' == *" ${install_options[depends]} "* ]] || {
-            log:error "-d | --depends must be followed by one of skip|check|install"
+            log.error "-d | --depends must be followed by one of skip|check|install"
             return 1
         }
 
         [[ ' false true ' == *" ${install_options[usermode]} "* ]] || {
-            log:error "-u | --usermode must be followed by either 'true' or 'false'"
+            log.error "-u | --usermode must be followed by either 'true' or 'false'"
             return 1
         }
 
         export ISROOT=true
         ${install_options[usermode]} && export ISROOT=false
-        bdm:install "$@"
+        bdm.install "$@"
         ;;
     r*)
         # Uninstall a package
         while [[ $1 =~ $_OPTION_PATTERN ]]; do
-            log:error "Option $1 unrecognized"
+            log.error "Option $1 unrecognized"
             return 1
         done
-        bdm:remove "$@"
+        bdm.remove "$@"
         ;;
     u*)
-        bdm:update "$@"
+        bdm.update "$@"
         ;;
     s*)
         # search packages
@@ -244,13 +244,13 @@ bdm:main() {
                 search_options['depends']=true
                 ;;
             *)
-                log:error "Option $1 unrecognized"
+                log.error "Option $1 unrecognized"
                 exit 1
                 ;;
             esac
             shift
         done
-        bdm:search "${@:-all}"
+        bdm.search "${@:-all}"
         ;;
     l*)
         # list packages
@@ -277,20 +277,20 @@ bdm:main() {
                 list_options['details']=true
                 ;;
             *)
-                log:error "Option $1 unrecognized"
+                log.error "Option $1 unrecognized"
                 exit 1
                 ;;
             esac
             shift
         done
         # list only installed packages
-        bdm:list "${@:-all}"
+        bdm.list "${@:-all}"
         ;;
     e*)
-        bdm:edit "$@"
+        bdm.edit "$@"
         ;;
     a*)
-        bdm:add "$@"
+        bdm.add "$@"
         ;;
     n*)
         # new package
@@ -314,7 +314,7 @@ bdm:main() {
                 new_options[target_dir]="$1"
                 ;;
             *)
-                log:error "Option $1 unrecognized"
+                log.error "Option $1 unrecognized"
                 exit 1
                 ;;
             esac
@@ -322,17 +322,17 @@ bdm:main() {
         done
 
         # create a new package
-        bdm:new "$1"
+        bdm.new "$1"
         ;;
     *)
-        log:error "Command '$cmd' not recognized. Run '${BASH_SOURCE[0]}' for help"
+        log.error "Command '$cmd' not recognized. Run '${BASH_SOURCE[0]}' for help"
         exit 1
         ;;
     esac
 }
 
-# 'bdm:' namesapce avoids function name overwrites
-bdm:install() {
+# 'bdm.' namesapce avoids function name overwrites
+bdm.install() {
     # Preparation install ######################################################
     # require root if not in usermode
     if ${install_options[holdsudo]}; then
@@ -345,7 +345,7 @@ bdm:install() {
     # filter a list of valid dotfiles
     mapfile -t dotfiles < <(filter_valid_dotfiles "$@")
     if [[ "${#dotfiles[@]}" -eq 0 ]]; then
-        log:warning "No dotfile to install..."
+        log.warning "No dotfile to install..."
         return 0
     fi
 
@@ -353,7 +353,7 @@ bdm:install() {
     if [[ ${install_options[depends]} != 'skip' ]]; then
         # Check for dependency loop, including makedepends
         dependency_loop_detection "${dotfiles[@]}" || {
-            log:error "Dependency checking failed"
+            log.error "Dependency checking failed"
             return 1
         }
 
@@ -370,7 +370,7 @@ bdm:install() {
 
     # Dotfile installation #####################################################
     for dotfile in "${dotfiles[@]}"; do
-        log:info "Processing $dotfile ..."
+        log.info "Processing $dotfile ..."
 
         # 1. check for misisng dependencies
         if [[ ${install_options[depends]} != 'skip' ]]; then
@@ -380,7 +380,7 @@ bdm:install() {
             local -a missing_deps=()
             local missing_deps_list
             missing_deps_list="$(check_depends "$dotfile")" || {
-                log:error "Unable to meet dependency(s), aborting... "
+                log.error "Unable to meet dependency(s), aborting... "
                 return 1
             }
             [[ -n $missing_deps_list ]] &&
@@ -390,7 +390,7 @@ bdm:install() {
         # 2. install misisng dependencies
         if [[ ${#missing_deps[@]} -gt 0 ]]; then
             if [[ ${install_options[depends]} == 'check' ]]; then
-                log:error "dependency missing."
+                log.error "dependency missing."
                 return 1
             elif [[ ${install_options[depends]} == 'install' ]]; then
                 # Don't use `install_depends ... || return $?' here, otherwise
@@ -406,10 +406,10 @@ bdm:install() {
             bootstrap_path="$(find_bootstrap_sh "$dotfile")" || return $?
             # shellcheck source=/dev/null
             source "$bootstrap_path" >/dev/null
-            bootstrap:__install "$(dirname "$bootstrap_path")"
+            bootstrap.__install "$(dirname "$bootstrap_path")"
         )
         [[ $? == 0 ]] || {
-            log:warning "Failed installing $dotfile"
+            log.warning "Failed installing $dotfile"
             return 1
         }
 
@@ -421,22 +421,22 @@ bdm:install() {
             bootstrap_path="$(find_bootstrap_sh "$dotfile")" || return 1
             source "$bootstrap_path" >/dev/null
 
-            if [[ $(type -t "bootstrap:evaluate") == "function" ]]; then
-                declare -pf bootstrap:evaluate
+            if [[ $(type -t "bootstrap.evaluate") == "function" ]]; then
+                declare -pf bootstrap.evaluate
             fi
         )"
 
         if [[ -n ${evaluate_func} ]]; then
-            log:info "Executing bootstrap:evaluate function of $dotfile"
+            log.info "Executing bootstrap.evaluate function of $dotfile"
             eval "${evaluate_func}"
 
-            bootstrap:evaluate || {
-                log:error "$dotfile: Failed executing the bootstrap:evaluate function. " \
+            bootstrap.evaluate || {
+                log.error "$dotfile: Failed executing the bootstrap.evaluate function. " \
                     "Aborting to avoid subsequent failures..."
                 return 1
             }
 
-            unset bootstrap:evaluate
+            unset bootstrap.evaluate
         fi
     done
 
@@ -446,32 +446,32 @@ bdm:install() {
             bootstrap_path="$(find_bootstrap_sh "$dotfile")" || return $?
             source "$bootstrap_path" >/dev/null
 
-            if [[ $(type -t "bootstrap:post_install") == "function" ]]; then
-                bootstrap:post_install
+            if [[ $(type -t "bootstrap.post_install") == "function" ]]; then
+                bootstrap.post_install
             else
                 exit 0
             fi
         )
         [[ $? == 0 ]] || {
-            log:warning "Failed to execute bootstrap:post_install of $dotfile"
+            log.warning "Failed to execute bootstrap.post_install of $dotfile"
             return 1
         }
     done
 }
 
-bdm:remove() {
+bdm.remove() {
     # dotfiles to uninstall
     local -a dotfiles=()
 
     # filter a list of valid dotfiles
     mapfile -t dotfiles < <(filter_valid_dotfiles "$@")
     if [[ "${#dotfiles[@]}" -eq 0 ]]; then
-        log:warning "No dotfile to uninstall..."
+        log.warning "No dotfile to uninstall..."
         return 0
     fi
 
     for dotfile in "${dotfiles[@]}"; do
-        log:info "Processing $dotfile ..."
+        log.info "Processing $dotfile ..."
 
         # uninstall dotfiles
         (
@@ -479,10 +479,10 @@ bdm:remove() {
             bootstrap_path="$(find_bootstrap_sh "$dotfile")" || return $?
             # shellcheck source=/dev/null
             source "$bootstrap_path" >/dev/null
-            bootstrap:__uninstall >/dev/null
+            bootstrap.__uninstall >/dev/null
         )
         [[ $? == 0 ]] || {
-            log:warning "Failed uninstalling $dotfile"
+            log.warning "Failed uninstalling $dotfile"
             return 1
         }
     done
@@ -492,19 +492,19 @@ bdm:update() {
     :
 }
 
-bdm:search() {
+bdm.search() {
     # dotfiles to search
     local -a dotfiles
     mapfile -t dotfiles < <(filter_valid_dotfiles "$@")
     if [[ "${#dotfiles[@]}" -eq 0 ]]; then
-        log:warning "No result ..."
+        log.warning "No result ..."
         return 0
     fi
 
     if ${search_options[depends]}; then
         # Check for dependency loop, including makedepends
         dependency_loop_detection "${dotfiles[@]}" || {
-            log:error "Dependency checking failed"
+            log.error "Dependency checking failed"
             return 1
         }
     fi
@@ -513,19 +513,19 @@ bdm:search() {
         echo -e "\033[1m$dotfile\033[0m"
         if "${search_options[tags]}"; then
             local -a tags
-            mapfile -t tags < <(cache:dotfile_tags "$dotfile")
+            mapfile -t tags < <(cache.dotfile_tags "$dotfile")
             echo "  Tags: ${tags[*]}"
         fi
         if "${search_options[depends]}"; then
             local -a deps
-            mapfile -t deps < <(cache:dotfile_deps "$dotfile")
+            mapfile -t deps < <(cache.dotfile_deps "$dotfile")
             echo "  Deps: ${deps[*]}"
         fi
         echo
     done
 }
 
-bdm:list() {
+bdm.list() {
     # test for external utilities
     has_diff=false
     if command -v diff >/dev/null 2>&1; then has_diff=true; fi
@@ -547,7 +547,7 @@ bdm:list() {
 
         dotfile_name="$(basename "${db_file%.db}")"
         local -gA tmp_db=()
-        db:load "$db_file" tmp_db
+        db.load "$db_file" tmp_db
         if [[ "${#tmp_db[@]}" -eq 0 || -z "${dotfiles_set["$dotfile_name"]}" ]]; then
             continue
         fi
@@ -559,7 +559,7 @@ bdm:list() {
 
         local dotfile_name_shown=false
         local -gA tmp_db=()
-        db:load "$DB_DIR/$dotfile.db" tmp_db
+        db.load "$DB_DIR/$dotfile.db" tmp_db
 
         # Check if bootstrap.sh is missing or changed
         local -A record=()
@@ -574,7 +574,7 @@ bdm:list() {
         fi
 
         # Check all installed entries
-        mapfile -t record_cmds <<<"$(transaction:db_non_meta_records tmp_db)"
+        mapfile -t record_cmds <<<"$(transaction.db_non_meta_records tmp_db)"
         for rec in "${record_cmds[@]}"; do
             record=()
             eval "$rec"
@@ -645,7 +645,7 @@ bdm:list() {
             # Show file diff details
             if "${list_options[details]}"; then
                 if ! $has_diff; then
-                    log:error "The 'diff' command is not found, aborting ..."
+                    log.error "The 'diff' command is not found, aborting ..."
                     return 1
                 fi
 
@@ -663,10 +663,10 @@ bdm:list() {
     done
 }
 
-bdm:edit() {
+bdm.edit() {
     local tgt="$1"
     if [[ -z "$tgt" ]]; then
-        log:error "Please specify a file to edit"
+        log.error "Please specify a file to edit"
         return 1
     fi
 
@@ -686,7 +686,7 @@ bdm:edit() {
 
         dotfile_name="$(basename "${db_file%.db}")"
         local -gA tmp_db=()
-        db:load "$db_file" tmp_db
+        db.load "$db_file" tmp_db
         if [[ "${#tmp_db[@]}" -eq 0 || -z "${dotfiles_set["$dotfile_name"]}" ]]; then
             continue
         fi
@@ -701,11 +701,11 @@ bdm:edit() {
             if [[ "${record[type]}" == "dir" ]]; then
                 local bootstrap_path
                 bootstrap_path="$(find_bootstrap_sh "$dotfile_name")" || return $?
-                bdm:__edit_file "$bootstrap_path"
+                bdm.__edit_file "$bootstrap_path"
             elif [[ "${record[type]}" == "link" ]]; then
-                bdm:__edit_file "${record[source]}"
+                bdm.__edit_file "${record[source]}"
             elif [[ "${record[type]}" == "file" ]]; then
-                bdm:__edit_file "${record[source]}"
+                bdm.__edit_file "${record[source]}"
             elif [[ "${record[type]}" == "template" ]]; then
                 read -r cmd _ <<<"${record[src]}"
                 local dotfile_dir
@@ -714,36 +714,36 @@ bdm:edit() {
                 # Test whether the first component of tempalte cmd is a file inside the src dir.
                 # If is, then we open for edit, otherwise we don't.
                 if [[ $(realpath -m "$cmd") == $(realpath "$dotfile_dir")* ]]; then
-                    bdm:__edit_file "$cmd"
+                    bdm.__edit_file "$cmd"
                 else
                     local bootstrap_path
                     bootstrap_path="$(find_bootstrap_sh "$dotfile_name")" || return $?
-                    bdm:__edit_file "$bootstrap_path"
+                    bdm.__edit_file "$bootstrap_path"
                 fi
             fi
             return 0
         done
     done
-    log:error "Cannot find corresponding source file of $tgt"
+    log.error "Cannot find corresponding source file of $tgt"
     return 1
 }
 
-bdm:new() {
+bdm.new() {
     [[ -z $1 ]] && {
-        log:error "Please specify a name."
+        log.error "Please specify a name."
         return 1
     }
 
     local old_dir
     if old_dir="$(find_dotfile_dir "$1")"; then
-        log:error "$1 already exists ($old_dir)"
+        log.error "$1 already exists ($old_dir)"
         return 1
     fi
 
-    log:info "Creating package '$1'"
+    log.info "Creating package '$1'"
     install_dir="${dotfile_dirs[0]}"
     if [[ ${#dotfile_dirs[@]} -eq 0 ]]; then
-        log:error "'dotfile_dirs' not specified in config file."
+        log.error "'dotfile_dirs' not specified in config file."
     elif [[ ${#dotfile_dirs[@]} -ge 1 ]]; then
         if [[ -n "${new_options[target_dir]}" ]]; then
             # test if the specified dir is one of the configured dirs ...
@@ -756,14 +756,14 @@ bdm:new() {
             done
             # ... if not, report erro and exit
             if ! $dir_found; then
-                log:error "'${new_options[target_dir]}' invalid. " \
+                log.error "'${new_options[target_dir]}' invalid. " \
                     "Please specify one of the following directory:"
                 for dir in "${dotfile_dirs[@]}"; do echo "  $dir"; done
                 return 1
             fi
         else
             # if target dir not specified, ask interactively
-            log:info "Select one of the following directories to put the new dotfile package:"
+            log.info "Select one of the following directories to put the new dotfile package:"
             for i in $(seq "${#dotfile_dirs[@]}"); do
                 echo "$i: ${dotfile_dirs[$((i - 1))]}"
             done
@@ -778,7 +778,7 @@ bdm:new() {
                     install_dir=${dotfile_dirs["$((ans - 1))"]}
                     break
                 else
-                    log:warning "Please sepcify a valid number."
+                    log.warning "Please sepcify a valid number."
                 fi
             done
         fi
@@ -790,12 +790,12 @@ bdm:new() {
         TERMUX="$([[ ${new_options[distros]} == :termux: ]] && echo true)" \
         source "$BDM_LIBDIR/templates/gen_bootstrap.sh" >"$install_dir/$1/bootstrap.sh"
 
-    bdm:__edit_file "$install_dir/$1/bootstrap.sh"
+    bdm.__edit_file "$install_dir/$1/bootstrap.sh"
 }
 
 # Read rc file and store results to file specified by $1
 # $1: file to store the results
-bdm:__read_rc_file() {
+bdm.__read_rc_file() {
     local result_file="$1"
     local bdm_rc=""
     for f in "${bdm_rc_paths[@]}"; do
@@ -803,7 +803,7 @@ bdm:__read_rc_file() {
             bdm_rc="$f"
             # read_ini --prefix CONF --booleans 0 "$config"
             if ! env -i "$(realpath /proc/$$/exe)" -; then
-                log:error "Error reading rc file $f"
+                log.error "Error reading rc file $f"
                 return 1
             fi <<EOF
 source "$f" || exit 1
@@ -816,18 +816,18 @@ EOF
     done
 
     [[ -n $bdm_rc ]] || {
-        log:error "Cannot find rc file at following locations:"
-        for f in "${bdm_rc_paths[@]}"; do log:error "  - $f"; done
+        log.error "Cannot find rc file at following locations:"
+        for f in "${bdm_rc_paths[@]}"; do log.error "  - $f"; done
         exit 1
     }
 }
 
 # $1: file to edit
-bdm:__edit_file() {
+bdm.__edit_file() {
     if command -v "$EDITOR" >/dev/null 2>&1; then
         $EDITOR "$1"
     else
-        log:info "\$EDITOR not set, please edit $1 manually"
+        log.info "\$EDITOR not set, please edit $1 manually"
     fi
 }
 
@@ -842,7 +842,7 @@ filter_valid_dotfiles() {
                 mapfile -t list < <(ls "$dir")
                 items+=("${list[@]}")
             else
-                log:warning "dotfiles dir '$dir' does not exist"
+                log.warning "dotfiles dir '$dir' does not exist"
             fi
         done
     }
@@ -863,7 +863,7 @@ filter_valid_dotfiles() {
     done
 
     local -a extra_dotfiles=()
-    mapfile -t extra_dotfiles <<<"$(cache:tags_to_dotfiles "${tags[@]}")"
+    mapfile -t extra_dotfiles <<<"$(cache.tags_to_dotfiles "${tags[@]}")"
     [[ -n "${extra_dotfiles[*]}" ]] && valid_dotfiles+=("${extra_dotfiles[@]}")
 
     # return
@@ -911,4 +911,4 @@ _HELP_MESSAGE="\
         -t <DIR>, --target-dir <DIR>
 "
 
-(return 0 2>/dev/null) || bdm:main "$@"
+(return 0 2>/dev/null) || bdm.main "$@"
