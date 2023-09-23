@@ -26,7 +26,7 @@ transaction:start() {
     local transaction_dotfile_name transaction_db_file old_db new_db
     transaction:__prelude "$1"
 
-    db:load /dev/null new_db
+    db:load /dev/null "$new_db"
     if [[ -f $transaction_db_file ]]; then
         db:load "$transaction_db_file" "$old_db"
     else
@@ -88,12 +88,12 @@ transaction:commit() {
     # Update the vars cache
     local package_vars_file="${BDM_RUNTIME_DIR}/vars/${transaction_dotfile_name}"
     if [[ -f "$package_vars_file" ]]; then
-        transaction:db_get_meta_record new_db record_cmd
+        transaction:db_get_meta_record "$new_db" record_cmd
         eval "$record_cmd"
         mv "$package_vars_file" "$CACHE_DIR/${record[vars_file_cache]}"
     fi
 
-    db:save "$transaction_db_file" new_db
+    db:save "$transaction_db_file" "$new_db"
 }
 ## Private util functions ######################################################
 
@@ -371,7 +371,7 @@ transaction:install_link() {
                 [src_cache]="$uuid" [tgt_cache]="$uuid" [permission]=""
             )
 
-            transaction:db_add_record new_db new_record
+            transaction:db_add_record "$new_db" new_record
             db:remove_record "$old_db" "$old_id"
             return 0
         }
@@ -428,7 +428,7 @@ transaction:install_link() {
         [uid]="$uid" [gid]="$gid"
         [src_cache]="$uuid" [tgt_cache]="$uuid" [permission]=""
     )
-    transaction:db_add_record new_db record
+    transaction:db_add_record "$new_db" record
     log:info "Link $src --> $tgt ... OK"
 }
 
@@ -497,7 +497,7 @@ transaction:install_file() {
                 [src_cache]="$uuid" [tgt_cache]="$uuid"
                 [permission]="${record[permission]}"
             )
-            transaction:db_add_record new_db new_record
+            transaction:db_add_record "$new_db" new_record
             db:remove_record "$old_db" "$old_id"
             return 0
         }
@@ -545,7 +545,7 @@ transaction:install_file() {
         [uid]="$uid" [gid]="$gid"
         [src_cache]="$uuid" [tgt_cache]="$uuid" [permission]="$perm"
     )
-    transaction:db_add_record new_db record
+    transaction:db_add_record "$new_db" record
     log:info "Copy $src --> $tgt ... OK"
 }
 
@@ -648,7 +648,7 @@ transaction:install_template() {
                 [permission]="${record[permission]}"
                 [fingerprint]="$fingerprint"
             )
-            transaction:db_add_record new_db record
+            transaction:db_add_record "$new_db" record
             db:remove_record "$old_db" "$old_id"
             return 0
         }
@@ -702,7 +702,7 @@ transaction:install_template() {
         [src_cache]="$src_uuid" [tgt_cache]="$tgt_uuid" [permission]="$perm"
         [fingerprint]="$fingerprint"
     )
-    transaction:db_add_record new_db record
+    transaction:db_add_record "$new_db" record
     log:info "Tmpl $src --> $tgt ... OK"
 }
 
@@ -796,8 +796,8 @@ transaction:backup_if_not_installed() {
         local -n rec="$1"
         [[ ${rec[target]} == "$tgt" ]]
     }
-    transaction:db_filter_records new_db filter_tgt new_records
-    transaction:db_filter_records old_db filter_tgt old_records
+    transaction:db_filter_records "$new_db" filter_tgt new_records
+    transaction:db_filter_records "$old_db" filter_tgt old_records
     if [[ -n "${old_records}" ]]; then
         # As each target can only be installed once, we can safely assume
         # that there is only one record if target is found in old_db
@@ -818,7 +818,7 @@ transaction:backup_if_not_installed() {
         else
             # if modified externally, backup and remove record from old_db
             backup_target "$tgt"
-            db:remove_record old_db "$old_id"
+            db:remove_record "$old_db" "$old_id"
             return 0
         fi
     elif [[ -n "${new_records}" ]]; then
