@@ -50,7 +50,7 @@ setup() {
     done
 
     # remove records of last run
-    rm -rf ~/.config/bdm/.db
+    rm -rf "$HOME/.local/share/bdm/db"
 
     # clear logs of fake commands
     : >|"$root_dir/dep-install-log"
@@ -162,13 +162,18 @@ __init_test_dotfile() {
 
 		bootstrap:install() {
 		    NewDir "$root_dir/dst/dir1"
+		    # test link
 		    Link "\$THISDIR/file1" "$root_dir/dst/dir1/link1"
+		    # test copy
 		    Copy "\$THISDIR/file2" "$root_dir/dst/dir1/copy2"
+		    # test relative path
+		    Copy "file3" "$root_dir/dst/dir1/copy3"
 		}
 	EOF
 
     echo "test file 1" >|"$root_dir/dotfiles/test/file1"
     echo "test file 2" >|"$root_dir/dotfiles/test/file2"
+    echo "test file 3" >|"$root_dir/dotfiles/test/file3"
 } 1>/dev/null 2>&1
 
 test_install_skip_deps() {
@@ -184,6 +189,8 @@ test_install_skip_deps() {
     assert "[ $root_dir/dst/dir1/link1 -ef $root_dir/dotfiles/test/file1 ]"
     assert "[ -f $root_dir/dst/dir1/copy2 ]"
     assert "[ -z $(diff "$root_dir/dst/dir1/copy2" "$root_dir/dotfiles/test/file2") ]"
+    assert "[ -f $root_dir/dst/dir1/copy3 ]"
+    assert "[ -z $(diff "$root_dir/dst/dir1/copy3" "$root_dir/dotfiles/test/file3") ]"
 
     # no dependencies should be installed
     assert "[ -z \"$(cat dep-install-log)\" ]"
@@ -425,6 +432,7 @@ test_uninstall() {
     assert "[ $root_dir/dst/dir1/link1 -ef $root_dir/dotfiles/test/file1 ]"
     assert "[ -f $root_dir/dst/dir1/copy2 ]"
     assert "[ -z $(diff "$root_dir/dst/dir1/copy2" "$root_dir/dotfiles/test/file2") ]"
+    assert "[ -z $(diff "$root_dir/dst/dir1/copy3" "$root_dir/dotfiles/test/file3") ]"
 
     bdm remove test
     assert_equals 0 $?
@@ -432,7 +440,7 @@ test_uninstall() {
     # verify dotfiles are removed
     assert_fail "[ -d $root_dir/dst/dir1 ]"
     assert_fail "[ -L $root_dir/dst/dir1/link1 ]"
-    assert_fail "[ -f $root_dir/dst/dir1/copy2 ]"
+    assert_fail "[ -f $root_dir/dst/dir1/copy3 ]"
 } 1>/dev/null 2>&1
 
 test_search() {

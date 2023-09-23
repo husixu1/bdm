@@ -53,19 +53,41 @@ Backup() { transaction:backup_if_not_installed "$@"; }
 # install wrapper
 bootstrap:__install() {
     export LOG_INDENT=4
-    transaction:start "$THISDIR"
-    # install, fail fast
-    bootstrap:install
-    # purge old db
-    transaction:purge_leftovers
-    transaction:commit
+    # Change to the dir containing bootstrap.sh so that relative paths
+    # can be processed correctly.
+    pushd "$THISDIR" >/dev/null 2>&1 || {
+        log:error "Cannot cd into '$THISDIR'"
+        return 1
+    }
+    {
+        transaction:start "$THISDIR"
+        # install, fail fast
+        bootstrap:install
+        # purge old db
+        transaction:purge_leftovers
+        transaction:commit
+    }
+    popd >/dev/null 2>&1 || {
+        log:error "Cannot return from '$THISDIR'"
+        return 1
+    }
     unset LOG_INDENT
 }
 
 bootstrap:__uninstall() {
     export LOG_INDENT=4
-    transaction:start "$THISDIR"
-    transaction:purge_leftovers
-    transaction:commit
+    pushd "$THISDIR" >/dev/null 2>&1 || {
+        log:error "Cannot cd into '$THISDIR'"
+        return 1
+    }
+    {
+        transaction:start "$THISDIR"
+        transaction:purge_leftovers
+        transaction:commit
+    }
+    popd >/dev/null 2>&1 || {
+        log:error "Cannot return from '$THISDIR'"
+        return 1
+    }
     unset LOG_INDENT
 }

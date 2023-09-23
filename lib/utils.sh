@@ -27,10 +27,10 @@ find_dotfile_dir() {
     return 1
 }
 
+# $1: name of the dotfile
+# print: absolute path to the dotfile dir
+# return: 1 if not found
 find_bootstrap_sh() {
-    # $1: name of the dotfile
-    # print: absolute path to the dotfile dir
-    # return: 1 if not found
     dir=$(find_dotfile_dir "$1") || {
         log:error "Cannot find bootstrap.sh for $1"
         return 1

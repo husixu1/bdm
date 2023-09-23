@@ -13,28 +13,40 @@ source "$(dirname "${BASH_SOURCE[0]}")"/db.sh
 # should be called to properly clean the residue of last installlation.
 #
 # When all install Ations are done, `transaction:commit` should be executed to
-# save the entries to $STORAGE_DIR/<bootstrap-dir-name> file
+# save the entries to $DB_DIR/<bootstrap-dir-name> file
+
+# name of the dotfile for current transaction
+declare transaction_dotfile_name
+# database file for current transaction
+declare transaction_db_file
 
 # $1: dotfile directory
-declare db_file
 transaction:start() {
-    db_file="$STORAGE_DIR/$(basename "$1").db"
+    transaction_dotfile_name="$(basename "$1")"
+    transaction_db_file="$DB_DIR/${transaction_dotfile_name}.db"
     db:load /dev/null new_db
-    if [[ -f $db_file ]]; then
-        db:load "$db_file" old_db
+    if [[ -f $transaction_db_file ]]; then
+        db:load "$transaction_db_file" old_db
     else
         db:load /dev/null old_db
     fi
 
+    # log metadata
     if [[ -f "$1/bootstrap.sh" ]]; then
-        local -A meta_record=([id]='meta' [hash]="$(hash_file "$1/bootstrap.sh")")
+        local -A meta_record=(
+            [id]='meta' [hash]="$(hash_file "$1/bootstrap.sh")"
+            [bdmver]="$BDM_VERSION" [time]="$(date +%s)"
+        )
         transaction:db_add_meta_record new_db meta_record
     fi
+
+    # # Create a directory to store copies of installed files
+    # mkdir -p "$DB_DIR/${transaction_dotfile_name}"
 }
 
 # commit current db
 transaction:commit() {
-    db:save "$db_file" new_db
+    db:save "$transaction_db_file" new_db
 }
 
 ## Private util functions ######################################################
@@ -830,8 +842,10 @@ transaction:backup_if_not_installed() {
 ## Install-DB I/O functions ####################################################
 
 readonly -A __meta_entries=(
-    ["id"]=1   # id of the meta record (default to 'meta')
-    ["hash"]=1 # hash of the bootstrap.sh file
+    ["id"]=1     # id of the meta record (default to 'meta')
+    ["hash"]=1   # hash of the bootstrap.sh file
+    ["bdmver"]=1 # version of bdm used
+    ["time"]=1   # install time (seconds since epoch)
 )
 
 # add the meta record to db

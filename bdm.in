@@ -34,6 +34,9 @@ fi
     exit 1
 }
 
+BDM_VERSION="@BDM_VERSION@"
+export BDM_VERSION
+
 BDM_PREFIX=$(
     cd "$(dirname "$(realpath "${BASH_SOURCE[0]}")")" || exit
     pwd
@@ -84,10 +87,23 @@ done
     exit 1
 }
 
-# for lib/transaction.sh to store dotfile installation information
-STORAGE_DIR="$LOCAL_CONFIG_DIR/bdm/.db"
-mkdir -p "$STORAGE_DIR"
-export STORAGE_DIR
+storage_dir="$HOME/.local/share/bdm"
+
+# For lib/transaction.sh to store dotfile installation information
+# In order to guarantee db integrity, this directory should not be configurable
+DB_DIR="$storage_dir/db"
+mkdir -p "$DB_DIR"
+export DB_DIR
+
+# Root directory for symlinks. Bdm will link the repo to this directory so
+# that the repo can be easily relocated without breaking the installed links.
+# This directory should not be configurable, just like DB_DIR
+SYMLINK_ROOT="$storage_dir/links"
+mkdir -p "$SYMLINK_ROOT"
+export SYMLINK_ROOT
+
+
+unset storage_dir
 
 # global variables
 declare -a dotfile_dirs parsed_dotfile_dirs
@@ -528,7 +544,7 @@ bdm:list() {
 
     # list all entries of installed dotfiles
     local dotfile_name
-    for db_file in "$STORAGE_DIR"/*.db; do
+    for db_file in "$DB_DIR"/*.db; do
         if [[ ! -f "$db_file" ]]; then
             continue
         fi
@@ -547,7 +563,7 @@ bdm:list() {
 
         local dotfile_name_shown=false
         local -gA tmp_db=()
-        db:load "$STORAGE_DIR/$dotfile.db" tmp_db
+        db:load "$DB_DIR/$dotfile.db" tmp_db
 
         # Check if bootstrap.sh is missing or changed
         local -A record=()
@@ -667,7 +683,7 @@ bdm:edit() {
 
     # Find dst file in installed dotfiles
     local dotfile_name
-    for db_file in "$STORAGE_DIR"/*.db; do
+    for db_file in "$DB_DIR"/*.db; do
         if [[ ! -f "$db_file" ]]; then
             continue
         fi
