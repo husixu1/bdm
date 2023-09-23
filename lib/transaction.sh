@@ -1,6 +1,7 @@
 #!/bin/bash
 # shellcheck disable=SC1091
 # shellcheck source=utils.sh
+# shellcheck source=bpt.sh
 # shellcheck source=db.sh
 
 ## Transaction functions #######################################################
@@ -108,6 +109,7 @@ transaction.__error_create_dir() { log.error "Failted to create directory '$1'."
 transaction.__error_create_temp_file() { log.error "Failted to create temporary file."; }
 transaction.__error_installation_failed() { log.error "Failed to install '$1' --> '$2'"; }
 transaction.__error_render_template() { log.error "Failed to render template '$1'."; }
+transaction.__error_fingerprint_template() { log.error "Failed to fingerprint template '$1'."; }
 transaction.__error_set_perm() { log.error "Failed to set permission of '$1' to '$2'."; }
 transaction.__warn_missing() { log.warning "'$1' missing, reinstalling ..."; }
 transaction.__warn_already_installed() { log.warning "'$1' --> '$2' already installed, adding record ..."; }
@@ -288,36 +290,29 @@ transaction.create_target_dir() {
 # $3: output file
 transaction.render_template() {
     local package_vars_file="${BDM_RUNTIME_DIR}/vars/$1"
-    # If not, we need to refuse rendering
-    if ! env -i "$(realpath /proc/$$/exe)" -; then
+    (
+        source "$package_vars_file" || exit 1
+        bpt.main generate-eval "$2" >"$3"
+    ) || {
         transaction.__error_render_template "$src"
         return 1
-    fi <<-EOF
-	source "$package_vars_file" || exit 1
-	bpt.main generate-eval "$2" > "$3"
-	EOF
+    }
 }
 
 # $1: dotfile name
 # $2: src
 # $3: name of the result string
 transaction.fingerprint_template() {
-    local package_vars_file="${BDM_RUNTIME_DIR}/vars/$1"
-    local -n __res_ref="$3"
-    local result_file=""
-    result_file="$(mktemp)" || {
-        transaction.__error_create_temp_file
-        return 1
-    }
-    if ! env -i "$(realpath /proc/$$/exe)" -; then
+    local package_vars_file="${BDM_RUNTIME_DIR}/vars/$1" fingerprint
+    fingerprint="$(
+        source "$package_vars_file" || exit 1
+        bpt.main fingerprint "$2"
+    )" || {
         transaction.__error_fingerprint_template "$src"
         return 1
-    fi <<-EOF
-	source "$package_vars_file" || exit 1
-	bpt.main fingerprint "$2" > "$result_file"
-	EOF
-    __res_ref="$(cat "$result_file")"
-    rm -f "${result_file:?}"
+    }
+    local -n __res_ref="$3"
+    __res_ref="$fingerprint"
 }
 
 ## Install/Uninstall functions #################################################
@@ -630,12 +625,11 @@ transaction.install_template() {
     local fingerprint
     transaction.fingerprint_template "$transaction_dotfile_name" "$src" fingerprint
     local rendered_file="$old_tgt_cache"
-    [[ ! (-n "$old_tgt_cache" && -f "$old_tgt_cache" &&
-        "$fingerprint" == "${record[fingerprint]}") ]] || {
-        rendered_file="$(mktemp)"
+    [[ -n "$old_tgt_cache" && -f "$old_tgt_cache" && "$fingerprint" == "${record[fingerprint]}" ]] || {
+        rendered_file="$(mktemp -p "$BDM_RUNTIME_DIR")" || transaction.__error_create_temp_file
         transaction.render_template "$transaction_dotfile_name" "$src" "$rendered_file"
         # shellcheck disable=SC2064 # Auto cleanup temporary file
-        trap "rm '${rendered_file:?}'" RETURN
+        trap "rm -f '${rendered_file:?}'" RETURN
     }
 
     # Deal with existing (old) record and files - part 2
@@ -664,6 +658,9 @@ transaction.install_template() {
                 }
                 record[tgt_cache]="$tgt_uuid"
             fi
+
+            # Update tgt permission
+            transaction.set_permission "$tgt" "$perm"
 
             # Update new record
             local -A record=(
@@ -708,6 +705,9 @@ transaction.install_template() {
             sudo chown "$uid:$gid" "$tgt"
         fi
     fi
+
+    # Update tgt permission
+    transaction.set_permission "$tgt" "$perm"
 
     # Add to cache / update cache
     local src_uuid tgt_uuid
@@ -970,8 +970,8 @@ transaction.db_add_record() {
     eval "${record_cmd}"
 
     local -n __record_ref="$2_copy"
-    for key in "${!__record_ref[@]}"; do
-        [[ -n "${__install_entries["$key"]}" ]] || {
+    for key in "${!__install_entries[@]}" ; do
+        [[ -v __record_ref["$key"] ]] || {
             log.error "$key must exist in record"
             return 1
         }
