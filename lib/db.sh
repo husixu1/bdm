@@ -62,7 +62,7 @@ db.add_record() {
 # $2: key
 db.remove_record() {
     local -n __db_ref="$1"
-    unset "__db_ref['$2']"
+    unset "__db_ref[$2]"
 }
 
 #1: db
