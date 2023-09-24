@@ -176,12 +176,12 @@ transaction.remove_cache() {
 }
 
 transaction.check_src_path() {
-    [[ ${src:0:1} != / ]] || {
-        transaction.__error_src_outside_dir "$src"
+    [[ "${1:0:1}" != / ]] || {
+        transaction.__error_src_outside_dir "$1"
         return 1
     }
-    [[ -e $src ]] || {
-        transaction.__error_src_not_exist "$src"
+    [[ -e "$1" ]] || {
+        transaction.__error_src_not_exist "$1"
         return 1
     }
 }
@@ -226,20 +226,22 @@ transaction.template_correctly_installed() {
 
 # $1: tgt (to remove)
 # $2: old_type
-# $3: old_tgt_cache
+# $3: old_src (for symlinks)
+# $4: old_tgt_cache
 transaction.remove_managed_tgt_file() {
     local tgt="$1"
     local old_type="$2"
-    local old_tgt_cache="$3"
+    local old_src="$3"
+    local old_tgt_cache="$4"
 
     # If already removed externally, just return
     [[ -e "$tgt" ]] || return 0
 
     # Check if old target is modified externally
-    { [[ (-L "$tgt" && "$old_type" == link) ||
-        (-f "$tgt" && ("$old_type" == file || "$old_type" == template)) ||
-        (-d "$tgt" && "$old_type" == dir) ]] &&
-        transaction.check_cache "$tgt" "$old_tgt_cache"; } || {
+    [[ (-L "$tgt" && "$old_type" == link && "$old_src" == "$(realpath -m "$tgt")") ]] ||
+        { [[ (-f "$tgt" && ("$old_type" == file || "$old_type" == template)) ||
+            (-d "$tgt" && "$old_type" == dir) ]] &&
+            transaction.check_cache "$tgt" "$old_tgt_cache"; } || {
         transaction.__error_modified_externally "$tgt"
         return 1
     }
@@ -327,14 +329,14 @@ transaction.install_link() {
     local transaction_dotfile_name transaction_db_file old_db new_db
     transaction.__prelude "$1"
 
-    local rel_src src tgt uid gid perm old_records new_records uuid
-    rel_src="$2"
-    src="$(realpath --relative-base=. "$rel_src")"
+    local src tgt uid gid perm old_records new_records uuid
+    # For symlinks, we use absolute src path
+    src="$(realpath -s "$2")"
     tgt="$(realpath -ms "$3")"
     uid="$(id -u "$4")"
     gid="$(id -g "$5")"
 
-    transaction.check_src_path || return 1
+    transaction.check_src_path "$2" || return 1
 
     # error if same target installed twice
     # shellcheck disable=SC2317
@@ -358,6 +360,7 @@ transaction.install_link() {
 
         eval "${record_cmds[0]}"
         local old_id="${record[id]}"
+        local old_src="${record[source]}"
         local old_type="${record[type]}"
         local old_src_cache="${record[src_cache]}"
         local old_tgt_cache="${record[tgt_cache]}"
@@ -378,7 +381,7 @@ transaction.install_link() {
             # Update new record, reuse old record data. We cannot directly
             # modify old record since it can be a record of different type.
             local -A new_record=(
-                [id]='' [type]="link" [source]="$rel_src" [target]="$tgt"
+                [id]='' [type]="link" [source]="$src" [target]="$tgt"
                 [uid]="${record[uid]}" [gid]="${record[gid]}"
                 [src_cache]="$uuid" [tgt_cache]="$uuid" [permission]=""
             )
@@ -389,7 +392,8 @@ transaction.install_link() {
         }
 
         # Cleanup old record remnants (remove both the link and cache)
-        transaction.remove_managed_tgt_file "$tgt" "$old_type" "$old_tgt_cache"
+        transaction.remove_managed_tgt_file \
+            "$tgt" "$old_type" "$old_src" "$old_tgt_cache"
         db.remove_record "$old_db" "$old_id"
         transaction.remove_cache "$old_src_cache"
         transaction.remove_cache "$old_tgt_cache"
@@ -436,7 +440,7 @@ transaction.install_link() {
 
     # add new record
     local -A record=(
-        [id]="" [type]="link" [source]="$rel_src" [target]="$tgt"
+        [id]="" [type]="link" [source]="$src" [target]="$tgt"
         [uid]="$uid" [gid]="$gid"
         [src_cache]="$uuid" [tgt_cache]="$uuid" [permission]=""
     )
@@ -461,7 +465,7 @@ transaction.install_file() {
     gid="$(id -g "$5")"
     perm="$6"
 
-    transaction.check_src_path || return 1
+    transaction.check_src_path "$src" || return 1
 
     # error if same target installed twice
     # shellcheck disable=SC2317
@@ -486,6 +490,7 @@ transaction.install_file() {
         eval "${record_cmds[0]}"
         local old_id="${record[id]}"
         local old_type="${record[type]}"
+        local old_src="${record[source]}"
         local old_src_cache="${record[src_cache]}"
         local old_tgt_cache="${record[tgt_cache]}"
 
@@ -519,7 +524,8 @@ transaction.install_file() {
         }
 
         # Cleanup old record remnants (remove both the link and cache)
-        transaction.remove_managed_tgt_file "$tgt" "$old_type" "$old_tgt_cache"
+        transaction.remove_managed_tgt_file \
+            "$tgt" "$old_type" "$old_src" "$old_tgt_cache"
         db.remove_record "$old_db" "$old_id"
         transaction.remove_cache "$old_src_cache"
         transaction.remove_cache "$old_tgt_cache"
@@ -585,7 +591,7 @@ transaction.install_template() {
     gid="$(id -g "$5")"
     perm="$6"
 
-    transaction.check_src_path || return 1
+    transaction.check_src_path "$src" || return 1
 
     # Src must be a file
     [[ -f "$src" ]] || {
@@ -616,6 +622,7 @@ transaction.install_template() {
         eval "${record_cmds[0]}"
         local old_id="${record[id]}"
         local old_type="${record[type]}"
+        local old_src="${record[source]}"
         local old_src_cache="${record[src_cache]}"
         local old_tgt_cache="${record[tgt_cache]}"
     }
@@ -676,7 +683,8 @@ transaction.install_template() {
         }
 
         # Cleanup old record remnants (remove both the link and cache)
-        transaction.remove_managed_tgt_file "$tgt" "$old_type" "$old_tgt_cache"
+        transaction.remove_managed_tgt_file \
+            "$tgt" "$old_type" "$old_src" "$old_tgt_cache"
         db.remove_record "$old_db" "$old_id"
         transaction.remove_cache "$old_src_cache"
         transaction.remove_cache "$old_tgt_cache"
@@ -762,7 +770,7 @@ transaction.remove_target() {
 
     log.info "Removing $tgt ..."
     transaction.remove_managed_tgt_file \
-        "${record[target]}" "${record[type]}" "${record[tgt_cache]}"
+        "${record[target]}" "${record[type]}" "${record[source]}" "${record[tgt_cache]}"
     db.remove_record "$old_db" "${record[id]}"
     transaction.remove_cache "${record[src_cache]}"
     transaction.remove_cache "${record[tgt_cache]}"
@@ -970,7 +978,7 @@ transaction.db_add_record() {
     eval "${record_cmd}"
 
     local -n __record_ref="$2_copy"
-    for key in "${!__install_entries[@]}" ; do
+    for key in "${!__install_entries[@]}"; do
         [[ -v __record_ref["$key"] ]] || {
             log.error "$key must exist in record"
             return 1
