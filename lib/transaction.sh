@@ -467,9 +467,16 @@ transaction.install_copy() {
     perm="$6"
 
     transaction.check_src_path "$src" || return 1
-    if [[ -f "$src" ]]; then src_type='file'
-    elif [[ -d "$src" ]]; then src_type='dir'
-    else transaction.__error_unrecognized_type "$src"; fi
+    # Decide type and default permission
+    if [[ -f "$src" ]]; then
+        src_type='file'
+        perm="${perm:-${CONF__bdm__file_copy_default_perm:-644}}"
+    elif [[ -d "$src" ]]; then
+        src_type='dir'
+        perm="${perm:-${CONF__bdm__dir_copy_default_perm:-755}}"
+    else
+        transaction.__error_unrecognized_type "$src"
+    fi
 
     # error if same target installed twice
     # shellcheck disable=SC2317
@@ -596,12 +603,12 @@ transaction.install_template() {
     perm="$6"
 
     transaction.check_src_path "$src" || return 1
-
     # Src must be a file
     [[ -f "$src" ]] || {
         transaction.__error_src_not_file "$src"
         return 1
     }
+    perm="${perm:-${CONF__bdm__file_copy_default_perm:-644}}"
 
     # error if same target installed twice
     # shellcheck disable=SC2317
