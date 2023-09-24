@@ -13,6 +13,8 @@ on:
 jobs:
   run-tests:
     runs-on: ubuntu-latest
+    env:
+      BUNDLE_DEPLOYMENT: false
     steps:
       - name: Check out repository
         uses: actions/checkout@v2
@@ -21,20 +23,57 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
         if: github.event_name == 'pull_request'
+      - name: Cache Dependencies
+        id: cache-deps
+        uses: actions/cache@v3
+        with:
+          path: deps
+          key: ${{ runner.os }}-deps
       - name: Install bash_unit
-        run: bash <(curl -s https://raw.githubusercontent.com/pgrange/bash_unit/master/install.sh)
+        run: |
+          mkdir -p deps && cd deps
+          bash <(curl -s https://raw.githubusercontent.com/pgrange/bash_unit/master/install.sh)
+        if: steps.cache-deps.outputs.cache-hit != 'true'
+      - name: Setup bashcov
+        run: |
+          mkdir -p deps && cd deps
+          echo "# frozen_string_literal: true
+          source 'https://rubygems.org'
+          gem 'bashcov', '~> 3.1', '>= 3.1.1'
+          gem 'simplecov'
+          gem 'simplecov-cobertura'" > Gemfile
+          rm -rf Gemfile.lock
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.2.0'
+          bundler-cache: true
+          working-directory: deps
       - name: Build bdm
         run: ./compile.sh && test -e bdm
-      - name: Tests and coverage report
+      - name: Run tests
         run: |
           useradd -m user
           echo 'user ALL=(ALL:ALL) NOPASSWD:ALL' >> /etc/sudoers
-          su user -c './bash_unit tests/test-transaction.sh'
-        shell: bash {0}
+          su user -c './deps/bash_unit tests/test-*.sh'
+      - name: Generate coverage report
+        run: |
+          mkdir coverage && chown user:user coverage
+          mkdir tmp      && chown user:user tmp
+          su user -c \
+          'GEM_HOME="$(realpath deps/vendor/bundle/ruby/3.2.0)" \
+           __BDM_DEBUG=1 \
+           ${RUNNER_TOOL_CACHE}/Ruby/3.2.0/x64/bin/ruby \
+           deps/vendor/bundle/ruby/3.2.0/bin/bashcov --skip-uncovered \
+           ./deps/bash_unit tests/test-*.sh'
+          tar -cvzf coverage.tgz coverage
+      - name: Archive coverage results
+        uses: actions/upload-artifact@v3
+        with:
+          name: coverage-report
+          path: coverage.tgz
       - name: Archive dist package
         uses: actions/upload-artifact@v2
         with:
           path: artifacts/bdm-*.tar.gz
           retention-days: 5
         if: github.ref_name == 'master' && github.event_name != 'pull_request'
-

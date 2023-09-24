@@ -47,10 +47,17 @@ readonly BDM_VERSION="@BDM_VERSION@"
 export BDM_VERSION
 
 # Temporary directory to store runtime files
-BDM_RUNTIME_DIR="$(mktemp -p "${TMPDIR:-/tmp}" -d 'bdm-XXXXXX')" || {
+[[ -n "$__BDM_DEBUG" ]] ||
+    BDM_RUNTIME_DIR="$(mktemp -p "${TMPDIR:-/tmp}" -d 'bdm-XXXXXX')" || {
     log.error "Failed to runtime directory '$BDM_RUNTIME_DIR'."
     exit 1
 }
+# Change the location of runtime directrory to generate coverage reports
+[[ -z "$__BDM_DEBUG" ]] || {
+    BDM_RUNTIME_DIR="$(dirname "$(realpath "${BASH_SOURCE[0]}")")/tmp"
+    mkdir -p "$BDM_RUNTIME_DIR"
+}
+
 readonly BDM_RUNTIME_DIR
 export BDM_RUNTIME_DIR
 
@@ -89,7 +96,8 @@ bdm.__import_libraries() {
 
 bdm.__import_libraries
 
-trap_add "rm -rf ${BDM_RUNTIME_DIR:?}" EXIT
+# Don't remove runtime directory if in debug mode or generating coverage reports
+[[ "$__BDM_DEBUG" ]] || trap_add "rm -rf ${BDM_RUNTIME_DIR:?}" EXIT
 
 # Read Configs #################################################################
 ################################################################################
