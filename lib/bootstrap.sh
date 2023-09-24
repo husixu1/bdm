@@ -24,7 +24,7 @@ bootstrap.__install() (
 
     # Override commands
     L() { ! "${3:-true}" || transaction.install_link "$package_root" "$1" "$2" "${5:-$(whoami)}" "${6:-$(whoami)}"; }
-    C() { ! "${3:-true}" || transaction.install_file "$package_root" "$1" "$2" "$5" "$6" "$4"; }
+    C() { ! "${3:-true}" || transaction.install_copy "$package_root" "$1" "$2" "$5" "$6" "$4"; }
     T() { ! "${3:-true}" || transaction.install_template "$package_root" "$1" "$2" "$5" "$6" "$4"; }
 
     # Change to the dir containing bootstrap.sh so that relative paths

@@ -101,6 +101,7 @@ transaction.__internal_error_dup_record() { log.error "Internal Error: Duplicate
 transaction.__error_src_outside_dir() { log.error "'$1' is outside dotfile's directory."; }
 transaction.__error_src_not_exist() { log.error "'$1' does not exist."; }
 transaction.__error_src_not_file() { log.error "'$1' is not a file."; }
+transaction.__error_unrecognized_type() { log.error "'$1' is neither a file nor a directory."; }
 transaction.__error_cache_failed() { log.error "Failed to cache '$1'."; }
 transaction.__error_install_once() { log.error "... --> '$1' can only be installed once in a transaction."; }
 transaction.__error_modified_externally() { log.error "Target '$1' modified externally."; }
@@ -194,7 +195,7 @@ transaction.link_correctly_installed() {
 
 # $1: src
 # $2: tgt
-transaction.file_correctly_installed() {
+transaction.copy_correctly_installed() {
     [[ (-f "$1" && -f "$2") || (-d "$1" && -d "$2") ]] && {
         [[ -f "$2" && $(hash_file "$2") == $(hash_file "$1") ]] || {
             [[ -d "$2" ]] && compare_directories "$1" "$2"
@@ -454,11 +455,11 @@ transaction.install_link() {
 # $4: uid
 # $5: gid
 # $6: permission
-transaction.install_file() {
+transaction.install_copy() {
     local transaction_dotfile_name transaction_db_file old_db new_db
     transaction.__prelude "$1"
 
-    local src tgt uid gid perm old_records new_records uuid
+    local src tgt uid gid perm old_records new_records uuid src_type
     src="$(realpath --relative-base=. "$2")"
     tgt="$(realpath -ms "$3")"
     uid="$(id -u "$4")"
@@ -466,6 +467,9 @@ transaction.install_file() {
     perm="$6"
 
     transaction.check_src_path "$src" || return 1
+    if [[ -f "$src" ]]; then src_type='file'
+    elif [[ -d "$src" ]]; then src_type='dir'
+    else transaction.__error_unrecognized_type "$src"; fi
 
     # error if same target installed twice
     # shellcheck disable=SC2317
@@ -496,7 +500,7 @@ transaction.install_file() {
 
         # If old record is correctly installed, simply move the records
         # if transaction.check_link "$src" "$old_src_cache" "$tgt"; then
-        ! transaction.file_correctly_installed "$src" "$tgt" || {
+        ! transaction.copy_correctly_installed "$src" "$tgt" || {
             # If src != cache, update cache
             uuid="$old_src_cache"
             if ! transaction.check_cache "$src" "$old_src_cache"; then
@@ -513,7 +517,7 @@ transaction.install_file() {
 
             # Update new record
             local -A new_record=(
-                [id]='' [type]="file" [source]="$src" [target]="$tgt"
+                [id]='' [type]="$src_type" [source]="$src" [target]="$tgt"
                 [uid]="${record[uid]}" [gid]="${record[gid]}"
                 [src_cache]="$uuid" [tgt_cache]="$uuid"
                 [permission]="$perm"
@@ -539,7 +543,7 @@ transaction.install_file() {
     # Install file
     if [[ -e "$tgt" ]]; then
         # Test whether already installed
-        transaction.file_correctly_installed "$src" "$tgt" || {
+        transaction.copy_correctly_installed "$src" "$tgt" || {
             transaction.__error_tgt_not_managed "$tgt"
             return 1
         }
@@ -566,7 +570,7 @@ transaction.install_file() {
 
     # add new record
     local -A record=(
-        [id]="" [type]="file" [source]="$src" [target]="$tgt"
+        [id]="" [type]="$src_type" [source]="$src" [target]="$tgt"
         [uid]="$uid" [gid]="$gid"
         [src_cache]="$uuid" [tgt_cache]="$uuid" [permission]="$perm"
     )
@@ -931,7 +935,7 @@ transaction.db_get_meta_record() {
 readonly -A __install_entries=(
     ["id"]=1         # a unique id to identify this record
     ["type"]=1       # type of the installation (dir|link|file|template)
-    ["source"]=1     # source path (relative to dotfiles dir)
+    ["source"]=1     # source path (relative to dotfiles dir, asbolute for link)
     ["src_cache"]=1  # soruce file/dir cache
     ["target"]=1     # absolute resolved destination path
     ["tgt_cache"]=1  # rendered template cache. "" if source == target
