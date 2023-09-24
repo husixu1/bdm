@@ -105,6 +105,7 @@ transaction.__error_unrecognized_type() { log.error "'$1' is neither a file nor 
 transaction.__error_cache_failed() { log.error "Failed to cache '$1'."; }
 transaction.__error_install_once() { log.error "... --> '$1' can only be installed once in a transaction."; }
 transaction.__error_modified_externally() { log.error "Target '$1' modified externally."; }
+transaction.__error_tgt_not_managed() { log.error "Target '$1' is not managed by bdm."; }
 transaction.__error_not_dir() { log.error "'$1' is not a directory."; }
 transaction.__error_create_dir() { log.error "Failted to create directory '$1'."; }
 transaction.__error_create_temp_file() { log.error "Failted to create temporary file."; }
@@ -136,7 +137,7 @@ transaction.check_cache() {
     # test whether src and cache are the same
     if [[ -f "$1" ]]; then
         # Compare files
-        [[ $(hash_file "$1") == $(hash_file "$BDM_PERSIST_DIR/$1") ]]
+        [[ $(hash_file "$1") == $(hash_file "$BDM_PERSIST_DIR/$2") ]]
         return $?
     elif [[ -d "$1" ]]; then
         # Compare directories
