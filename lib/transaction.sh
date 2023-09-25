@@ -95,13 +95,11 @@ transaction.commit() {
     transaction.db_non_meta_records "$old_db" record_cmds
     for record_cmd in "${record_cmds[@]}"; do
         local -A record=()
-        local del=false
+        local del=''
         eval "$record_cmd"
-        ! $del || {
-            transaction.remove_cache "${record[src_cache]}"
-            transaction.remove_cache "${record[tgt_cache]}"
-            db.remove_record "$old_db" "${record[id]}"
-        }
+        [[ "$del" != *.rec.* ]] || db.remove_record "$old_db" "${record[id]}"
+        [[ "$del" != *.src.* ]] || transaction.remove_cache "${record[src_cache]}"
+        [[ "$del" != *.tgt.* ]] || transaction.remove_cache "${record[tgt_cache]}"
     done
 
     # Commit persist files
@@ -399,6 +397,7 @@ transaction.install_link() {
 
         # If old record is correctly installed, simply move the records
         ! transaction.link_correctly_installed "$src" "$tgt" || {
+            local delete=''
             # If src != cache, update cache
             uuid="$old_src_cache"
             if ! transaction.check_cache "$src" "$old_src_cache"; then
@@ -406,7 +405,12 @@ transaction.install_link() {
                     transaction.__error_cache_failed "$src"
                     return 1
                 }
+                delete+='.src.'
             fi
+
+            # If tgt != cache, delete old tgt cache
+            # No need to add new one since src cache == tgt cache
+            transaction.check_cache "$tgt" "$old_tgt_cache" || delete+='.tgt.'
 
             # Update new record, reuse old record data. We cannot directly
             # modify old record since it can be a record of different type.
@@ -417,14 +421,14 @@ transaction.install_link() {
             )
 
             transaction.db_add_record "$new_db" new_record
-            transaction.db_mark_record "$old_db" "$old_id" del=true
+            transaction.db_mark_record "$old_db" "$old_id" del=".rec.$delete"
             return 0
         }
 
         # Cleanup old record remnants (remove both the link and cache)
         transaction.remove_managed_tgt_file \
             "$tgt" "$old_type" "$old_src" "$old_tgt_cache" || return 1
-        transaction.db_mark_record "$old_db" "$old_id" del=true
+        transaction.db_mark_record "$old_db" "$old_id" del='.rec..src..tgt.'
     }
 
     # Create directory
@@ -537,12 +541,18 @@ transaction.install_copy() {
         ! transaction.copy_correctly_installed "$src" "$tgt" || {
             # If src != cache, update cache
             uuid="$old_src_cache"
+            delete=''
             if ! transaction.check_cache "$src" "$old_src_cache"; then
                 uuid="$(transaction.add_cache "$transaction_dotfile_name" "$src")" || {
                     transaction.__error_cache_failed "$src"
                     return 1
                 }
+                delete+='.src.'
             fi
+
+            # If tgt != cache, delete old tgt cache
+            # No need to add new one since src cache == tgt cache
+            transaction.check_cache "$tgt" "$old_tgt_cache" || delete+='.tgt.'
 
             # Update tgt permission
             transaction.set_permission "$tgt" "$perm"
@@ -555,14 +565,16 @@ transaction.install_copy() {
                 [permission]="$perm"
             )
             transaction.db_add_record "$new_db" new_record
-            transaction.db_mark_record "$old_db" "$old_id" del=true
+            # Remove only the record later, don't touch the cache
+            transaction.db_mark_record "$old_db" "$old_id" del=".rec.$delete"
             return 0
         }
 
-        # Cleanup old record remnants (remove both the link and cache)
+        # Cleanup old record remnants
         transaction.remove_managed_tgt_file \
             "$tgt" "$old_type" "$old_src" "$old_tgt_cache" || return 1
-        transaction.db_mark_record "$old_db" "$old_id" del=true
+        # Remove both the record and the cache later
+        transaction.db_mark_record "$old_db" "$old_id" del='.rec..src..tgt.'
     }
 
     # Create directory
@@ -678,8 +690,7 @@ transaction.install_template() {
         # If old record is correctly installed, simply move the records
         # Check whether dst is already correctly installed
         ! transaction.template_correctly_installed "$rendered_file" "$tgt" || {
-            local src_uuid="$old_src_cache" tgt_uuid="$old_tgt_cache"
-
+            local src_uuid="$old_src_cache" tgt_uuid="$old_tgt_cache" delete=''
             # If src != cache, update cache
             if ! transaction.check_cache "$src" "$old_src_cache"; then
                 src_uuid="$(transaction.add_cache "$transaction_dotfile_name" "$src")" || {
@@ -687,6 +698,7 @@ transaction.install_template() {
                     return 1
                 }
                 record[src_cache]="$src_uuid"
+                delete+='.src.'
             fi
 
             # If tgt != cache, update cache
@@ -696,6 +708,7 @@ transaction.install_template() {
                     return 1
                 }
                 record[tgt_cache]="$tgt_uuid"
+                delete+='.tgt.'
             fi
 
             # Update tgt permission
@@ -710,14 +723,14 @@ transaction.install_template() {
                 [fingerprint]="$fingerprint"
             )
             transaction.db_add_record "$new_db" record
-            transaction.db_mark_record "$old_db" "$old_id" del=true
+            transaction.db_mark_record "$old_db" "$old_id" del=".rec.$delete"
             return 0
         }
 
         # Cleanup old record remnants (remove both the link and cache)
         transaction.remove_managed_tgt_file \
             "$tgt" "$old_type" "$old_src" "$old_tgt_cache" || return 1
-        transaction.db_mark_record "$old_db" "$old_id" del=true
+        transaction.db_mark_record "$old_db" "$old_id" del='.rec..src..tgt.'
     }
 
     # Create directory
