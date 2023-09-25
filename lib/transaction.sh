@@ -40,6 +40,8 @@ transaction.start() {
 
     # Location to temporarily store files to persist
     # In case of a rollback, the files in this directory will be discarded.
+    local temp_persist_dir="$BDM_RUNTIME_DIR/persist/$txn_name"
+    rm -rf "${temp_persist_dir:?}"
     mkdir -p "$BDM_RUNTIME_DIR/persist/$txn_name"
 
     # Get old bootstrap file cache uuid (or generate a new one)
@@ -47,21 +49,19 @@ transaction.start() {
     [[ -n $bootstrap_uuid ]] ||
         bootstrap_uuid="$(transaction.add_cache "$txn_name" "bootstrap.sh")" || {
         transaction.__error_cache_failed "bootstrap.sh"
-        exit 1
+        return 1
     }
 
-    # Get old vars file cache uuid (or generate a new one with placeholder file)
+    # Get old vars file cache uuid (or generate a new one if not found)
     local vars_file_uuid="${record[vars_file_cache]}"
     [[ -n $vars_file_uuid ]] ||
-        vars_file_uuid="$(transaction.add_cache "$txn_name" /dev/null)" || {
-        transaction.__error_cache_failed "/dev/null"
-        exit 1
-    }
+        vars_file_uuid="$(transaction.get_new_uuid "$txn_name")"
 
     # Parse variables for this package and store into runtime directory
     # (keep old vars cache intact so that it can be compared during transaction)
     mkdir -p "$BDM_RUNTIME_DIR/vars"
     local package_vars_file="$BDM_RUNTIME_DIR/vars/$txn_name"
+    : >|"$package_vars_file"
     (
         set -eo pipefail
         # shellcheck source=/dev/null
@@ -176,24 +176,29 @@ transaction.check_cache() {
 }
 
 # $1: dotfile name
-# $2: file or directory to cache
-# print: cache uuid
-transaction.add_cache() {
+transaction.get_new_uuid() {
     # Generate uuid
     local uuid
     while
         uuid="$(gen_uuid)"
-        [[ -e "$BDM_PERSIST_DIR/$uuid" ]]
+        [[ -e "$BDM_PERSIST_DIR/$uuid" ||
+            -e "$BDM_RUNTIME_DIR/persist/$1/$uuid" ]]
     do :; done
+    echo "$uuid"
+}
+
+# $1: dotfile name
+# $2: file or directory to cache
+# print: cache uuid
+transaction.add_cache() {
+    local uuid
+    uuid="$(transaction.get_new_uuid "$1")"
 
     if [[ -f "$2" ]]; then
         cp "$2" "$BDM_RUNTIME_DIR/persist/$1/$uuid" || return $?
         echo "$uuid"
     elif [[ -d "$2" ]]; then
         cp -r "$2" "$BDM_RUNTIME_DIR/persist/$1/$uuid" || return $?
-        echo "$uuid"
-    elif [[ "$2" -ef /dev/null ]]; then
-        : >|"$BDM_RUNTIME_DIR/persist/$1/$uuid" || return $?
         echo "$uuid"
     else
         return 1
