@@ -14,22 +14,22 @@
 
 # $1: dotfile directory
 transaction.__prelude() {
-    transaction_dotfile_name="$(basename "$1")"
-    transaction_db_file="$BDM_DB_DIR/$transaction_dotfile_name.db"
+    txn_name="$(basename "$1")"
+    txn_db_file="$BDM_DB_DIR/$txn_name.db"
     # name of in-memory database for handling transaction
-    old_db="${transaction_dotfile_name//[^[:alnum:]]/_}_old_db"
-    new_db="${transaction_dotfile_name//[^[:alnum:]]/_}_new_db"
+    old_db="${txn_name//[^[:alnum:]]/_}_old_db"
+    new_db="${txn_name//[^[:alnum:]]/_}_new_db"
 }
 
 # $1: dotfile directory
 # ${@:2}: variable assignment list (to be cached)
 transaction.start() {
-    local transaction_dotfile_name transaction_db_file old_db new_db
+    local txn_name txn_db_file old_db new_db
     transaction.__prelude "$1"
 
     db.load /dev/null "$new_db"
-    if [[ -f $transaction_db_file ]]; then
-        db.load "$transaction_db_file" "$old_db"
+    if [[ -f $txn_db_file ]]; then
+        db.load "$txn_db_file" "$old_db"
     else
         db.load /dev/null "$old_db"
     fi
@@ -40,12 +40,12 @@ transaction.start() {
 
     # Location to temporarily store files to persist
     # In case of a rollback, the files in this directory will be discarded.
-    mkdir -p "$BDM_RUNTIME_DIR/persist/$transaction_dotfile_name"
+    mkdir -p "$BDM_RUNTIME_DIR/persist/$txn_name"
 
     # Get old bootstrap file cache uuid (or generate a new one)
     local bootstrap_uuid="${record[bootstrap_cache]}"
     [[ -n $bootstrap_uuid ]] ||
-        bootstrap_uuid="$(transaction.add_cache "$transaction_dotfile_name" "bootstrap.sh")" || {
+        bootstrap_uuid="$(transaction.add_cache "$txn_name" "bootstrap.sh")" || {
         transaction.__error_cache_failed "bootstrap.sh"
         exit 1
     }
@@ -53,7 +53,7 @@ transaction.start() {
     # Get old vars file cache uuid (or generate a new one with placeholder file)
     local vars_file_uuid="${record[vars_file_cache]}"
     [[ -n $vars_file_uuid ]] ||
-        vars_file_uuid="$(transaction.add_cache "$transaction_dotfile_name" /dev/null)" || {
+        vars_file_uuid="$(transaction.add_cache "$txn_name" /dev/null)" || {
         transaction.__error_cache_failed "/dev/null"
         exit 1
     }
@@ -61,15 +61,15 @@ transaction.start() {
     # Parse variables for this package and store into runtime directory
     # (keep old vars cache intact so that it can be compared during transaction)
     mkdir -p "$BDM_RUNTIME_DIR/vars"
-    local package_vars_file="$BDM_RUNTIME_DIR/vars/$transaction_dotfile_name"
+    local package_vars_file="$BDM_RUNTIME_DIR/vars/$txn_name"
     (
         set -eo pipefail
         # shellcheck source=/dev/null
         source "${BDM_RC_RESULT}"
         for var in "${!CONF__@}"; do
-            [[ $var =~ ^CONF__${transaction_dotfile_name}__ ]] && {
+            [[ $var =~ ^CONF__${txn_name}__ ]] && {
                 cmd="$(declare -p "$var")"
-                echo "${var#"CONF__${transaction_dotfile_name}__"}=${cmd#*"$var"=}" >>"$package_vars_file"
+                echo "${var#"CONF__${txn_name}__"}=${cmd#*"$var"=}" >>"$package_vars_file"
             }
         done
     ) || return 1
@@ -86,7 +86,7 @@ transaction.start() {
 # Commit new_db and related persist files
 # $1: dotfile directory
 transaction.commit() {
-    local transaction_dotfile_name transaction_db_file old_db new_db
+    local txn_name txn_db_file old_db new_db
     transaction.__prelude "$1"
 
     # Clear old cache and assoicated persist files. We keep the old cache alive
@@ -112,14 +112,14 @@ transaction.commit() {
     rm -rf "$BDM_RUNTIME_DIR/persist/$txn_name"
 
     # Commit the vars cache (overwrites placeholder in persist files)
-    local package_vars_file="$BDM_RUNTIME_DIR/vars/$transaction_dotfile_name"
+    local package_vars_file="$BDM_RUNTIME_DIR/vars/$txn_name"
     if [[ -f "$package_vars_file" ]]; then
         transaction.db_get_meta_record "$new_db" record_cmd
         eval "$record_cmd"
         mv "$package_vars_file" "$BDM_PERSIST_DIR/${record[vars_file_cache]}"
     fi
 
-    db.save "$transaction_db_file" "$new_db"
+    db.save "$txn_db_file" "$new_db"
 }
 
 ## Private util functions ######################################################
@@ -356,7 +356,7 @@ transaction.fingerprint_template() {
 # $5: gid
 # shellcheck disable=SC2034
 transaction.install_link() {
-    local transaction_dotfile_name transaction_db_file old_db new_db
+    local txn_name txn_db_file old_db new_db
     transaction.__prelude "$1"
 
     local src tgt uid gid perm old_records new_records uuid
@@ -401,7 +401,7 @@ transaction.install_link() {
             # If src != cache, update cache
             uuid="$old_src_cache"
             if ! transaction.check_cache "$src" "$old_src_cache"; then
-                uuid="$(transaction.add_cache "$transaction_dotfile_name" "$src")" || {
+                uuid="$(transaction.add_cache "$txn_name" "$src")" || {
                     transaction.__error_cache_failed "$src"
                     return 1
                 }
@@ -465,7 +465,7 @@ transaction.install_link() {
     fi
 
     # Add to cache / update cache
-    uuid="$(transaction.add_cache "$transaction_dotfile_name" "$src")" || {
+    uuid="$(transaction.add_cache "$txn_name" "$src")" || {
         transaction.__error_cache_failed "$src"
         return 1
     }
@@ -487,7 +487,7 @@ transaction.install_link() {
 # $5: gid
 # $6: permission
 transaction.install_copy() {
-    local transaction_dotfile_name transaction_db_file old_db new_db
+    local txn_name txn_db_file old_db new_db
     transaction.__prelude "$1"
 
     local src tgt uid gid perm old_records new_records uuid src_type
@@ -543,7 +543,7 @@ transaction.install_copy() {
             uuid="$old_src_cache"
             delete=''
             if ! transaction.check_cache "$src" "$old_src_cache"; then
-                uuid="$(transaction.add_cache "$transaction_dotfile_name" "$src")" || {
+                uuid="$(transaction.add_cache "$txn_name" "$src")" || {
                     transaction.__error_cache_failed "$src"
                     return 1
                 }
@@ -605,7 +605,7 @@ transaction.install_copy() {
     transaction.set_permission "$tgt" "$perm"
 
     # Add to cache / update cache
-    uuid="$(transaction.add_cache "$transaction_dotfile_name" "$src")" || {
+    uuid="$(transaction.add_cache "$txn_name" "$src")" || {
         transaction.__error_cache_failed "$src"
         return 1
     }
@@ -627,7 +627,7 @@ transaction.install_copy() {
 # $5: gid
 # $6: permission
 transaction.install_template() {
-    local transaction_dotfile_name transaction_db_file old_db new_db
+    local txn_name txn_db_file old_db new_db
     transaction.__prelude "$1"
 
     local src tgt uid gid perm old_records new_records
@@ -676,11 +676,11 @@ transaction.install_template() {
     # The goal of this block is to get a valid $rendered_file (for the new src)
     # for comparison, and try to avoid rendering/fingerprinting (since it's an expensive operation)
     local fingerprint
-    transaction.fingerprint_template "$transaction_dotfile_name" "$src" fingerprint
+    transaction.fingerprint_template "$txn_name" "$src" fingerprint
     local rendered_file="$old_tgt_cache"
     [[ -n "$old_tgt_cache" && -f "$old_tgt_cache" && "$fingerprint" == "${record[fingerprint]}" ]] || {
         rendered_file="$(mktemp -p "$BDM_RUNTIME_DIR")" || transaction.__error_create_temp_file
-        transaction.render_template "$transaction_dotfile_name" "$src" "$rendered_file"
+        transaction.render_template "$txn_name" "$src" "$rendered_file"
         # shellcheck disable=SC2064 # Auto cleanup temporary file
         trap "rm -f '${rendered_file:?}'" RETURN
     }
@@ -693,7 +693,7 @@ transaction.install_template() {
             local src_uuid="$old_src_cache" tgt_uuid="$old_tgt_cache" delete=''
             # If src != cache, update cache
             if ! transaction.check_cache "$src" "$old_src_cache"; then
-                src_uuid="$(transaction.add_cache "$transaction_dotfile_name" "$src")" || {
+                src_uuid="$(transaction.add_cache "$txn_name" "$src")" || {
                     transaction.__error_cache_failed "$src"
                     return 1
                 }
@@ -703,7 +703,7 @@ transaction.install_template() {
 
             # If tgt != cache, update cache
             if ! transaction.check_cache "$tgt" "$old_tgt_cache"; then
-                tgt_uuid="$(transaction.add_cache "$transaction_dotfile_name" "$tgt")" || {
+                tgt_uuid="$(transaction.add_cache "$txn_name" "$tgt")" || {
                     transaction.__error_cache_failed "$tgt"
                     return 1
                 }
@@ -762,11 +762,11 @@ transaction.install_template() {
 
     # Add to cache / update cache
     local src_uuid tgt_uuid
-    src_uuid="$(transaction.add_cache "$transaction_dotfile_name" "$src")" || {
+    src_uuid="$(transaction.add_cache "$txn_name" "$src")" || {
         transaction.__error_cache_failed "$src"
         return 1
     }
-    tgt_uuid="$(transaction.add_cache "$transaction_dotfile_name" "$tgt")" || {
+    tgt_uuid="$(transaction.add_cache "$txn_name" "$tgt")" || {
         transaction.__error_cache_failed "$tgt"
         return 1
     }
@@ -786,7 +786,7 @@ transaction.install_template() {
 # $1: dotfile directory
 # $2: target location
 transaction.__remove_target() {
-    local transaction_dotfile_name transaction_db_file old_db new_db
+    local txn_name txn_db_file old_db new_db
     transaction.__prelude "$1"
 
     local tgt old_records new_records
@@ -814,7 +814,8 @@ transaction.__remove_target() {
 
     log.info "Removing $tgt ..."
     transaction.remove_managed_tgt_file \
-        "${record[target]}" "${record[type]}" "${record[source]}" "${record[tgt_cache]}"
+        "${record[target]}" "${record[type]}" \
+        "${record[source]}" "${record[tgt_cache]}" || return 1
     db.remove_record "$old_db" "${record[id]}"
     transaction.remove_cache "${record[src_cache]}"
     transaction.remove_cache "${record[tgt_cache]}"
@@ -823,7 +824,7 @@ transaction.__remove_target() {
 # remove all records left in old_db and also remove associated targets.
 # $1: dotfile directory
 transaction.purge_leftovers() {
-    local transaction_dotfile_name transaction_db_file old_db new_db
+    local txn_name txn_db_file old_db new_db
     transaction.__prelude "$1"
 
     local -a record_cmds=()
