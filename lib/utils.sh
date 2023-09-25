@@ -22,33 +22,25 @@ compare_directories() {
     dir1="$1"
     dir2="$2"
 
+    # shellcheck disable=SC2064
+    trap "$(shopt -p globstar)" RETURN
     shopt -s globstar
-    # Test whether two directories have same files
-    list1="$(cd "$dir1" && printf "%s\n" **/* | sort)"
-    list2="$(cd "$dir2" && printf "%s\n" **/* | sort)"
-    [[ "$list1" == "$list2" ]] || {
-        shopt -u globstar
-        return 1
-    }
 
-    for path1 in "$dir1"/**/*; do
+    # Test whether two directories have same files
+    list1="$(cd "$dir1" && printf "%s\n" ** | sort)"
+    list2="$(cd "$dir2" && printf "%s\n" ** | sort)"
+    [[ "$list1" == "$list2" ]] || return 1
+
+    for path1 in "$dir1"/**; do
         path2="$dir2/$(realpath -ms --relative-to="$dir1" "$path1")"
         # Test existence of path2, and also type(path1) == type(path2)
-        [[ -f "path1" && -f "$path2" ]] ||
-            [[ -d "$path1" && -d "$path2" ]] || {
-            shopt -u globstar
-            return 1
-        }
+        [[ -f "$path1" && -f "$path2" ]] ||
+            [[ -d "$path1" && -d "$path2" ]] || return 1
 
         # Test path1 == path2
-        if [[ -f "$path2" ]]; then
-            [[ $(hash_file "$path1") == $(hash_file "$path2") ]] || {
-                shopt -u globstar
-                return 1
-            }
-        fi
+        [[ ! -f "$path2" ]] ||
+            [[ $(hash_file "$path1") == $(hash_file "$path2") ]] || return 1
     done
-    shopt -u globstar
     return 0
 }
 
