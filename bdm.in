@@ -833,6 +833,7 @@ bdm.new() {
 bdm.__read_rc_file() {
     local result_file="${1:-$BDM_RC_RESULT}"
     local bdm_rc=""
+    : >|"$result_file"
     for f in "${bdm_rc_paths[@]}"; do
         [[ -f "$f" ]] && {
             bdm_rc="$f"
