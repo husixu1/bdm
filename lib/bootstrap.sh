@@ -45,7 +45,7 @@ bootstrap.__install() (
 
         # install, fail fast
         # bootstrap.install
-        local line=''
+        local line='' failed=false
         while read -r line; do
             [[ $line =~ ^[[:space:]]+(L|C|T)" " ]] || {
                 log.error "Error parsing line '$line' in boostrap:install()"
@@ -62,12 +62,20 @@ bootstrap.__install() (
             local -a "arr=($(bpt.main ge <<<"$line"))"
 
             # Execute command
-            "${arr[@]}"
+            "${arr[@]}" || { failed=true && break; }
         done <<<"$(typeset -fp bootstrap.install | tail -n +3 | head -n -1)"
 
-        # purge old db
-        transaction.purge_leftovers "$package_root"
-        transaction.commit "$package_root"
+        if $failed; then
+            log.info "Rolling back ... "
+            transaction.rollback "$package_root" || {
+                log.error "Rollback failed, '$package_root' might be left in an unclean state"
+                return 1
+            }
+        else
+            # Purge old db and commit it installation is successful
+            transaction.purge_leftovers "$package_root"
+            transaction.commit "$package_root"
+        fi
     }
     popd >/dev/null 2>&1 || {
         log.error "Cannot exit from '$package_root'"

@@ -14,7 +14,7 @@
 
 # $1: dotfile directory
 transaction.__prelude() {
-    txn_name="$(basename "$1")"
+    txn_name="$(basename "${1:?'Dotfile directory cannot be empty'}")"
     txn_db_file="$BDM_DB_DIR/$txn_name.db"
     # name of in-memory database for handling transaction
     old_db="${txn_name//[^[:alnum:]]/_}_old_db"
@@ -126,6 +126,67 @@ transaction.commit() {
     db.save "$txn_db_file" "$new_db"
 }
 
+# Undo all changes in new_db and restore files from old_db
+# $1: dotfile directory
+transaction.rollback() {
+    local txn_name txn_db_file old_db new_db
+    transaction.__prelude "$1"
+
+    local -a record_cmds=()
+    transaction.db_non_meta_records "$new_db" record_cmds
+
+    # Remove newly installed targets
+    for record_cmd in "${record_cmds[@]}"; do
+        local -A record=()
+        eval "$record_cmd"
+        local tgt="${record[target]}"
+        # Targets in new_db are what we just installed, so safe to directly rm
+        transaction.remove_tgt_file "$tgt" || return 1
+    done
+
+    local -a record_cmds=()
+    transaction.db_non_meta_records "$old_db" record_cmds
+
+    # Restore old targets
+    for record_cmd in "${record_cmds[@]}"; do
+        local -A record=()
+        local del=''
+        eval "$record_cmd"
+
+        # If an old target is not marked as remove in the installation,
+        # it means that it is not touched. We skip these targets.
+        [[ -n $del ]] || continue
+
+        # Read old target location and cache name
+        local tgt="${record[target]}"
+        local tgt_cache="${record[tgt_cache]}"
+
+        # Skip if no cache to restore
+        [[ -e "$BDM_PERSIST_DIR/$txn_name/$tgt_cache" ]] || {
+            log.warning "Cache for '$tgt' missing. Skipping rollback ..."
+            continue
+        }
+
+        # Restore old target from cache
+        local res=''
+        transaction.create_target_dir "${record[uid]}" "$(dirname "$tgt")"
+        if [[ "${record[type]}" == link ]]; then
+            transaction.make_link "${record[uid]}" \
+                "${record[source]}" "$tgt" || res=Failed
+        else
+            transaction.make_copy "${record[uid]}" \
+                "$BDM_PERSIST_DIR/$txn_name/$tgt_cache" "$tgt" || res=Failed
+            [[ -n $res ]] ||
+                transaction.set_permission "$tgt" "${record[permission]}"
+        fi
+        [[ -n $res ]] ||
+            transaction.set_ownership "$tgt" "${record[uid]}" "${record[gid]}"
+        log.warning "Rolling back target '$tgt' ... ${res:+OK}"
+    done
+    db.purge "$old_db"
+    db.purge "$new_db"
+}
+
 ## Private util functions ######################################################
 
 transaction.__internal_error_dup_record() { log.error "Internal Error: Duplicate db record for '$1'."; }
@@ -143,6 +204,7 @@ transaction.__error_create_temp_file() { log.error "Failted to create temporary 
 transaction.__error_installation_failed() { log.error "Failed to install '$1' --> '$2'"; }
 transaction.__error_render_template() { log.error "Failed to render template '$1'."; }
 transaction.__error_fingerprint_template() { log.error "Failed to fingerprint template '$1'."; }
+transaction.__error_set_owner() { log.error "Failed to set ownership of '$1' to '$2'."; }
 transaction.__error_set_perm() { log.error "Failed to set permission of '$1' to '$2'."; }
 transaction.__warn_missing() { log.warning "'$1' missing, reinstalling ..."; }
 transaction.__warn_already_installed() { log.warning "'$1' --> '$2' already installed, adding record ..."; }
@@ -244,6 +306,20 @@ transaction.copy_correctly_installed() {
     }
 }
 
+# $1: target to set ownership
+# $2: uid
+# $3: gid
+transaction.set_ownership() {
+    [[ $(stat -c %u:%g "$1") == "$2:$3" ]] || {
+        local cmd='chown'
+        [[ $(stat -c %u "$1") == "$(id -u)" ]] || cmd='sudo chown'
+        $cmd "$2:$3" "$1" || {
+            transaction.__error_set_owner "$tgt" "$2:$3"
+            return 1
+        }
+    }
+}
+
 # $1: target to set permission
 # $2: permission
 transaction.set_permission() {
@@ -254,6 +330,60 @@ transaction.set_permission() {
             transaction.__error_set_perm "$tgt" "$perm"
             return 1
         }
+    }
+}
+
+# $1: uid
+# $2: directory to creates
+transaction.create_target_dir() {
+    local uid="$1"
+    local tgt_dir="$2"
+    [[ -d "$tgt_dir" ]] || {
+        [[ ! -e "$tgt_dir" ]] || {
+            transaction.__error_not_dir "$tgt_dir"
+            return 1
+        }
+
+        if [[ "$uid" == "$(id -u)" ]]; then
+            mkdir -p "$tgt_dir" || {
+                transaction.__error_create_dir "$tgt_dir"
+                return 1
+            }
+        else
+            sudo mkdir -p "$tgt_dir" || {
+                transaction.__error_create_dir "$tgt_dir"
+                return 1
+            }
+        fi
+    }
+}
+
+# Make direct link from src to tgt
+# $1: uid
+# $2: src
+# $3: tgt
+transaction.make_link() {
+    # We cannot directly link $src to $tgt, since $src is relative.
+    case $1 in
+    "$(id -u)") ln -s "$(realpath -ms "$2")" "$3" ;;
+    *) sudo ln -s "$(realpath -ms "$2")" "$3" ;;
+    esac || {
+        transaction.__error_installation_failed "$2" "$3"
+        return 1
+    }
+}
+
+# Copy src to tgt
+# $1: uid
+# $2: src
+# $3: tgt
+transaction.make_copy() {
+    case "$1" in
+    "$(id -u)") cp -r "$2" "$3" ;;
+    *) sudo cp -r "$2" "$3" ;;
+    esac || {
+        transaction.__error_installation_failed "$2" "$3"
+        return 1
     }
 }
 
@@ -291,40 +421,17 @@ transaction.remove_managed_tgt_file() {
 
 # $1: tgt (to remove)
 transaction.remove_tgt_file() {
+    local tgt="$1"
     # Remove old target (still managed by bdm)
     if [[ "$(stat -c %u "$tgt")" == "$(id -u)" ]]; then
-        rm -rf "$tgt" && ret=$?
+        rm -rf "${tgt:?}" && ret=$?
         rmdir --ignore-fail-on-non-empty "$(dirname "$tgt")"
         return "$ret"
     else
-        sudo rm -rf "$tgt" && ret=$?
+        sudo rm -rf "${tgt:?}" && ret=$?
         sudo rmdir --ignore-fail-on-non-empty "$(dirname "$tgt")"
         return "$ret"
     fi
-}
-
-# $1: directory to creates
-# $2: uid
-transaction.create_target_dir() {
-    local tgt_dir="$1"
-    [[ -d "$tgt_dir" ]] || {
-        [[ ! -e "$tgt_dir" ]] || {
-            transaction.__error_not_dir "$tgt_dir"
-            return 1
-        }
-
-        if [[ "$uid" == "$(id -u)" ]]; then
-            mkdir -p "$tgt_dir" || {
-                transaction.__error_create_dir "$tgt_dir"
-                return 1
-            }
-        else
-            sudo mkdir -p "$tgt_dir" || {
-                transaction.__error_create_dir "$tgt_dir"
-                return 1
-            }
-        fi
-    }
 }
 
 # $1: dotfile name
@@ -447,7 +554,7 @@ transaction.install_link() {
     # Create directory
     local tgt_dir
     tgt_dir="$(dirname "$tgt")"
-    transaction.create_target_dir "$tgt_dir" "$uid" || return 1
+    transaction.create_target_dir "$uid" "$tgt_dir" || return 1
 
     # Install link
     if [[ -e "$tgt" ]]; then
@@ -458,24 +565,11 @@ transaction.install_link() {
         }
     else
         # We cannot directly link $src to $tgt, since $src is relative.
-        local ret=0
-        if [[ "$uid" == "$(id -u root)" ]]; then
-            sudo ln -s "$(realpath -s "$src")" "$tgt"
-            ret=$?
-        elif [[ "$uid" == "$(id -u)" ]]; then
-            ln -s "$(realpath -s "$src")" "$tgt"
-            ret=$?
-        else
-            # install as other user, also require root permission
-            sudo ln -s "$(realpath -s "$src")" "$tgt"
-            sudo chown -h "$uid:$gid" "$tgt"
-            ret=$?
-        fi
-        [[ $ret -eq 0 ]] || {
-            transaction.__error_installation_failed "$src" "$tgt"
-            return 1
-        }
+        transaction.make_link "$uid" "$src" "$tgt" || return 1
     fi
+
+    # Set target ownership
+    transaction.set_ownership "$tgt" "$uid" "$gid" || return 1
 
     # Add to cache / update cache
     uuid="$(transaction.add_cache "$txn_name" "$src")" || {
@@ -499,6 +593,7 @@ transaction.install_link() {
 # $4: uid
 # $5: gid
 # $6: permission
+# shellcheck disable=SC2034
 transaction.install_copy() {
     local txn_name txn_db_file old_db new_db
     transaction.__prelude "$1"
@@ -596,7 +691,7 @@ transaction.install_copy() {
     # Create directory
     local tgt_dir
     tgt_dir="$(dirname "$tgt")"
-    transaction.create_target_dir "$tgt_dir" "$uid" || return 1
+    transaction.create_target_dir "$uid" "$tgt_dir" || return 1
 
     # Install file
     if [[ -e "$tgt" ]]; then
@@ -606,19 +701,12 @@ transaction.install_copy() {
             return 1
         }
     else
-        if [[ "$uid" == "$(id -u root)" ]]; then
-            sudo cp -r "$src" "$tgt"
-        elif [[ "$uid" == "$(id -u)" ]]; then
-            cp -r "$src" "$tgt"
-        else
-            # install as other user, also require root permission
-            sudo cp -r "$src" "$tgt"
-            sudo chown -R "$uid:$gid" "$tgt"
-        fi
+        transaction.make_copy "$uid" "$src" "$tgt" || return 1
     fi
 
-    # Update tgt permission
-    transaction.set_permission "$tgt" "$perm"
+    # Set target ownership and permission
+    transaction.set_ownership "$tgt" "$uid" "$gid" || return 1
+    transaction.set_permission "$tgt" "$perm" || return 1
 
     # Add to cache / update cache
     uuid="$(transaction.add_cache "$txn_name" "$src")" || {
@@ -755,7 +843,7 @@ transaction.install_template() {
     # Create directory
     local tgt_dir
     tgt_dir="$(dirname "$tgt")"
-    transaction.create_target_dir "$tgt_dir" "$uid" || return 1
+    transaction.create_target_dir "$uid" "$tgt_dir" || return 1
 
     # Install tempalte
     if [[ -e "$tgt" ]]; then
@@ -765,19 +853,12 @@ transaction.install_template() {
             return 1
         }
     else
-        if [[ "$uid" == "$(id -u root)" ]]; then
-            sudo cp "$rendered_file" "$tgt"
-        elif [[ "$uid" == "$(id -u)" ]]; then
-            cp "$rendered_file" "$tgt"
-        else
-            # install as other user, also require root permission
-            sudo cp "$rendered_file" "$tgt"
-            sudo chown "$uid:$gid" "$tgt"
-        fi
+        transaction.make_copy "$uid" "$rendered_file" "$tgt" || return 1
     fi
 
-    # Update tgt permission
-    transaction.set_permission "$tgt" "$perm"
+    # Set target ownership and permission
+    transaction.set_ownership "$tgt" "$uid" "$gid" || return 1
+    transaction.set_permission "$tgt" "$perm" || return 1
 
     # Add to cache / update cache
     local src_uuid tgt_uuid
@@ -804,7 +885,7 @@ transaction.install_template() {
 # Remove target and related cache immediately
 # $1: dotfile directory
 # $2: target location
-transaction.__remove_target() {
+transaction.remove_old_target() {
     local txn_name txn_db_file old_db new_db
     transaction.__prelude "$1"
 
@@ -840,7 +921,7 @@ transaction.__remove_target() {
     transaction.remove_cache "$txn_name" "${record[tgt_cache]}"
 }
 
-# remove all records left in old_db and also remove associated targets.
+# Remove all records left in old_db and also remove associated targets.
 # $1: dotfile directory
 transaction.purge_leftovers() {
     local txn_name txn_db_file old_db new_db
@@ -854,7 +935,7 @@ transaction.purge_leftovers() {
     for record_cmd in "${record_cmds[@]}"; do
         eval "$record_cmd"
         local target="${record[target]}"
-        transaction.__remove_target "$1" "$target"
+        transaction.remove_old_target "$1" "$target"
     done
     db.purge "$old_db"
 }
@@ -889,7 +970,8 @@ transaction.backup_if_not_installed() {
         fi
     }
 
-    # check if the target is recorded as installed in database
+    # Check if the target is recorded as installed in database
+    # shellcheck disable=SC2317
     filter() {
         local -n rec="$1"
         [[ ${rec[target]} == "$tgt" ]]
