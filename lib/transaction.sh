@@ -32,6 +32,10 @@ transaction.start() {
         db.load "$txn_db_file" "$old_db"
     else
         db.load /dev/null "$old_db"
+        # No old db means this is a new install.
+        # We need to clean any remnants in the cache dir.
+        rm -rf "${BDM_PERSIST_DIR:?}/${txn_name:?}"
+        mkdir -p "$BDM_PERSIST_DIR/$txn_name"
     fi
 
     local record_cmd
@@ -98,8 +102,8 @@ transaction.commit() {
         local del=''
         eval "$record_cmd"
         [[ "$del" != *.rec.* ]] || db.remove_record "$old_db" "${record[id]}"
-        [[ "$del" != *.src.* ]] || transaction.remove_cache "${record[src_cache]}"
-        [[ "$del" != *.tgt.* ]] || transaction.remove_cache "${record[tgt_cache]}"
+        [[ "$del" != *.src.* ]] || transaction.remove_cache "$txn_name" "${record[src_cache]}"
+        [[ "$del" != *.tgt.* ]] || transaction.remove_cache "$txn_name" "${record[tgt_cache]}"
     done
 
     # Commit persist files
@@ -108,7 +112,7 @@ transaction.commit() {
     shopt -s nullglob dotglob
     shopt -u failglob
     local -a files=("$BDM_RUNTIME_DIR/persist/$txn_name/"*)
-    [[ ${#files[@]} -eq 0 ]] || mv -t "$BDM_PERSIST_DIR" -- "${files[@]}"
+    [[ ${#files[@]} -eq 0 ]] || mv -t "$BDM_PERSIST_DIR/$txn_name" -- "${files[@]}"
     rm -rf "$BDM_RUNTIME_DIR/persist/$txn_name"
 
     # Commit the vars cache (overwrites placeholder in persist files)
@@ -116,7 +120,7 @@ transaction.commit() {
     if [[ -f "$package_vars_file" ]]; then
         transaction.db_get_meta_record "$new_db" record_cmd
         eval "$record_cmd"
-        mv "$package_vars_file" "$BDM_PERSIST_DIR/${record[vars_file_cache]}"
+        mv "$package_vars_file" "$BDM_PERSIST_DIR/$txn_name/${record[vars_file_cache]}"
     fi
 
     db.save "$txn_db_file" "$new_db"
@@ -151,24 +155,25 @@ transaction.__warn_not_recorded() { log.warning "'$1' is not recorded, rEmoving 
 # - source bdm root - inferred from realpath
 # - symlink tgt root - direct link. If broken just fix it in the next call
 
-# $1: orig file
-# $2: cache uuid
+# $1: dotfile name
+# $2: orig file
+# $3: cache uuid
 transaction.check_cache() {
     # src and cache must exist
-    [[ -e "$1" && -e "$BDM_PERSIST_DIR/$2" ]] || return 1
+    [[ -e "$2" && -e "$BDM_PERSIST_DIR/$1/$3" ]] || return 1
 
     # src and cache must be of same type
-    [[ (-f "$1" && -f "$BDM_PERSIST_DIR/$2") ||
-        (-d "$1" && -d "$BDM_PERSIST_DIR/$2") ]] || return 1
+    [[ (-f "$2" && -f "$BDM_PERSIST_DIR/$1/$3") ||
+        (-d "$2" && -d "$BDM_PERSIST_DIR/$1/$3") ]] || return 1
 
     # test whether src and cache are the same
-    if [[ -f "$1" ]]; then
+    if [[ -f "$2" ]]; then
         # Compare files
-        [[ $(hash_file "$1") == $(hash_file "$BDM_PERSIST_DIR/$2") ]]
+        [[ $(hash_file "$2") == $(hash_file "$BDM_PERSIST_DIR/$1/$3") ]]
         return $?
-    elif [[ -d "$1" ]]; then
+    elif [[ -d "$2" ]]; then
         # Compare directories
-        compare_directories "$1" "$BDM_PERSIST_DIR/$2" || return 1
+        compare_directories "$2" "$BDM_PERSIST_DIR/$1/$3" || return 1
     else
         # block/character devices are not supported
         return 1
@@ -181,7 +186,7 @@ transaction.get_new_uuid() {
     local uuid
     while
         uuid="$(gen_uuid)"
-        [[ -e "$BDM_PERSIST_DIR/$uuid" ||
+        [[ -e "$BDM_PERSIST_DIR/$1/$uuid" ||
             -e "$BDM_RUNTIME_DIR/persist/$1/$uuid" ]]
     do :; done
     echo "$uuid"
@@ -205,9 +210,10 @@ transaction.add_cache() {
     fi
 }
 
-# $1: cache uuid
+# $1: dotfile name
+# $2: cache uuid
 transaction.remove_cache() {
-    [[ ! -e "${BDM_PERSIST_DIR:?}/$1" ]] || rm -rf "${BDM_PERSIST_DIR:?}/$1"
+    [[ ! -e "${BDM_PERSIST_DIR:?}/$1/$2" ]] || rm -rf "${BDM_PERSIST_DIR:?}/$1/$2"
 }
 
 transaction.check_src_path() {
@@ -259,15 +265,13 @@ transaction.template_correctly_installed() {
     [[ -f "$1" && -f "$2" && $(hash_file "$1") == $(hash_file "$2") ]]
 }
 
-# $1: tgt (to remove)
-# $2: old_type
-# $3: old_src (for symlinks)
-# $4: old_tgt_cache
+# $1: dotfile name
+# $2: tgt (to remove)
+# $3: old_type
+# $4: old_src (for symlinks)
+# $5: old_tgt_cache
 transaction.remove_managed_tgt_file() {
-    local tgt="$1"
-    local old_type="$2"
-    local old_src="$3"
-    local old_tgt_cache="$4"
+    local txn_name="$1" tgt="$2" old_type="$3" old_src="$4" old_tgt_cache="$5"
 
     # If already removed externally, just return
     [[ -e "$tgt" ]] || return 0
@@ -276,7 +280,7 @@ transaction.remove_managed_tgt_file() {
     [[ (-L "$tgt" && "$old_type" == link && "$old_src" == "$(realpath -m "$tgt")") ]] ||
         { [[ (-f "$tgt" && ("$old_type" == file || "$old_type" == template)) ||
             (-d "$tgt" && "$old_type" == dir) ]] &&
-            transaction.check_cache "$tgt" "$old_tgt_cache"; } || {
+            transaction.check_cache "$txn_name" "$tgt" "$old_tgt_cache"; } || {
         transaction.__error_modified_externally "$tgt"
         return 1
     }
@@ -405,7 +409,7 @@ transaction.install_link() {
             local delete=''
             # If src != cache, update cache
             uuid="$old_src_cache"
-            if ! transaction.check_cache "$src" "$old_src_cache"; then
+            if ! transaction.check_cache "$txn_name" "$src" "$old_src_cache"; then
                 uuid="$(transaction.add_cache "$txn_name" "$src")" || {
                     transaction.__error_cache_failed "$src"
                     return 1
@@ -415,7 +419,7 @@ transaction.install_link() {
 
             # If tgt != cache, delete old tgt cache
             # No need to add new one since src cache == tgt cache
-            transaction.check_cache "$tgt" "$old_tgt_cache" || delete+='.tgt.'
+            transaction.check_cache "$txn_name" "$tgt" "$old_tgt_cache" || delete+='.tgt.'
 
             # Update new record, reuse old record data. We cannot directly
             # modify old record since it can be a record of different type.
@@ -431,7 +435,7 @@ transaction.install_link() {
         }
 
         # Cleanup old record remnants (remove both the link and cache)
-        transaction.remove_managed_tgt_file \
+        transaction.remove_managed_tgt_file "$txn_name" \
             "$tgt" "$old_type" "$old_src" "$old_tgt_cache" || return 1
         transaction.db_mark_record "$old_db" "$old_id" del='.rec..src..tgt.'
     }
@@ -547,7 +551,7 @@ transaction.install_copy() {
             # If src != cache, update cache
             uuid="$old_src_cache"
             delete=''
-            if ! transaction.check_cache "$src" "$old_src_cache"; then
+            if ! transaction.check_cache "$txn_name" "$src" "$old_src_cache"; then
                 uuid="$(transaction.add_cache "$txn_name" "$src")" || {
                     transaction.__error_cache_failed "$src"
                     return 1
@@ -557,7 +561,7 @@ transaction.install_copy() {
 
             # If tgt != cache, delete old tgt cache
             # No need to add new one since src cache == tgt cache
-            transaction.check_cache "$tgt" "$old_tgt_cache" || delete+='.tgt.'
+            transaction.check_cache "$txn_name" "$tgt" "$old_tgt_cache" || delete+='.tgt.'
 
             # Update tgt permission
             transaction.set_permission "$tgt" "$perm"
@@ -576,7 +580,7 @@ transaction.install_copy() {
         }
 
         # Cleanup old record remnants
-        transaction.remove_managed_tgt_file \
+        transaction.remove_managed_tgt_file "$txn_name" \
             "$tgt" "$old_type" "$old_src" "$old_tgt_cache" || return 1
         # Remove both the record and the cache later
         transaction.db_mark_record "$old_db" "$old_id" del='.rec..src..tgt.'
@@ -697,7 +701,7 @@ transaction.install_template() {
         ! transaction.template_correctly_installed "$rendered_file" "$tgt" || {
             local src_uuid="$old_src_cache" tgt_uuid="$old_tgt_cache" delete=''
             # If src != cache, update cache
-            if ! transaction.check_cache "$src" "$old_src_cache"; then
+            if ! transaction.check_cache "$txn_name" "$src" "$old_src_cache"; then
                 src_uuid="$(transaction.add_cache "$txn_name" "$src")" || {
                     transaction.__error_cache_failed "$src"
                     return 1
@@ -707,7 +711,7 @@ transaction.install_template() {
             fi
 
             # If tgt != cache, update cache
-            if ! transaction.check_cache "$tgt" "$old_tgt_cache"; then
+            if ! transaction.check_cache "$txn_name" "$tgt" "$old_tgt_cache"; then
                 tgt_uuid="$(transaction.add_cache "$txn_name" "$tgt")" || {
                     transaction.__error_cache_failed "$tgt"
                     return 1
@@ -733,7 +737,7 @@ transaction.install_template() {
         }
 
         # Cleanup old record remnants (remove both the link and cache)
-        transaction.remove_managed_tgt_file \
+        transaction.remove_managed_tgt_file "$txn_name" \
             "$tgt" "$old_type" "$old_src" "$old_tgt_cache" || return 1
         transaction.db_mark_record "$old_db" "$old_id" del='.rec..src..tgt.'
     }
@@ -818,12 +822,12 @@ transaction.__remove_target() {
     eval "${record_cmds[0]}"
 
     log.info "Removing $tgt ..."
-    transaction.remove_managed_tgt_file \
+    transaction.remove_managed_tgt_file "$txn_name" \
         "${record[target]}" "${record[type]}" \
         "${record[source]}" "${record[tgt_cache]}" || return 1
     db.remove_record "$old_db" "${record[id]}"
-    transaction.remove_cache "${record[src_cache]}"
-    transaction.remove_cache "${record[tgt_cache]}"
+    transaction.remove_cache "$txn_name" "${record[src_cache]}"
+    transaction.remove_cache "$txn_name" "${record[tgt_cache]}"
 }
 
 # remove all records left in old_db and also remove associated targets.
