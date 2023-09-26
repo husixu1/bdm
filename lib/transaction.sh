@@ -135,8 +135,8 @@ transaction.__error_src_not_file() { log.error "'$1' is not a file."; }
 transaction.__error_unrecognized_type() { log.error "'$1' is neither a file nor a directory."; }
 transaction.__error_cache_failed() { log.error "Failed to cache '$1'."; }
 transaction.__error_install_once() { log.error "... --> '$1' can only be installed once in a transaction."; }
-transaction.__error_modified_externally() { log.error "Target '$1' modified externally."; }
 transaction.__error_tgt_not_managed() { log.error "Target '$1' is not managed by bdm."; }
+transaction.__error_remove_old_tgt() { log.error "Cannot remove old target '$1'."; }
 transaction.__error_not_dir() { log.error "'$1' is not a directory."; }
 transaction.__error_create_dir() { log.error "Failted to create directory '$1'."; }
 transaction.__error_create_temp_file() { log.error "Failted to create temporary file."; }
@@ -146,7 +146,8 @@ transaction.__error_fingerprint_template() { log.error "Failed to fingerprint te
 transaction.__error_set_perm() { log.error "Failed to set permission of '$1' to '$2'."; }
 transaction.__warn_missing() { log.warning "'$1' missing, reinstalling ..."; }
 transaction.__warn_already_installed() { log.warning "'$1' --> '$2' already installed, adding record ..."; }
-transaction.__warn_not_recorded() { log.warning "'$1' is not recorded, rEmoving anyway ..."; }
+transaction.__warn_modified_externally() { log.warning "Target '$1' modified externally."; }
+transaction.__warn_not_recorded() { log.warning "'$1' is not recorded, Removing anyway ..."; }
 
 ## Cache/utility functions #####################################################
 
@@ -281,7 +282,7 @@ transaction.remove_managed_tgt_file() {
         { [[ (-f "$tgt" && ("$old_type" == file || "$old_type" == template)) ||
             (-d "$tgt" && "$old_type" == dir) ]] &&
             transaction.check_cache "$txn_name" "$tgt" "$old_tgt_cache"; } || {
-        transaction.__error_modified_externally "$tgt"
+        transaction.__warn_modified_externally "$tgt"
         return 1
     }
 
@@ -436,7 +437,10 @@ transaction.install_link() {
 
         # Cleanup old record remnants (remove both the link and cache)
         transaction.remove_managed_tgt_file "$txn_name" \
-            "$tgt" "$old_type" "$old_src" "$old_tgt_cache" || return 1
+            "$tgt" "$old_type" "$old_src" "$old_tgt_cache" || {
+            transaction.__error_remove_old_tgt "$tgt"
+            return 1
+        }
         transaction.db_mark_record "$old_db" "$old_id" del='.rec..src..tgt.'
     }
 
@@ -581,7 +585,10 @@ transaction.install_copy() {
 
         # Cleanup old record remnants
         transaction.remove_managed_tgt_file "$txn_name" \
-            "$tgt" "$old_type" "$old_src" "$old_tgt_cache" || return 1
+            "$tgt" "$old_type" "$old_src" "$old_tgt_cache" || {
+            transaction.__error_remove_old_tgt "$tgt"
+            return 1
+        }
         # Remove both the record and the cache later
         transaction.db_mark_record "$old_db" "$old_id" del='.rec..src..tgt.'
     }
@@ -738,7 +745,10 @@ transaction.install_template() {
 
         # Cleanup old record remnants (remove both the link and cache)
         transaction.remove_managed_tgt_file "$txn_name" \
-            "$tgt" "$old_type" "$old_src" "$old_tgt_cache" || return 1
+            "$tgt" "$old_type" "$old_src" "$old_tgt_cache" || {
+            transaction.__error_remove_old_tgt "$tgt"
+            return 1
+        }
         transaction.db_mark_record "$old_db" "$old_id" del='.rec..src..tgt.'
     }
 
@@ -824,7 +834,7 @@ transaction.__remove_target() {
     log.info "Removing $tgt ..."
     transaction.remove_managed_tgt_file "$txn_name" \
         "${record[target]}" "${record[type]}" \
-        "${record[source]}" "${record[tgt_cache]}" || return 1
+        "${record[source]}" "${record[tgt_cache]}"
     db.remove_record "$old_db" "${record[id]}"
     transaction.remove_cache "$txn_name" "${record[src_cache]}"
     transaction.remove_cache "$txn_name" "${record[tgt_cache]}"
