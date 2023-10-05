@@ -12,21 +12,32 @@
 # When all install Ations are done, `transaction.commit` should be executed to
 # save the entries to $BDM_DB_DIR/<bootstrap-dir-name> file
 
-# $1: dotfile directory
-transaction.__prelude() {
-    txn_name="$(basename "${1:?'Dotfile directory cannot be empty'}")"
-    txn_db_file="$BDM_DB_DIR/$txn_name.db"
+# $1: function name
+# $2: dotfile directory (also passed to $1)
+# ${@:2} other function arguments
+transaction.__prelude_wrapper() {
+    local txn_name
+    txn_name="$(basename "${2:?'Dotfile directory cannot be empty'}")"
+    local txn_db_file="$BDM_DB_DIR/$txn_name.db"
     # name of in-memory database for handling transaction
-    old_db="${txn_name//[^[:alnum:]]/_}_old_db"
-    new_db="${txn_name//[^[:alnum:]]/_}_new_db"
+    local old_db="${txn_name//[^[:alnum:]]/_}_old_db"
+    local new_db="${txn_name//[^[:alnum:]]/_}_new_db"
+    "$@"
+}
+
+# Wrap all functions prefixed by '__prelude.' with '__prelude_wrapper'
+transaction.__wrap_functions() {
+    local -a cmd=()
+    while read -ra cmd; do
+        local func_name="${cmd[2]}"
+        [[ ! $func_name =~ ^transaction.__prelude.[[:alpha:]].*$ ]] ||
+            eval "transaction${func_name#transaction.__prelude}() {
+                    transaction.__prelude_wrapper $func_name \"\$@\"; }"
+    done < <(declare -F)
 }
 
 # $1: dotfile directory
-# ${@:2}: variable assignment list (to be cached)
-transaction.start() {
-    local txn_name txn_db_file old_db new_db
-    transaction.__prelude "$1"
-
+transaction.__prelude.start() {
     db.load /dev/null "$new_db"
     if [[ -f $txn_db_file ]]; then
         db.load "$txn_db_file" "$old_db"
@@ -89,10 +100,7 @@ transaction.start() {
 
 # Commit new_db and related persist files
 # $1: dotfile directory
-transaction.commit() {
-    local txn_name txn_db_file old_db new_db
-    transaction.__prelude "$1"
-
+transaction.__prelude.commit() {
     # Clear old cache and assoicated persist files. We keep the old cache alive
     # before commit so that we can restore them in case any installation failed.
     local -a record_cmds=()
@@ -128,10 +136,7 @@ transaction.commit() {
 
 # Undo all changes in new_db and restore files from old_db
 # $1: dotfile directory
-transaction.rollback() {
-    local txn_name txn_db_file old_db new_db
-    transaction.__prelude "$1"
-
+transaction.__prelude.rollback() {
     local -a record_cmds=()
     transaction.db_non_meta_records "$new_db" record_cmds
 
@@ -390,8 +395,6 @@ transaction.make_copy() {
 # $1: rendered_file
 # $2: tgt
 transaction.template_correctly_installed() {
-    # This avoids rendering but introduces cache ...
-    #
     # If this check fails (due to cache missing or whatever), we then render the src and compare it with tgt
     [[ -f "$1" && -f "$2" && $(hash_file "$1") == $(hash_file "$2") ]]
 }
@@ -472,10 +475,7 @@ transaction.fingerprint_template() {
 # $4: uid
 # $5: gid
 # shellcheck disable=SC2034
-transaction.install_link() {
-    local txn_name txn_db_file old_db new_db
-    transaction.__prelude "$1"
-
+transaction.__prelude.install_link() {
     local src tgt uid gid perm old_records new_records uuid
     # For symlinks, we use absolute src path
     src="$(realpath -s "$2")"
@@ -594,10 +594,7 @@ transaction.install_link() {
 # $5: gid
 # $6: permission
 # shellcheck disable=SC2034
-transaction.install_copy() {
-    local txn_name txn_db_file old_db new_db
-    transaction.__prelude "$1"
-
+transaction.__prelude.install_copy() {
     local src tgt uid gid perm old_records new_records uuid src_type
     src="$(realpath --relative-base=. "$2")"
     tgt="$(realpath -ms "$3")"
@@ -730,10 +727,7 @@ transaction.install_copy() {
 # $4: uid
 # $5: gid
 # $6: permission
-transaction.install_template() {
-    local txn_name txn_db_file old_db new_db
-    transaction.__prelude "$1"
-
+transaction.__prelude.install_template() {
     local src tgt uid gid perm old_records new_records
     src="$(realpath --relative-base=. "$2")"
     tgt="$(realpath -ms "$3")"
@@ -883,14 +877,10 @@ transaction.install_template() {
 }
 
 # Remove target and related cache immediately
-# $1: dotfile directory
-# $2: target location
-transaction.remove_old_target() {
-    local txn_name txn_db_file old_db new_db
-    transaction.__prelude "$1"
-
+# $1: target location
+transaction.__remove_old_target() {
     local tgt old_records new_records
-    tgt="$(realpath -ms "$2")"
+    tgt="$(realpath -ms "$1")"
 
     # shellcheck disable=SC2317
     filter_tgt() {
@@ -923,10 +913,7 @@ transaction.remove_old_target() {
 
 # Remove all records left in old_db and also remove associated targets.
 # $1: dotfile directory
-transaction.purge_leftovers() {
-    local txn_name txn_db_file old_db new_db
-    transaction.__prelude "$1"
-
+transaction.__prelude.purge_leftovers() {
     local -a record_cmds=()
     local -A record=()
     transaction.db_non_meta_records "$old_db" record_cmds
@@ -935,7 +922,7 @@ transaction.purge_leftovers() {
     for record_cmd in "${record_cmds[@]}"; do
         eval "$record_cmd"
         local target="${record[target]}"
-        transaction.remove_old_target "$1" "$target"
+        transaction.__remove_old_target "$target"
     done
     db.purge "$old_db"
 }
@@ -1151,3 +1138,5 @@ transaction.db_mark_record() {
     local record_cmd="${__db_ref["$2"]}"
     db.add_record "$1" "$2" "$3; $record_cmd"
 }
+
+transaction.__wrap_functions
