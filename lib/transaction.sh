@@ -116,7 +116,7 @@ transaction.__prelude.commit() {
 
     # Commit persist files
     # shellcheck disable=SC2064
-    trap "$(shopt -p nullglob dotglob failglob)" RETURN
+    trap "$(shopt -p nullglob dotglob failglob); trap - RETURN" RETURN
     shopt -s nullglob dotglob
     shopt -u failglob
     local -a files=("$BDM_RUNTIME_DIR/persist/$txn_name/"*)
@@ -780,7 +780,7 @@ transaction.__prelude.install_template() {
         rendered_file="$(mktemp -p "$BDM_RUNTIME_DIR")" || transaction.__error_create_temp_file
         transaction.render_template "$txn_name" "$src" "$rendered_file"
         # shellcheck disable=SC2064 # Auto cleanup temporary file
-        trap "rm -f '${rendered_file:?}'" RETURN
+        trap "rm -f '${rendered_file:?}'; trap - RETURN" RETURN
     }
 
     # Deal with existing (old) record and files - part 2

@@ -23,7 +23,7 @@ compare_directories() {
     dir2="$2"
 
     # shellcheck disable=SC2064
-    trap "$(shopt -p globstar)" RETURN
+    trap "$(shopt -p globstar); trap - RETURN" RETURN
     shopt -s globstar
 
     # Test whether two directories have same files
