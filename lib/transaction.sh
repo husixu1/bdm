@@ -201,6 +201,7 @@ transaction.__error_src_not_file() { log.error "'$1' is not a file."; }
 transaction.__error_unrecognized_type() { log.error "'$1' is neither a file nor a directory."; }
 transaction.__error_cache_failed() { log.error "Failed to cache '$1'."; }
 transaction.__error_install_once() { log.error "... --> '$1' can only be installed once in a transaction."; }
+transaciton.__error_managed_by_others() { log.error "Target '$1' is already managed by ${*:2}"; }
 transaction.__error_tgt_not_managed() { log.error "Target '$1' is not managed by bdm."; }
 transaction.__error_remove_old_tgt() { log.error "Cannot remove old target '$1'."; }
 transaction.__error_not_dir() { log.error "'$1' is not a directory."; }
@@ -284,6 +285,7 @@ transaction.remove_cache() {
     [[ ! -e "${BDM_PERSIST_DIR:?}/$1/$2" ]] || rm -rf "${BDM_PERSIST_DIR:?}/$1/$2"
 }
 
+# $1: src path
 transaction.check_src_path() {
     [[ "${1:0:1}" != / ]] || {
         transaction.__error_src_outside_dir "$1"
@@ -291,6 +293,17 @@ transaction.check_src_path() {
     }
     [[ -e "$1" ]] || {
         transaction.__error_src_not_exist "$1"
+        return 1
+    }
+}
+
+# $1: dotfile name
+# $2: tgt path
+transaction.check_tgt_path() {
+    local -a other_dbs=()
+    ! cache.find_installed_dbs_by_tgts other_dbs "$2" ||
+        [[ "${other_dbs[*]}" == "$1" ]] || {
+        transaciton.__error_managed_by_others "$2" "${other_dbs[@]}"
         return 1
     }
 }
@@ -498,6 +511,8 @@ transaction.__prelude.install_link() {
         return 1
     }
 
+    transaction.check_tgt_path "$txn_name" "$tgt" || return 1
+
     # Deal with existing (old) record and files
     [[ -z "$old_records" ]] || {
         local -a record_cmds=()
@@ -627,6 +642,8 @@ transaction.__prelude.install_copy() {
         return 1
     }
 
+    transaction.check_tgt_path "$txn_name" "$tgt" || return 1
+
     # Deal with existing (old) record and files
     [[ -z "$old_records" ]] || {
         local -a record_cmds=()
@@ -755,6 +772,8 @@ transaction.__prelude.install_template() {
         transaction.__error_install_once "$tgt"
         return 1
     }
+
+    transaction.check_tgt_path "$txn_name" "$tgt" || return 1
 
     # Deal with existing (old) record and files
     [[ -z "$old_records" ]] || {
