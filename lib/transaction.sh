@@ -125,11 +125,11 @@ transaction.__prelude.commit() {
 
     # Commit the vars cache (overwrites placeholder in persist files)
     local package_vars_file="$BDM_RUNTIME_DIR/vars/$txn_name"
-    if [[ -f "$package_vars_file" ]]; then
+    [[ ! -f "$package_vars_file" ]] || {
         transaction.db_get_meta_record "$new_db" record_cmd
         eval "$record_cmd"
         mv "$package_vars_file" "$BDM_PERSIST_DIR/$txn_name/${record[vars_file_cache]}"
-    fi
+    }
 
     db.save "$txn_db_file" "$new_db"
 }
@@ -532,13 +532,13 @@ transaction.__prelude.install_link() {
             local delete=''
             # If src != cache, update cache
             uuid="$old_src_cache"
-            if ! transaction.check_cache "$txn_name" "$src" "$old_src_cache"; then
+            transaction.check_cache "$txn_name" "$src" "$old_src_cache" || {
                 uuid="$(transaction.add_cache "$txn_name" "$src")" || {
                     transaction.__error_cache_failed "$src"
                     return 1
                 }
                 delete+='.src.'
-            fi
+            }
 
             # If tgt != cache, delete old tgt cache
             # No need to add new one since src cache == tgt cache
@@ -664,13 +664,13 @@ transaction.__prelude.install_copy() {
             # If src != cache, update cache
             uuid="$old_src_cache"
             delete=''
-            if ! transaction.check_cache "$txn_name" "$src" "$old_src_cache"; then
+            transaction.check_cache "$txn_name" "$src" "$old_src_cache" || {
                 uuid="$(transaction.add_cache "$txn_name" "$src")" || {
                     transaction.__error_cache_failed "$src"
                     return 1
                 }
                 delete+='.src.'
-            fi
+            }
 
             # If tgt != cache, delete old tgt cache
             # No need to add new one since src cache == tgt cache
@@ -809,24 +809,24 @@ transaction.__prelude.install_template() {
         ! transaction.template_correctly_installed "$rendered_file" "$tgt" || {
             local src_uuid="$old_src_cache" tgt_uuid="$old_tgt_cache" delete=''
             # If src != cache, update cache
-            if ! transaction.check_cache "$txn_name" "$src" "$old_src_cache"; then
+            transaction.check_cache "$txn_name" "$src" "$old_src_cache" || {
                 src_uuid="$(transaction.add_cache "$txn_name" "$src")" || {
                     transaction.__error_cache_failed "$src"
                     return 1
                 }
                 record[src_cache]="$src_uuid"
                 delete+='.src.'
-            fi
+            }
 
             # If tgt != cache, update cache
-            if ! transaction.check_cache "$txn_name" "$tgt" "$old_tgt_cache"; then
+            transaction.check_cache "$txn_name" "$tgt" "$old_tgt_cache" || {
                 tgt_uuid="$(transaction.add_cache "$txn_name" "$tgt")" || {
                     transaction.__error_cache_failed "$tgt"
                     return 1
                 }
                 record[tgt_cache]="$tgt_uuid"
                 delete+='.tgt.'
-            fi
+            }
 
             # Update tgt permission
             transaction.set_permission "$tgt" "$perm"
@@ -1045,16 +1045,16 @@ transaction.db_add_meta_record() {
     eval "${record_cmd/ $2=/ record=}"
 
     for key in "${!record[@]}"; do
-        if [[ -z "${__meta_entries["$key"]}" ]]; then
+        [[ -n "${__meta_entries["$key"]}" ]] || {
             log.error "$key must exist in record"
             return 1
-        fi
+        }
     done
 
-    if [[ ${record[id]} != meta ]]; then
+    [[ ${record[id]} == meta ]] || {
         log.error "id of the meta record must be 'meta'"
         return 1
-    fi
+    }
     db.add_record "$1" "${record[id]}" "$(typeset -p record)"
 }
 
@@ -1136,12 +1136,13 @@ transaction.db_add_record() {
             return 1
         }
     done
-    if [[ -z "${__record_ref[id]}" ]]; then
+
+    [[ -n "${__record_ref[id]}" ]] || {
         local max_id
         max_id=$(db.all_keys "$1" | sort -n | tail -n 1)
         max_id=${max_id:-0}
         __record_ref[id]="$((max_id + 1))"
-    fi
+    }
 
     record_cmd="$(declare -p "$2_copy")"
     record_cmd="record=${record_cmd#*"$2_copy"=}"
