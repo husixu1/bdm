@@ -27,9 +27,9 @@ transaction.__prelude_wrapper() {
 
 # Wrap all functions prefixed by '__prelude.' with '__prelude_wrapper'
 transaction.__wrap_functions() {
-    local -a cmd=()
-    while read -ra cmd; do
-        local func_name="${cmd[2]}"
+    local -a fn_cmd=()
+    while read -ra fn_cmd; do
+        local func_name="${fn_cmd[2]}"
         [[ ! $func_name =~ ^transaction.__prelude.[[:alpha:]].*$ ]] ||
             eval "transaction${func_name#transaction.__prelude}() {
                     transaction.__prelude_wrapper $func_name \"\$@\"; }"
@@ -90,6 +90,7 @@ transaction.__prelude.start() {
     ) || return 1
 
     # Log metadata
+    # shellcheck disable=SC2034
     local -A meta_record=(
         [id]='meta' [hash]="$(hash_file "bootstrap.sh")"
         [bdmver]="$BDM_VERSION" [time]="$(date +%s)"
@@ -128,7 +129,7 @@ transaction.__prelude.commit() {
     [[ ! -f "$package_vars_file" ]] || {
         transaction.db_get_meta_record "$new_db" record_cmd
         eval "$record_cmd"
-        mv "$package_vars_file" "$BDM_PERSIST_DIR/$txn_name/${record[vars_file_cache]}"
+        mv -- "$package_vars_file" "$BDM_PERSIST_DIR/$txn_name/${record[vars_file_cache]}"
     }
 
     db.save "$txn_db_file" "$new_db"
@@ -204,6 +205,7 @@ transaction.__error_install_once() { log.error "... --> '$1' can only be install
 transaciton.__error_managed_by_others() { log.error "Target '$1' is already managed by ${*:2}"; }
 transaction.__error_tgt_not_managed() { log.error "Target '$1' is not managed by bdm."; }
 transaction.__error_remove_old_tgt() { log.error "Cannot remove old target '$1'."; }
+transaction.__error_backup_old_tgt() { log.error "Cannot backup old target '$1'."; }
 transaction.__error_not_dir() { log.error "'$1' is not a directory."; }
 transaction.__error_create_dir() { log.error "Failted to create directory '$1'."; }
 transaction.__error_create_temp_file() { log.error "Failted to create temporary file."; }
@@ -218,11 +220,6 @@ transaction.__warn_modified_externally() { log.warning "Target '$1' modified ext
 transaction.__warn_not_recorded() { log.warning "'$1' is not recorded, Removing anyway ..."; }
 
 ## Cache/utility functions #####################################################
-
-#
-# Needs (for symlink):
-# - source bdm root - inferred from realpath
-# - symlink tgt root - direct link. If broken just fix it in the next call
 
 # $1: dotfile name
 # $2: orig file
@@ -331,7 +328,7 @@ transaction.set_ownership() {
     [[ $(stat -c %u:%g "$1") == "$2:$3" ]] || {
         local cmd='chown'
         [[ $(stat -c %u "$1") == "$(id -u)" ]] || cmd='sudo chown'
-        $cmd "$2:$3" "$1" || {
+        $cmd "$2:$3" -- "$1" || {
             transaction.__error_set_owner "$tgt" "$2:$3"
             return 1
         }
@@ -344,7 +341,7 @@ transaction.set_permission() {
     [[ $(stat -c %a "$1") == "$2" ]] || {
         local cmd='chmod'
         [[ $(stat -c %u "$1") == "$(id -u)" ]] || cmd='sudo chmod'
-        $cmd "$2" "$1" || {
+        $cmd "$2" -- "$1" || {
             transaction.__error_set_perm "$tgt" "$perm"
             return 1
         }
@@ -362,17 +359,12 @@ transaction.create_target_dir() {
             return 1
         }
 
-        if [[ "$uid" == "$(id -u)" ]]; then
-            mkdir -p "$tgt_dir" || {
-                transaction.__error_create_dir "$tgt_dir"
-                return 1
-            }
-        else
-            sudo mkdir -p "$tgt_dir" || {
-                transaction.__error_create_dir "$tgt_dir"
-                return 1
-            }
-        fi
+        local cmd='mkdir'
+        [[ "$uid" == "$(id -u)" ]] || cmd='sudo mkdir'
+        $cmd -p -- "$tgt_dir" || {
+            transaction.__error_create_dir "$tgt_dir"
+            return 1
+        }
     }
 }
 
@@ -450,6 +442,91 @@ transaction.remove_tgt_file() {
     fi
 }
 
+# utility function for backing up the target
+# $1: target to backup
+# $2: total backup count to keep
+transaction.backup_tgt_file() {
+    local tgt="$1" count="$2"
+    [[ "$2" -gt 0 ]] || {
+        log.error "Backup count must be greater than 0"
+        return 1
+    }
+
+    # shellcheck disable=SC2064
+    trap "$(shopt -p nullglob dotglob failglob); trap - RETURN" RETURN
+    shopt -s nullglob dotglob
+    shopt -u failglob
+
+    # Find backup slot, cleanup old backups if necessary
+    local old_bks=("$tgt.bdm_bak."*)
+    [[ "${#old_bks[@]}" -eq 0 ]] ||
+        mapfile -t old_bks < <(printf '%s\n' "${old_bks[@]}" | sort -V)
+    local slot=$((${#old_bks[@]} + 1)) i=''
+    [[ "${#old_bks[@]}" -lt "$count" ]] || {
+        local i=1
+        for file in "${old_bks[@]}"; do
+            if [[ $i -le $((${#old_bks[@]} - count + 1)) ]]; then
+                local cmd='rm'
+                [[ "$(stat -c %u "$file")" == "$(id -u)" ]] || cmd='sudo rm'
+                $cmd -rf -- "${file:?}"
+            else
+                local cmd='mv'
+                [[ "$(stat -c %u "$file")" == "$(id -u)" ]] || cmd='sudo mv'
+                $cmd -- "$file" "$tgt.bdm_bak.$((count - ${#old_bks[@]} + i - 1))"
+            fi
+            ((++i))
+        done
+        slot="$count"
+    }
+
+    # Backup target
+    log.info "Backup $tgt --> .../$(basename "$tgt").bdm_bak.$slot ..."
+    local cmd='mv'
+    [[ "$(stat -c %u "$tgt")" == "$(id -u)" ]] || cmd='sudo mv'
+    $cmd -- "$tgt" "$tgt.bdm_bak.$slot"
+}
+
+# $1: tgt (to remove)
+# $2: conflict policy (-N: force, +N: keep N backups)
+transaction.remove_or_backup_tgt_file() {
+    local tgt="$1" conflict="$2"
+    if [[ $conflict -lt 0 ]]; then
+        transaction.remove_tgt_file "$tgt" || {
+            transaction.__error_remove_old_tgt "$tgt"
+            return 1
+        }
+    elif [[ $conflict -gt 0 ]]; then
+        transaction.backup_tgt_file "$tgt" "$conflict" || {
+            transaction.__error_backup_old_tgt "$tgt"
+            return 1
+        }
+    else
+        log.error "Internal Error: Wrong conflict policy."
+        exit 1
+    fi
+}
+
+# Deal with old target file given conflict policy
+# $1: dotfile name
+# $2: tgt (to remove)
+# $3: old_type
+# $4: old_src (for symlinks)
+# $5: old_tgt_cache
+# $6: conflict policy (-N: force, 0: fail, +N: keep N backups)
+transaction.remove_or_backup_managed_tgt_file() {
+    local txn_name="$1" tgt="$2" old_type="$3" old_src="$4" old_tgt_cache="$5"
+    local conflict="${6:-0}"
+    [[ $conflict -eq 0 ]] || {
+        transaction.remove_or_backup_tgt_file "$tgt" "$conflict"
+        return $?
+    }
+    transaction.remove_managed_tgt_file "$txn_name" \
+        "$tgt" "$old_type" "$old_src" "$old_tgt_cache" || {
+        transaction.__error_remove_old_tgt "$tgt"
+        return 1
+    }
+}
+
 # $1: dotfile name
 # $2: src
 # $3: output file
@@ -487,14 +564,16 @@ transaction.fingerprint_template() {
 # $3: target location
 # $4: uid
 # $5: gid
+# $6 (optional): conflict policy
 # shellcheck disable=SC2034
 transaction.__prelude.install_link() {
-    local src tgt uid gid perm old_records new_records uuid
+    local src tgt uid gid perm old_records new_records uuid conflict
     # For symlinks, we use absolute src path
     src="$(realpath -s "$2")"
     tgt="$(realpath -ms "$3")"
     uid="$(id -u "$4")"
     gid="$(id -g "$5")"
+    conflict="$6"
 
     transaction.check_src_path "$2" || return 1
 
@@ -558,30 +637,26 @@ transaction.__prelude.install_link() {
         }
 
         # Cleanup old record remnants (remove both the link and cache)
-        transaction.remove_managed_tgt_file "$txn_name" \
-            "$tgt" "$old_type" "$old_src" "$old_tgt_cache" || {
-            transaction.__error_remove_old_tgt "$tgt"
-            return 1
-        }
+        transaction.remove_or_backup_managed_tgt_file "$txn_name" "$tgt" \
+            "$old_type" "$old_src" "$old_tgt_cache" "$conflict" || return $?
         transaction.db_mark_record "$old_db" "$old_id" del='.rec..src..tgt.'
     }
 
-    # Create directory
-    local tgt_dir
-    tgt_dir="$(dirname "$tgt")"
-    transaction.create_target_dir "$uid" "$tgt_dir" || return 1
-
-    # Install link
-    if [[ -e "$tgt" ]]; then
-        # Test whether already installed
-        transaction.link_correctly_installed "$src" "$tgt" || {
+    # Test whether correctly installed. If not, make it uninstalled.
+    [[ ! -e "$tgt" ]] || transaction.link_correctly_installed "$src" "$tgt" || {
+        [[ "$conflict" -ne 0 ]] || {
             transaction.__error_tgt_not_managed "$tgt"
             return 1
         }
-    else
-        # We cannot directly link $src to $tgt, since $src is relative.
+        transaction.remove_or_backup_tgt_file "$tgt" "$conflict" || return 1
+    }
+
+    # Here, tgt is guaranteed to be either correctly installed or uninstalled
+    [[ -e "$tgt" ]] || {
+        # Install link
+        transaction.create_target_dir "$uid" "$(dirname "$tgt")" || return 1
         transaction.make_link "$uid" "$src" "$tgt" || return 1
-    fi
+    }
 
     # Set target ownership
     transaction.set_ownership "$tgt" "$uid" "$gid" || return 1
@@ -608,14 +683,16 @@ transaction.__prelude.install_link() {
 # $4: uid
 # $5: gid
 # $6: permission
+# $7 (optional): conflict policy
 # shellcheck disable=SC2034
 transaction.__prelude.install_copy() {
-    local src tgt uid gid perm old_records new_records uuid src_type
+    local src tgt uid gid perm old_records new_records uuid src_type conflict
     src="$(realpath --relative-base=. "$2")"
     tgt="$(realpath -ms "$3")"
     uid="$(id -u "$4")"
     gid="$(id -g "$5")"
     perm="$6"
+    conflict="$7"
 
     transaction.check_src_path "$src" || return 1
     # Decide type and default permission
@@ -692,31 +769,27 @@ transaction.__prelude.install_copy() {
             return 0
         }
 
-        # Cleanup old record remnants
-        transaction.remove_managed_tgt_file "$txn_name" \
-            "$tgt" "$old_type" "$old_src" "$old_tgt_cache" || {
-            transaction.__error_remove_old_tgt "$tgt"
-            return 1
-        }
-        # Remove both the record and the cache later
+        # Cleanup old record remnants (remove both the link and cache)
+        transaction.remove_or_backup_managed_tgt_file "$txn_name" "$tgt" \
+            "$old_type" "$old_src" "$old_tgt_cache" "$conflict" || return $?
         transaction.db_mark_record "$old_db" "$old_id" del='.rec..src..tgt.'
     }
 
-    # Create directory
-    local tgt_dir
-    tgt_dir="$(dirname "$tgt")"
-    transaction.create_target_dir "$uid" "$tgt_dir" || return 1
-
-    # Install file
-    if [[ -e "$tgt" ]]; then
-        # Test whether already installed
-        transaction.copy_correctly_installed "$src" "$tgt" || {
+    # Test whether correctly installed. If not, make it uninstalled.
+    [[ ! -e "$tgt" ]] || transaction.copy_correctly_installed "$src" "$tgt" || {
+        [[ "$conflict" -ne 0 ]] || {
             transaction.__error_tgt_not_managed "$tgt"
             return 1
         }
-    else
+        transaction.remove_or_backup_tgt_file "$tgt" "$conflict" || return 1
+    }
+
+    # Here, tgt is guaranteed to be either correctly installed or uninstalled
+    [[ -e "$tgt" ]] || {
+        # Install copy
+        transaction.create_target_dir "$uid" "$(dirname "$tgt")" || return 1
         transaction.make_copy "$uid" "$src" "$tgt" || return 1
-    fi
+    }
 
     # Set target ownership and permission
     transaction.set_ownership "$tgt" "$uid" "$gid" || return 1
@@ -744,13 +817,15 @@ transaction.__prelude.install_copy() {
 # $4: uid
 # $5: gid
 # $6: permission
+# $7 (optional): conflict policy
 transaction.__prelude.install_template() {
-    local src tgt uid gid perm old_records new_records
+    local src tgt uid gid perm old_records new_records conflict
     src="$(realpath --relative-base=. "$2")"
     tgt="$(realpath -ms "$3")"
     uid="$(id -u "$4")"
     gid="$(id -g "$5")"
     perm="$6"
+    conflict="$7"
 
     transaction.check_src_path "$src" || return 1
     # Src must be a file
@@ -845,29 +920,27 @@ transaction.__prelude.install_template() {
         }
 
         # Cleanup old record remnants (remove both the link and cache)
-        transaction.remove_managed_tgt_file "$txn_name" \
-            "$tgt" "$old_type" "$old_src" "$old_tgt_cache" || {
-            transaction.__error_remove_old_tgt "$tgt"
-            return 1
-        }
+        transaction.remove_or_backup_managed_tgt_file "$txn_name" "$tgt" \
+            "$old_type" "$old_src" "$old_tgt_cache" "$conflict" || return $?
         transaction.db_mark_record "$old_db" "$old_id" del='.rec..src..tgt.'
     }
 
-    # Create directory
-    local tgt_dir
-    tgt_dir="$(dirname "$tgt")"
-    transaction.create_target_dir "$uid" "$tgt_dir" || return 1
-
-    # Install tempalte
-    if [[ -e "$tgt" ]]; then
-        # Test whether already installed
+    # Test whether correctly installed. If not, make it uninstalled.
+    [[ ! -e "$tgt" ]] ||
         transaction.template_correctly_installed "$rendered_file" "$tgt" || {
+        [[ "$conflict" -ne 0 ]] || {
             transaction.__error_tgt_not_managed "$tgt"
             return 1
         }
-    else
+        transaction.remove_or_backup_tgt_file "$tgt" "$conflict" || return 1
+    }
+
+    # Here, tgt is guaranteed to be either correctly installed or uninstalled
+    [[ -e "$tgt" ]] || {
+        # Install tempalte
+        transaction.create_target_dir "$uid" "$(dirname "$tgt")" || return 1
         transaction.make_copy "$uid" "$rendered_file" "$tgt" || return 1
-    fi
+    }
 
     # Set target ownership and permission
     transaction.set_ownership "$tgt" "$uid" "$gid" || return 1
@@ -944,84 +1017,6 @@ transaction.__prelude.purge_leftovers() {
         transaction.__remove_old_target "$target"
     done
     db.purge "$old_db"
-}
-
-
-# Backup file/link/directory if it's not installed by bdm.
-# If $1 (source file) is not provided, will only check databases, otherwise will
-# also check if the target file matches the source file if database check fails.
-# $1: source file (optional)
-# $2: target location
-transaction.backup_if_not_installed() {
-    if [[ $# -eq 1 ]]; then
-        tgt="$(realpath -ms "$1")"
-    else
-        src="$(realpath "$1")"
-        tgt="$(realpath -ms "$2")"
-    fi
-
-    # if target does not exist, nothing needs to be done
-    if [[ ! -e "$tgt" && ! -L "$tgt" ]]; then
-        return 0
-    fi
-
-    # utility function for backing up the target
-    backup_target() {
-        target="$1"
-        target_uid="$(stat -c %u "$target")"
-        if [[ "$target_uid" == "$(id -u root)" ]]; then
-            sudo mv "$target" "${target}.bdm_bak_$(date +%s)"
-        else
-            mv "$target" "${target}.bdm_bak_$(date +%s)"
-        fi
-    }
-
-    # Check if the target is recorded as installed in database
-    # shellcheck disable=SC2317
-    filter() {
-        local -n rec="$1"
-        [[ ${rec[target]} == "$tgt" ]]
-    }
-    transaction.db_filter_records "$new_db" filter_tgt new_records
-    transaction.db_filter_records "$old_db" filter_tgt old_records
-    if [[ -n "${old_records}" ]]; then
-        # As each target can only be installed once, we can safely assume
-        # that there is only one record if target is found in old_db
-        mapfile -t record_cmds <<<"$old_records"
-        eval "${record_cmds[0]}"
-
-        local old_id="${record[id]}"
-        local old_src="${record[source]}"
-        local old_hash="${record[hash]}"
-        local old_uid="${record[uid]}"
-
-        if [[ ("$old_hash" == "symlink" && "$tgt" -ef "$old_src") || (
-            "$old_hash" == "directory" && -d "$tgt") || (
-            "$old_hash" != "symlink" && "$old_hash" != "directory" &&
-            -f "$tgt" && "$(hash_file "$tgt")" == "$old_hash") ]]; then
-            # if correctly installed, do nothing.
-            return 0
-        else
-            # if modified externally, backup and remove record from old_db
-            backup_target "$tgt"
-            db.remove_record "$old_db" "$old_id"
-            return 0
-        fi
-    elif [[ -n "${new_records}" ]]; then
-        # If the tgt is just installed within the same transaction, do nothing
-        return 0
-    fi
-
-    # if not present in database, but src provided, check against src
-    if [[ -n "$src" ]]; then
-        if [[ (-L "$tgt" && "$tgt" -ef "$src") || (-f "$tgt" &&
-            $(hash_file "$tgt") == "$(hash_file "$src")") ]]; then
-            return 0
-        fi
-    fi
-
-    # if all check failed, just back it up
-    backup_target "$tgt"
 }
 
 ## Install-DB I/O functions ####################################################
