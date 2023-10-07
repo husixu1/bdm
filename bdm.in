@@ -97,7 +97,7 @@ bdm.__import_libraries() {
 bdm.__import_libraries
 
 # Don't remove runtime directory if in debug mode or generating coverage reports
-[[ "$__BDM_DEBUG" ]] || trap_add "rm -rf ${BDM_RUNTIME_DIR:?}" EXIT
+[[ "$__BDM_DEBUG" ]] || trap_add "rm -rf -- ${BDM_RUNTIME_DIR:?}" EXIT
 
 # Read Configs #################################################################
 ################################################################################
@@ -113,6 +113,7 @@ bdm.__export_constants() {
     # Result file to store rc processing
     export BDM_RC_RESULT="${BDM_RUNTIME_DIR}/__bdm_rc_result"
     : >"${BDM_RC_RESULT:?Failed to create "${BDM_RUNTIME_DIR}/__bdm_rc_result"}"
+    [[ "$__BDM_DEBUG" ]] || trap_add "rm -rf -- ${BDM_RC_RESULT:?}" EXIT
 
     BDM_CACHE_DIR="$HOME/.cache/bdm"
     mkdir -p "$BDM_CACHE_DIR" || {
@@ -120,7 +121,7 @@ bdm.__export_constants() {
         exit 1
     }
 
-    __bdm_storage_dir="$HOME/.local/share/bdm"
+    local __bdm_storage_dir="$HOME/.local/share/bdm"
 
     # For lib/transaction.sh to store dotfile installation information
     # In order to guarantee db integrity, this directory should not be configurable
@@ -136,8 +137,6 @@ bdm.__export_constants() {
         log.error "Cannot create $BDM_PERSIST_DIR"
         exit 1
     }
-
-    unset __bdm_storage_dir
 
     # Pin the dotfile dirs (repos) to be ~/.config/bdm/<repo-name>
     DOTFILE_ROOT="$LOCAL_CONFIG_DIR/bdm"
