@@ -74,21 +74,23 @@ bdm.__import_libraries() {
     local -A lmap=()
     while read -r line; do
         ((++lineno))
-        [[ ! $line =~ ^##___ARCHIVE__([[:alnum:]_]+_[SE])___##$ ]] ||
+        [[ ! $line =~ ^'##___ARCHIVE__'([[:alnum:]_]+_[SE])'___##'$ ]] ||
             lmap["${BASH_REMATCH[1]}"]="$lineno"
     done <"$cur_file"
 
     # extract and source library
     local lib=''
-    for lib in BPT UTILS DISTRO READ_INI DB TRANSACTION CACHE DEPS BOOTSTRAP; do
+    for lib in BPT UTILS DISTRO DB TRANSACTION CACHE DEPS BOOTSTRAP; do
         [[ -v lmap["${lib}_S"] && -v lmap["${lib}_E"] ]] || {
             echo "ARCHIVE $lib not found" >&2
             return 1
         }
-        # Extract library
-        tail -n "+$((${lmap["${lib}_S"]} + 1))" "$cur_file" |
-            head -n "$((${lmap["${lib}_E"]} - ${lmap["${lib}_S"]} - 1))" |
-            base64 -d >|"$BDM_LIBDIR/${lib,,}"
+        [[ -f "$BDM_LIBDIR/${lib,,}" ]] || {
+            # Extract library
+            tail -n "+$((${lmap["${lib}_S"]} + 1))" "$cur_file" |
+                head -n "$((${lmap["${lib}_E"]} - ${lmap["${lib}_S"]} - 1))" |
+                cut -c3- | base64 -d >|"$BDM_LIBDIR/${lib,,}"
+        }
         # Import library
         source "$BDM_LIBDIR/${lib,,}"
     done
