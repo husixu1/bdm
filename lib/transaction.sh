@@ -82,12 +82,15 @@ transaction.__prelude.start() {
         # shellcheck source=/dev/null
         source "${BDM_RC_RESULT}"
         for var in "${!CONF__@}"; do
-            [[ $var =~ ^CONF__${txn_name}__ ]] && {
+            [[ ! $var =~ ^CONF__${txn_name}__ ]] || {
                 cmd="$(declare -p "$var")"
                 echo "${var#"CONF__${txn_name}__"}=${cmd#*"$var"=}" >>"$package_vars_file"
             }
         done
-    ) || return 1
+    ) || {
+        transaction.__internal_error_parse_vars "$BDM_RC_RESULT"
+        return 1
+    }
 
     # Log metadata
     # shellcheck disable=SC2034
@@ -121,7 +124,9 @@ transaction.__prelude.commit() {
     shopt -s nullglob dotglob
     shopt -u failglob
     local -a files=("$BDM_RUNTIME_DIR/persist/$txn_name/"*)
-    [[ ${#files[@]} -eq 0 ]] || mv -t "$BDM_PERSIST_DIR/$txn_name" -- "${files[@]}"
+    [[ "${#files[@]}" -eq 0 ]] ||
+        mv -t "$BDM_PERSIST_DIR/$txn_name" -- "${files[@]}" ||
+        transaction.__error_cache_failed "${files[*]}"
     rm -rf "$BDM_RUNTIME_DIR/persist/$txn_name"
 
     # Commit the vars cache (overwrites placeholder in persist files)
@@ -129,7 +134,9 @@ transaction.__prelude.commit() {
     [[ ! -f "$package_vars_file" ]] || {
         transaction.db_get_meta_record "$new_db" record_cmd
         eval "$record_cmd"
-        mv -- "$package_vars_file" "$BDM_PERSIST_DIR/$txn_name/${record[vars_file_cache]}"
+        mv -- "$package_vars_file" \
+            "$BDM_PERSIST_DIR/$txn_name/${record[vars_file_cache]}" ||
+            transaction.__error_cache_failed "$package_vars_file"
     }
 
     db.save "$txn_db_file" "$new_db"
@@ -196,7 +203,8 @@ transaction.__prelude.rollback() {
 ## Private util functions ######################################################
 
 transaction.__internal_error_dup_record() { log.error "Internal Error: Duplicate db record for '$1'."; }
-transaction.__error_src_outside_dir() { log.error "'$1' is outside dotfile's directory."; }
+transaction.__internal_error_parse_vars() { log.error "Internal Error: Failed to parse vars file '$1'."; }
+transaction.__error_src_outside_dir() { log.error "'$1' is outside the dotfile's directory."; }
 transaction.__error_src_not_exist() { log.error "'$1' does not exist."; }
 transaction.__error_src_not_file() { log.error "'$1' is not a file."; }
 transaction.__error_unrecognized_type() { log.error "'$1' is neither a file nor a directory."; }
@@ -207,13 +215,15 @@ transaction.__error_tgt_not_managed() { log.error "Target '$1' is not managed by
 transaction.__error_remove_old_tgt() { log.error "Cannot remove old target '$1'."; }
 transaction.__error_backup_old_tgt() { log.error "Cannot backup old target '$1'."; }
 transaction.__error_not_dir() { log.error "'$1' is not a directory."; }
-transaction.__error_create_dir() { log.error "Failted to create directory '$1'."; }
-transaction.__error_create_temp_file() { log.error "Failted to create temporary file."; }
+transaction.__error_create_dir() { log.error "Cannot create directory '$1'."; }
+transaction.__error_create_temp_file() { log.error "Cannot create temporary file in '$1'."; }
 transaction.__error_installation_failed() { log.error "Failed to install '$1' --> '$2'"; }
 transaction.__error_render_template() { log.error "Failed to render template '$1'."; }
 transaction.__error_fingerprint_template() { log.error "Failed to fingerprint template '$1'."; }
 transaction.__error_set_owner() { log.error "Failed to set ownership of '$1' to '$2'."; }
 transaction.__error_set_perm() { log.error "Failed to set permission of '$1' to '$2'."; }
+transaction.__error_uid_not_found() { log.error "Cannot get uid of user '$1'."; }
+transaction.__error_gid_not_found() { log.error "Cannot get gid of group '$1'."; }
 transaction.__warn_missing() { log.warning "'$1' missing, reinstalling ..."; }
 transaction.__warn_already_installed() { log.warning "'$1' --> '$2' already installed, adding record ..."; }
 transaction.__warn_modified_externally() { log.warning "Target '$1' modified externally."; }
@@ -429,14 +439,14 @@ transaction.remove_managed_tgt_file() {
 
 # $1: tgt (to remove)
 transaction.remove_tgt_file() {
-    local tgt="$1"
+    local tgt="$1" ret=0
     # Remove old target (still managed by bdm)
     if [[ "$(stat -c %u "$tgt")" == "$(id -u)" ]]; then
-        rm -rf "${tgt:?}" && ret=$?
+        rm -rf "${tgt:?}" || ret=$?
         rmdir --ignore-fail-on-non-empty "$(dirname "$tgt")"
         return "$ret"
     else
-        sudo rm -rf "${tgt:?}" && ret=$?
+        sudo rm -rf "${tgt:?}" || ret=$?
         sudo rmdir --ignore-fail-on-non-empty "$(dirname "$tgt")"
         return "$ret"
     fi
@@ -461,11 +471,11 @@ transaction.backup_tgt_file() {
     local old_bks=("$tgt.bdm_bak."*)
     [[ "${#old_bks[@]}" -eq 0 ]] ||
         mapfile -t old_bks < <(printf '%s\n' "${old_bks[@]}" | sort -V)
-    local slot=$((${#old_bks[@]} + 1)) i=''
+    local slot="$((${#old_bks[@]} + 1))" i=''
     [[ "${#old_bks[@]}" -lt "$count" ]] || {
         local i=1
         for file in "${old_bks[@]}"; do
-            if [[ $i -le $((${#old_bks[@]} - count + 1)) ]]; then
+            if [[ $i -le "$((${#old_bks[@]} - count + 1))" ]]; then
                 local cmd='rm'
                 [[ "$(stat -c %u "$file")" == "$(id -u)" ]] || cmd='sudo rm'
                 $cmd -rf -- "${file:?}"
@@ -534,11 +544,8 @@ transaction.render_template() {
     local package_vars_file="${BDM_RUNTIME_DIR}/vars/$1"
     (
         source "$package_vars_file" || exit 1
-        bpt.main generate-eval "$2" >"$3"
-    ) || {
-        transaction.__error_render_template "$src"
-        return 1
-    }
+        bpt.main generate-eval "$2" >|"$3"
+    )
 }
 
 # $1: dotfile name
@@ -549,10 +556,7 @@ transaction.fingerprint_template() {
     fingerprint="$(
         source "$package_vars_file" || exit 1
         bpt.main fingerprint "$2"
-    )" || {
-        transaction.__error_fingerprint_template "$src"
-        return 1
-    }
+    )" || return 1
     local -n __res_ref="$3"
     __res_ref="$fingerprint"
 }
@@ -571,8 +575,8 @@ transaction.__prelude.install_link() {
     # For symlinks, we use absolute src path
     src="$(realpath -s "$2")"
     tgt="$(realpath -ms "$3")"
-    uid="$(id -u "$4")"
-    gid="$(id -g "$5")"
+    uid="$(id -u "$4")" || { transaction.__error_uid_not_found "$4" && return 1; }
+    gid="$(id -g "$5")" || { transaction.__error_gid_not_found "$5" && return 1; }
     conflict="$6"
 
     transaction.check_src_path "$2" || return 1
@@ -689,8 +693,8 @@ transaction.__prelude.install_copy() {
     local src tgt uid gid perm old_records new_records uuid src_type conflict
     src="$(realpath --relative-base=. "$2")"
     tgt="$(realpath -ms "$3")"
-    uid="$(id -u "$4")"
-    gid="$(id -g "$5")"
+    uid="$(id -u "$4")" || { transaction.__error_uid_not_found "$4" && return 1; }
+    gid="$(id -g "$5")" || { transaction.__error_gid_not_found "$5" && return 1; }
     perm="$6"
     conflict="$7"
 
@@ -822,8 +826,8 @@ transaction.__prelude.install_template() {
     local src tgt uid gid perm old_records new_records conflict
     src="$(realpath --relative-base=. "$2")"
     tgt="$(realpath -ms "$3")"
-    uid="$(id -u "$4")"
-    gid="$(id -g "$5")"
+    uid="$(id -u "$4")" || { transaction.__error_uid_not_found "$4" && return 1; }
+    gid="$(id -g "$5")" || { transaction.__error_gid_not_found "$5" && return 1; }
     perm="$6"
     conflict="$7"
 
@@ -867,12 +871,21 @@ transaction.__prelude.install_template() {
 
     # The goal of this block is to get a valid $rendered_file (for the new src)
     # for comparison, and try to avoid rendering/fingerprinting (since it's an expensive operation)
-    local fingerprint
-    transaction.fingerprint_template "$txn_name" "$src" fingerprint
+    local fingerprint=''
+    transaction.fingerprint_template "$txn_name" "$src" fingerprint || {
+        transaction.__error_fingerprint_template "$src"
+        return 1
+    }
     local rendered_file="$old_tgt_cache"
     [[ -n "$old_tgt_cache" && -f "$old_tgt_cache" && "$fingerprint" == "${record[fingerprint]}" ]] || {
-        rendered_file="$(mktemp -p "$BDM_RUNTIME_DIR")" || transaction.__error_create_temp_file
-        transaction.render_template "$txn_name" "$src" "$rendered_file"
+        rendered_file="$(mktemp -p "$BDM_RUNTIME_DIR")" || {
+            transaction.__error_create_temp_file "$BDM_RUNTIME_DIR"
+            return 1
+        }
+        transaction.render_template "$txn_name" "$src" "$rendered_file" || {
+            transaction.__error_render_template "$src"
+            return 1
+        }
         # shellcheck disable=SC2064 # Auto cleanup temporary file
         trap "rm -f '${rendered_file:?}'; trap - RETURN" RETURN
     }
@@ -1009,7 +1022,7 @@ transaction.__prelude.purge_leftovers() {
     local -a record_cmds=()
     local -A record=()
     transaction.db_non_meta_records "$old_db" record_cmds
-    [[ -n ${#record_cmds[@]} ]] || return 0
+    [[ -n "${#record_cmds[@]}" ]] || return 0
 
     for record_cmd in "${record_cmds[@]}"; do
         eval "$record_cmd"
@@ -1058,7 +1071,7 @@ transaction.db_add_meta_record() {
 transaction.db_get_meta_record() {
     local -n __db_ref="$1"
     local -n __res_ref="$2"
-    [[ ${#__db_ref[@]} -ge 0 ]] || return
+    [[ "${#__db_ref[@]}" -ge 0 ]] || return
     local -A record=()
     for record_cmd in "${__db_ref[@]}"; do
         [[ -n $record_cmd ]] || continue
@@ -1095,7 +1108,7 @@ transaction.db_filter_records() {
     local -n __db_ref="$1"
     local -n __res_ref="$3"
     __res_ref=()
-    [[ ${#__db_ref[@]} -ge 0 ]] || return
+    [[ "${#__db_ref[@]}" -ge 0 ]] || return
     local -A record=()
     for record_cmd in "${__db_ref[@]}"; do
         [[ -n $record_cmd ]] || continue
