@@ -1,107 +1,218 @@
 #!/bin/bash
-
+# shellcheck source=bpt.sh
 # shellcheck source=utils.sh
 # shellcheck source=distro.sh
-# shellcheck source=transaction.sh
 
-bootstrap.__check_install_instructions() {
-    local line
-    while read -r line; do
-        [[ $line =~ ^[[:space:]]+(L|C|T)" " ]] || {
-            log.error "Error parsing line '$line' in boostrap:install()"
-            return 1
-        }
-    done <<<"$(typeset -fp bootstrap.install | tail -n +3 | head -n -1)"
+# $1: Dotfile name
+# Generated file will be stored in "BDM_RUNTIME_DIR/vars/$1".
+# We assume BDM_RC_RESULT does not change during a bdm invokation,
+# thus repeated invokation is equivalent to the first invokation.
+bootstrap.generate_vars() {
+    local df_name="$1"
+    local vars_file="$BDM_RUNTIME_DIR/vars/$1"
+    [[ ! -f $vars_file ]] || return 0
+    mkdir -p "$(dirname "$vars_file")" || exit 1
+    (
+        set -eo pipefail
+        # shellcheck source=/dev/null
+        source "$BDM_RC_RESULT"
+        for var in "${!CONF__@}"; do
+            [[ ! $var =~ ^CONF__${df_name}__ ]] || {
+                cmd="$(declare -p "$var")"
+                echo "${var#"CONF__${df_name}__"}=${cmd#*"$var"=}" >>"$vars_file"
+            }
+        done
+    ) || {
+        log.error "Internal Error: Failed to parse vars file '$1'."
+        return 1
+    }
 }
 
-# Installation wrapper
-# shellcheck disable=SC2317
-# $1: package root directory
-bootstrap.__install() (
-    local package_root="$1"
-    # shellcheck disable=SC2030
-    export LOG_INDENT=4
+# $1: Dotfile name
+# $2: Command
+# $3: Result array name
+# shellcheck disable=SC2317 disable=SC2031
+bootstrap.__render_cmd() {
+    local df_name="$1" cmd="$2" res_name="$3"
 
-    # Override commands
-    L() { ! "${3:-true}" || transaction.install_link "$package_root" "$1" "$2" "${5:-$(whoami)}" "${6:-$(whoami)}"; }
-    C() { ! "${3:-true}" || transaction.install_copy "$package_root" "$1" "$2" "$5" "$6" "$4"; }
-    T() { ! "${3:-true}" || transaction.install_template "$package_root" "$1" "$2" "$5" "$6" "$4"; }
+    # Stop pathname expansion
+    local cur_opts=''
+    cur_opts="$(set +o)"
+    set +o noglob
+    trap 'eval "$cur_opts"; trap - RETURN' RETURN
 
-    # Change to the dir containing bootstrap.sh so that relative paths
-    # can be processed correctly.
-    pushd "$package_root" >/dev/null 2>&1 || {
-        log.error "Cannot cd into '$package_root'"
+    # Generate required variables and render each argument
+    bootstrap.generate_vars "$df_name" || return 1
+    cmd="$( # Call bpt
+        source "$BDM_RUNTIME_DIR/vars/$df_name" &>/dev/null
+        bpt.main generate-eval < <(printf %s "$cmd")
+    )" || {
+        log.error "Error parsing command '$cmd' in '$df_name/bootstrap.sh'"
         return 1
     }
-    {
-        transaction.start "$package_root"
 
-        # We cannot directly use the overriden the functions. We need to
-        # 1. read the lines with typeset -fp,
-        # 2. escape special characters such as `$` and `(`
-        # 3. then pass them to bpt,
-        # 4. then split with bash. Since the escape, we guarantee that there'll
-        #     be no bash substitution /evaluation in the splitting process
+    # Remove trailing ';'
+    cmd="${cmd%;}"
+    split_args "$cmd" "$res_name"
+}
 
-        # install, fail fast
-        # bootstrap.install
-        local line='' failed=false
-        while read -r line; do
-            [[ $line =~ ^[[:space:]]+(L|C|T)" " ]] || {
-                log.error "Error parsing line '$line' in boostrap:install()"
+# $1: Dotfile name
+# $2: Command
+# $3: Result array name
+# shellcheck disable=SC2317 disable=SC2031
+bootstrap.collect_cmd_vars() {
+    local df_name="$1" cmd="$2"
+    local -n __res_ref="$3"
+    __res_ref=()
+    bootstrap.generate_vars "$df_name" || return 1
+    local output=''
+    output="$( # Call bpt
+        source "$BDM_RUNTIME_DIR/vars/$df_name" &>/dev/null
+        bpt.main collect-vars < <(printf %s "$cmd")
+        __ret=$? && echo / && exit "$__ret"
+    )" || {
+        log.error "Error collecting vars from '$cmd' in '$df_name/bootstrap.sh'"
+        return 1
+    }
+    mapfile -t __res_ref < <(printf %s "${output%/}")
+}
+
+# $1: Dotfile name
+# $2: Command. i.e. (L|C|T) src=... dst=... ...
+# $3: Process function name. Args will be passed as :
+#   <fn> "$cmd" "$src" "$tgt" "$uid" "$gid" "$perm" "$bak"
+bootstrap.parse_install() {
+    local df_name="$1" full_cmd="$2" process_fn="$3"
+    [[ ! $full_cmd =~ ^:\;?$ ]] || return 0
+
+    # Render command and check validity
+    local -a cmd_args=()
+    bootstrap.__render_cmd "$df_name" "$full_cmd" cmd_args || return 1
+    local cmd="${cmd_args[0]}" src='' tgt='' uid='' gid='' perm='' bak='' cond=''
+    [[ $cmd =~ ^(L|C|T)$ ]] || {
+        log.error "Unknown command '$cmd' in '$full_cmd' in dotfile.install()"
+        return 1
+    }
+
+    for arg in "${cmd_args[@]:1}"; do
+        case "$arg" in
+        'src='*) src="${arg#src=}" ;;
+        'tgt='*) tgt="${arg#tgt=}" ;;
+        'uid='*) uid="${arg#uid=}" ;;
+        'gid='*) gid="${arg#gid=}" ;;
+        'perm='*) perm="${arg#perm=}" ;;
+        'bak='*) bak="${arg#bak=}" ;;
+        'cond='*) cond="${arg#cond=}" && cond="${cond:-false}" ;;
+        *)
+            log.error "In: \`$full_cmd\`:"
+            log.error "Unrecognized argument: '$arg'."
+            return 1
+            ;;
+        esac
+    done
+
+    [[ -n "$src" ]] || {
+        log.error "In: \`$full_cmd\`:"
+        log.error "Source not specified."
+        return 1
+    }
+    [[ -n "$tgt" ]] || {
+        log.error "In: \`$full_cmd\`:"
+        log.error "Target not specified."
+        return 1
+    }
+    [[ "$cmd" != L || -z "$perm" ]] || {
+        log.error "In: \`$full_cmd\`:"
+        log.error "Link doesn't accept permission."
+        return 1
+    }
+
+    uid="${uid:-$(id -u)}"
+    gid="${gid:-$(id -g)}"
+    bak="${bak:-0}"
+    cond="${cond:-true}"
+
+    # Determine install condition
+    # (anything except true|yes|<non-0 integer> is taken as true)
+    [[ "${cond,,}" == true || "${cond,,}" == yes || "$cond" -ne 0 ]] || return 0
+    "$process_fn" "$cmd" "$src" "$tgt" "$uid" "$gid" "$perm" "$bak"
+}
+
+# $1: Dotfile name
+# $2: Command. i.e. T ...
+# $3: Process function name. Args will be passed as :
+#   <fn> "$cmd" "$tag1" "$tag2" ...
+bootstrap.parse_tag() {
+    local df_name="$1" full_cmd="$2" process_fn="$3"
+    [[ ! $full_cmd =~ ^:\;?$ ]] || return 0
+
+    # Render command and check validity
+    local -a cmd_args=()
+    bootstrap.__render_cmd "$df_name" "$full_cmd" cmd_args || return 1
+    local cmd="${cmd_args[0]}"
+    [[ $cmd == T ]] || {
+        log.error "Unknown command '$cmd' in '$full_cmd' in dotfile.tags()"
+        return 1
+    }
+
+    "$process_fn" "${cmd_args[@]}"
+}
+
+# $1: Dotfile name
+# $2: Command. i.e. (D|E|F|N|V) check=... ...
+# $3: Process function name. Args will be passed as :
+#   <fn> "$cmd" "$check" "$method" "$install"
+bootstrap.parse_dep() {
+    local df_name="$1" full_cmd="$2" process_fn="$3"
+    [[ ! $full_cmd =~ ^:\;?$ ]] || return 0
+
+    # Render command and check validity
+    local -a cmd_args=()
+    bootstrap.__render_cmd "$df_name" "$full_cmd" cmd_args || return 1
+    local cmd="${cmd_args[0]}" check='' method='' install='' cond=''
+    [[ $cmd =~ ^(D|E|F|N|V)$ ]] || {
+        log.error "Unknown command '$cmd' in '$full_cmd' in dotfile.deps()"
+        return 1
+    }
+
+    for arg in "${cmd_args[@]:1}"; do
+        case "$arg" in
+        'check='*) check="${arg#check=}" ;;
+        'method='*) method="${arg#method=}" ;;
+        'install='*) install="${arg#install=}" ;;
+        'cond='*) cond="${arg#cond=}" && cond="${cond:-false}" ;;
+        *)
+            [[ -z "$check" ]] || {
+                log.error "In: \`$full_cmd\`:"
+                log.error "Unrecognized argument: '$arg'."
                 return 1
             }
+            check="$arg"
+            ;;
+        esac
+    done
 
-            # Escape $ and ` in $line to avoid replacement/subshell execution
-            # see https://superuser.com/questions/1066455
-            line="${line//'$'/\{\{quote:"\$"\}\'}"
-            line="${line//'`'/\{\{quote:"\`"\}\'}"
-
-            # Split string into array
-            local -a arr=()
-            local -a "arr=($(bpt.main ge <<<"$line"))"
-
-            # Execute command
-            "${arr[@]}" || { failed=true && break; }
-        done <<<"$(typeset -fp bootstrap.install | tail -n +3 | head -n -1)"
-
-        if $failed; then
-            log.info "Rolling back ... "
-            transaction.rollback "$package_root" || {
-                log.error "Rollback failed, '$package_root' might be left in an unclean state"
-                return 1
-            }
-        else
-            # Purge old db and commit it installation is successful
-            transaction.purge_leftovers "$package_root"
-            transaction.commit "$package_root"
-        fi
-    }
-    popd >/dev/null 2>&1 || {
-        log.error "Cannot exit from '$package_root'"
+    [[ $check ]] || {
+        log.error "In: \`$full_cmd\`:"
+        log.error "Arg 'check' cannot be empty."
         return 1
     }
-    unset LOG_INDENT
-)
+    [[ $cmd != D ]] || {
+        method=''
+        install=''
+    }
+    [[ $cmd == D ]] || {
+        method="${method:-sys}"
+        install=${install:-"$check"}
+        [[ "$method" =~ ^(sys|aur|user|func)$ ]] || {
+            log.error "Unrecognized method '$method' in ${cmd_args[*]}."
+            return 1
+        }
+    }
+    cond="${cond:-true}"
 
-# $1: package root directory
-bootstrap.__uninstall() (
-    local package_root="$1"
-    # shellcheck disable=SC2031
-    export LOG_INDENT=4
-
-    pushd "$package_root" >/dev/null 2>&1 || {
-        log.error "Cannot cd into '$package_root'"
-        return 1
-    }
-    {
-        transaction.start "$package_root"
-        transaction.purge_leftovers "$package_root"
-        transaction.commit "$package_root"
-    }
-    popd >/dev/null 2>&1 || {
-        log.error "Cannot exit from '$package_root'"
-        return 1
-    }
-    unset LOG_INDENT
-)
+    # Determine install condition
+    # (anything except true|yes|<non-0 integer> is taken as true)
+    [[ "${cond,,}" == true || "${cond,,}" == yes || "$cond" -ne 0 ]] || return 0
+    "$process_fn" "$cmd" "$check" "$method" "$install"
+}

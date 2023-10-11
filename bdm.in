@@ -80,7 +80,7 @@ bdm.__import_libraries() {
 
     # extract and source library
     local lib=''
-    for lib in BPT UTILS DISTRO DB TRANSACTION CACHE DEPS BOOTSTRAP; do
+    for lib in BPT UTILS DISTRO DB BOOTSTRAP CACHE TRANSACTION DEPS DOTFILE; do
         [[ -v lmap["${lib}_S"] && -v lmap["${lib}_E"] ]] || {
             echo "ARCHIVE $lib not found" >&2
             return 1
@@ -101,10 +101,10 @@ bdm.__import_libraries
 # Don't remove runtime directory if in debug mode or generating coverage reports
 [[ "$__BDM_DEBUG" ]] || trap_add "rm -rf -- ${BDM_RUNTIME_DIR:?}" EXIT
 
-# Read Configs #################################################################
+# Setup Environments ###########################################################
 ################################################################################
 bdm.__export_constants() {
-    readonly bdm_rc_paths=(
+    bdm_rc_paths=(
         "$HOME/.bdmrc"
         "$HOME/.bdm/.bdmrc"
         "$LOCAL_CONFIG_DIR/bdmrc"
@@ -141,13 +141,18 @@ bdm.__export_constants() {
     }
 
     # Pin the dotfile dirs (repos) to be ~/.config/bdm/<repo-name>
-    DOTFILE_ROOT="$LOCAL_CONFIG_DIR/bdm"
-    mkdir -p "$DOTFILE_ROOT"
+    BDM_DOTFILE_ROOT="$LOCAL_CONFIG_DIR/bdm"
+    mkdir -p "$BDM_DOTFILE_ROOT"
 
-    declare -a dotfile_dirs
-    while read -r dir; do
-        [[ -d "$dir" ]] && dotfile_dirs+=("$dir")
-    done <<<"$(ls "${DOTFILE_ROOT}")"
+    trap "$(shopt -p nullglob dotglob failglob); trap - RETURN" RETURN
+    shopt -s nullglob dotglob
+    shopt -u failglob
+    local -a dotfile_dirs=("$BDM_DOTFILE_ROOT"/*)
+
+    declare -ga BDM_DOTFILE_DIRS=()
+    for dir in "${dotfile_dirs[@]}"; do
+        [[ -d "$dir" ]] && BDM_DOTFILE_DIRS+=("$(basename "$dir")")
+    done
 
     # Termux Support ###########################################################
     # Fake a `sudo' command, since termux does not have a sudo command
@@ -160,7 +165,7 @@ bdm.__export_constants() {
     }
 
     # FUNCTIONS ################################################################
-    readonly _OPTION_PATTERN='^--?[[:alnum:]][[:alnum:]-]*$'
+    _OPTION_PATTERN='^--?[[:alnum:]][[:alnum:]-]*$'
 }
 
 bdm.__export_constants
@@ -223,12 +228,6 @@ bdm.main() {
                 ;;
             "-r" | "--root-mode")
                 install_options[usermode]=false
-                ;;
-                # BDM refresh sudo periodically in the background,
-                # this option turns this behavior off. It's currently only used
-                # for testing (to workaround SimonKagstrom/kcov/issues/325).
-            "-dhs" | "--dont-hold-sudo")
-                install_options[holdsudo]=false
                 ;;
             *)
                 log.error "Option $1 unrecognized"
@@ -370,12 +369,12 @@ bdm.main() {
 # 'bdm.' namesapce avoids function name overwrites
 bdm.install() {
     # Preparation install ######################################################
-    # require root if not in usermode
+    # Require root if not in usermode
     if ${install_options[holdsudo]}; then
         ${install_options[usermode]} || require_and_hold_root_access || return 1
     fi
 
-    # dotfiles to install
+    # Filter a list of valid dotfiles
     local -a dotfiles=()
 
     # filter a list of valid dotfiles
@@ -416,7 +415,7 @@ bdm.install() {
             local -a missing_deps=()
             local missing_deps_list
             missing_deps_list="$(check_depends "$dotfile")" || {
-                log.error "Unable to meet dependency(s), aborting... "
+                log.error "Unable to meet dependency requirements, aborting... "
                 return 1
             }
             [[ -n $missing_deps_list ]] &&
@@ -426,7 +425,7 @@ bdm.install() {
         # 2. install misisng dependencies
         if [[ ${#missing_deps[@]} -gt 0 ]]; then
             if [[ ${install_options[depends]} == 'check' ]]; then
-                log.error "dependency missing."
+                log.error "Dependency missing."
                 return 1
             elif [[ ${install_options[depends]} == 'install' ]]; then
                 # Don't use `install_depends ... || return $?' here, otherwise
@@ -442,38 +441,24 @@ bdm.install() {
             bootstrap_path="$(find_bootstrap_sh "$dotfile")" || return $?
             # shellcheck source=/dev/null
             source "$bootstrap_path" >/dev/null
-            bootstrap.__install "$(dirname "$bootstrap_path")"
+            dotfile.__install "$(dirname "$bootstrap_path")"
         )
         [[ $? == 0 ]] || {
             log.warning "Failed installing $dotfile"
             return 1
         }
 
-        # 4. evaluate post-install function
-        local evaluate_func
-        evaluate_func="$(
+        # 4. execute post-install function
+        (
             set -eo pipefail
-            export LOG_INDENT=4
-            bootstrap_path="$(find_bootstrap_sh "$dotfile")" || return 1
+            bootstrap_path="$(find_bootstrap_sh "$dotfile")" || return $?
             source "$bootstrap_path" >/dev/null
+            [[ $(type -t "dotfile.post_install") != "function" ]] || dotfile.post_install
+        ) || {
+            log.warning "Failed to execute dotfile.post_install of $dotfile"
+            return 1
+        }
 
-            if [[ $(type -t "bootstrap.evaluate") == "function" ]]; then
-                declare -pf bootstrap.evaluate
-            fi
-        )"
-
-        if [[ -n ${evaluate_func} ]]; then
-            log.info "Executing bootstrap.evaluate function of $dotfile"
-            eval "${evaluate_func}"
-
-            bootstrap.evaluate || {
-                log.error "$dotfile: Failed executing the bootstrap.evaluate function. " \
-                    "Aborting to avoid subsequent failures..."
-                return 1
-            }
-
-            unset bootstrap.evaluate
-        fi
     done
 
     for dotfile in "${dotfiles[@]}"; do
@@ -481,22 +466,16 @@ bdm.install() {
             set -eo pipefail
             bootstrap_path="$(find_bootstrap_sh "$dotfile")" || return $?
             source "$bootstrap_path" >/dev/null
-
-            if [[ $(type -t "bootstrap.post_install") == "function" ]]; then
-                bootstrap.post_install
-            else
-                exit 0
-            fi
-        )
-        [[ $? == 0 ]] || {
-            log.warning "Failed to execute bootstrap.post_install of $dotfile"
+            [[ $(type -t "dotfile.post_install_all") != "function" ]] || dotfile.post_install_all
+        ) || {
+            log.warning "Failed to execute dotfile.post_install_all of $dotfile"
             return 1
         }
     done
 }
 
 bdm.remove() {
-    # dotfiles to uninstall
+    # Filter a list of valid dotfiles to uninstall
     local -a dotfiles=()
 
     # filter a list of valid dotfiles
@@ -515,7 +494,7 @@ bdm.remove() {
             bootstrap_path="$(find_bootstrap_sh "$dotfile")" || return $?
             # shellcheck source=/dev/null
             source "$bootstrap_path" >/dev/null
-            bootstrap.__uninstall >/dev/null
+            dotfile.__uninstall >/dev/null
         )
         [[ $? == 0 ]] || {
             log.warning "Failed uninstalling $dotfile"
@@ -777,13 +756,13 @@ bdm.new() {
     fi
 
     log.info "Creating package '$1'"
-    install_dir="${dotfile_dirs[0]}"
-    if [[ ${#dotfile_dirs[@]} -eq 0 ]]; then
-        log.error "'dotfile_dirs' not specified in config file."
-    elif [[ ${#dotfile_dirs[@]} -ge 1 ]]; then
+    install_dir="${BDM_DOTFILE_DIRS[0]}"
+    if [[ ${#BDM_DOTFILE_DIRS[@]} -eq 0 ]]; then
+        log.error "No dotfile directory found. Please create one manually."
+    elif [[ ${#BDM_DOTFILE_DIRS[@]} -ge 1 ]]; then
         if [[ -n "${new_options[target_dir]}" ]]; then
             # test if the specified dir is one of the configured dirs ...
-            for dir in "${dotfile_dirs[@]}"; do
+            for dir in "${BDM_DOTFILE_DIRS[@]}"; do
                 local dir_found=false
                 if [[ "$dir" -ef "${new_options[target_dir]}" ]]; then
                     dir_found=true
@@ -794,24 +773,24 @@ bdm.new() {
             if ! $dir_found; then
                 log.error "'${new_options[target_dir]}' invalid. " \
                     "Please specify one of the following directory:"
-                for dir in "${dotfile_dirs[@]}"; do echo "  $dir"; done
+                for dir in "${BDM_DOTFILE_DIRS[@]}"; do echo "  $dir"; done
                 return 1
             fi
         else
             # if target dir not specified, ask interactively
             log.info "Select one of the following directories to put the new dotfile package:"
-            for i in $(seq "${#dotfile_dirs[@]}"); do
-                echo "$i: ${dotfile_dirs[$((i - 1))]}"
+            for i in $(seq "${#BDM_DOTFILE_DIRS[@]}"); do
+                echo "$i: ${BDM_DOTFILE_DIRS[$((i - 1))]}"
             done
             while true; do
-                echo -n "Please specify a number [1-${#dotfile_dirs[@]}], (default 1, 'q' to quit): "
+                echo -n "Please specify a number [1-${#BDM_DOTFILE_DIRS[@]}], (default 1, 'q' to quit): "
                 read -r ans
                 if [[ -z $ans ]]; then
                     break
                 elif [[ $ans == 'q' ]]; then
                     return 0
-                elif [[ -n ${dotfile_dirs["$((ans - 1))"]} ]]; then
-                    install_dir=${dotfile_dirs["$((ans - 1))"]}
+                elif [[ -n ${BDM_DOTFILE_DIRS["$((ans - 1))"]} ]]; then
+                    install_dir=${BDM_DOTFILE_DIRS["$((ans - 1))"]}
                     break
                 else
                     log.warning "Please sepcify a valid number."

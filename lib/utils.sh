@@ -6,6 +6,37 @@ declare __DEFINED_UTILS_SH=1
 ################################################################################
 
 
+# Split args by spaces. Quoted args are not split. Quotes are consumed.
+# From: https://stackoverflow.com/a/12823008
+# $1: String to split
+# $2: Result array name
+# shellcheck disable=SC2015
+split_args() {
+    local string="$1"
+    local -n __res_ref="$2" && __res_ref=()
+    local str='' q='' c='' # str: current string, q: quote char, c: current char
+    for ((i = 0; i < ${#string}; ++i)); do
+        c="${string:i:1}"
+        case "$q" in
+        '') case "$c" in
+            "'" | '"') q="$c" && c='' ;;
+            ' ') c='' && [[ -z "$str" ]] || { __res_ref+=("$str") && str=''; } ;;
+            esac ;;
+        *) case "$c" in
+            \\) [[ ${string:i+1:1} != "$q" ]] || { ((++i)) && c="$q"; } ;;
+            "$q") q='' && c='' ;;
+            esac ;;
+        esac
+        str+="$c"
+    done
+    [[ -z $str ]] || __res_ref+=("$str")
+    [[ -z $q ]] || { log.error "Error parsing '$str'." && return 1; }
+}
+
+get_ctime_ms() {
+    printf '%s' "$(date -d "$(stat -c %z "$1")" +%s.%09N)"
+}
+
 # $1: path to the file
 # print: file hash
 hash_file() {
@@ -71,9 +102,10 @@ gen_uuid() {
 # print: absolute path to the dotfile dir
 # return: 1 if not found
 find_dotfile_dir() {
-    for dir in "${dotfile_dirs[@]}"; do
-        if [[ -d "$dir/$1" && -f "$dir/$1/bootstrap.sh" ]]; then
-            echo "$dir/$1"
+    for dir in "${BDM_DOTFILE_DIRS[@]}"; do
+        if [[ -d "$BDM_DOTFILE_ROOT/$dir/$1" &&
+            -f "$BDM_DOTFILE_ROOT/$dir/$1/bootstrap.sh" ]]; then
+            echo "$BDM_DOTFILE_ROOT/$dir/$1"
             return 0
         fi
     done

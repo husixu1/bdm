@@ -1,5 +1,6 @@
 #!/bin/bash
 # shellcheck disable=SC1091
+# shellcheck source=bootstrap.sh
 # shellcheck source=utils.sh
 # shellcheck source=bpt.sh
 # shellcheck source=db.sh
@@ -75,22 +76,7 @@ transaction.__prelude.start() {
     # Parse variables for this package and store into runtime directory
     # (keep old vars cache intact so that it can be compared during transaction)
     mkdir -p "$BDM_RUNTIME_DIR/vars"
-    local package_vars_file="$BDM_RUNTIME_DIR/vars/$txn_name"
-    : >|"$package_vars_file"
-    (
-        set -eo pipefail
-        # shellcheck source=/dev/null
-        source "${BDM_RC_RESULT}"
-        for var in "${!CONF__@}"; do
-            [[ ! $var =~ ^CONF__${txn_name}__ ]] || {
-                cmd="$(declare -p "$var")"
-                echo "${var#"CONF__${txn_name}__"}=${cmd#*"$var"=}" >>"$package_vars_file"
-            }
-        done
-    ) || {
-        transaction.__internal_error_parse_vars "$BDM_RC_RESULT"
-        return 1
-    }
+    bootstrap.generate_vars "$txn_name" || return 1
 
     # Log metadata
     # shellcheck disable=SC2034
@@ -203,7 +189,6 @@ transaction.__prelude.rollback() {
 ## Private util functions ######################################################
 
 transaction.__internal_error_dup_record() { log.error "Internal Error: Duplicate db record for '$1'."; }
-transaction.__internal_error_parse_vars() { log.error "Internal Error: Failed to parse vars file '$1'."; }
 transaction.__error_src_outside_dir() { log.error "'$1' is outside the dotfile's directory."; }
 transaction.__error_src_not_exist() { log.error "'$1' does not exist."; }
 transaction.__error_src_not_file() { log.error "'$1' is not a file."; }
