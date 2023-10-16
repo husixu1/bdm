@@ -846,7 +846,6 @@ bdm.__read_rc_file() {
 source "$f" || exit 1
 for var in "\${!CONF__@}"; do declare -p "\${var}" >> "$result_file"; done
 EOF
-            break
         }
     done
 
