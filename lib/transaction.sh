@@ -213,12 +213,34 @@ transaction.__warn_missing() { log.warning "'$1' missing, reinstalling ..."; }
 transaction.__warn_already_installed() { log.warning "'$1' --> '$2' already installed, adding record ..."; }
 transaction.__warn_modified_externally() { log.warning "Target '$1' modified externally."; }
 transaction.__warn_not_recorded() { log.warning "'$1' is not recorded, Removing anyway ..."; }
+transaction.__warn_filter_applied_on_dir() { log.warning "Filter ($1) cannot be applied on directory ($2)."; }
 
 ## Cache/utility functions #####################################################
+
+# $1: file 1
+# $2: file 2
+# $3: (optional) filter
+transaction.__filter_compare() {
+    local filter="${3:-cat}" hash_1='' hash_2=''
+    hash_1="$(hash_file <(
+        output="$(eval "$filter" <"$1")" || {
+            log.error "Filter '$filter' on '$1' failed, using 'cat' instead"
+            cat "$1" && exit
+        } && printf '%s' "$output"
+    ))"
+    hash_2="$(hash_file <(
+        output="$(eval "$filter" <"$2")" || {
+            log.error "Filter '$filter' on '$2' failed, using 'cat' instead"
+            cat "$2" && exit
+        } && printf '%s' "$output"
+    ))"
+    [[ "$hash_1" == "$hash_2" ]]
+}
 
 # $1: dotfile name
 # $2: orig file
 # $3: cache uuid
+# $4: (optional) filter command
 transaction.check_cache() {
     # src and cache must exist
     [[ -e "$2" && -e "$BDM_PERSIST_DIR/$1/$3" ]] || return 1
@@ -230,10 +252,11 @@ transaction.check_cache() {
     # test whether src and cache are the same
     if [[ -f "$2" ]]; then
         # Compare files
-        [[ $(hash_file "$2") == $(hash_file "$BDM_PERSIST_DIR/$1/$3") ]]
+        transaction.__filter_compare "$2" "$BDM_PERSIST_DIR/$1/$3" "$4"
         return $?
     elif [[ -d "$2" ]]; then
         # Compare directories
+        [[ ! "$4" ]] || transaction.__warn_filter_applied_on_dir "$4" "$2"
         compare_directories "$2" "$BDM_PERSIST_DIR/$1/$3" || return 1
     else
         # block/character devices are not supported
@@ -308,11 +331,14 @@ transaction.link_correctly_installed() {
 
 # $1: src
 # $2: tgt
+# $3: (optional) filter
 transaction.copy_correctly_installed() {
     [[ (-f "$1" && -f "$2") || (-d "$1" && -d "$2") ]] && {
-        [[ -f "$2" && $(hash_file "$2") == $(hash_file "$1") ]] || {
-            [[ -d "$2" ]] && compare_directories "$1" "$2"
+        [[ -d "$2" ]] || {
+            transaction.__filter_compare "$2" "$1" "$3"
+            return $?
         }
+        compare_directories "$1" "$2"
     }
 }
 
@@ -394,9 +420,11 @@ transaction.make_copy() {
 
 # $1: rendered_file
 # $2: tgt
+# $3: (optional) filter
 transaction.template_correctly_installed() {
-    # If this check fails (due to cache missing or whatever), we then render the src and compare it with tgt
-    [[ -f "$1" && -f "$2" && $(hash_file "$1") == $(hash_file "$2") ]]
+    # If this check fails (due to cache missing or whatever),
+    # we then render the src and compare it with tgt
+    [[ -f "$1" && -f "$2" ]] && transaction.__filter_compare "$1" "$2" "$3"
 }
 
 # $1: dotfile name
@@ -404,8 +432,10 @@ transaction.template_correctly_installed() {
 # $3: old_type
 # $4: old_src (for symlinks)
 # $5: old_tgt_cache
+# $6: (optional) filter command
 transaction.remove_managed_tgt_file() {
     local txn_name="$1" tgt="$2" old_type="$3" old_src="$4" old_tgt_cache="$5"
+    local filter="$6"
 
     # If already removed externally, just return
     [[ -e "$tgt" ]] || return 0
@@ -414,7 +444,7 @@ transaction.remove_managed_tgt_file() {
     [[ (-L "$tgt" && "$old_type" == link && "$old_src" == "$(realpath -m "$tgt")") ]] ||
         { [[ (-f "$tgt" && ("$old_type" == file || "$old_type" == template)) ||
             (-d "$tgt" && "$old_type" == dir) ]] &&
-            transaction.check_cache "$txn_name" "$tgt" "$old_tgt_cache"; } || {
+            transaction.check_cache "$txn_name" "$tgt" "$old_tgt_cache" "$filter"; } || {
         transaction.__warn_modified_externally "$tgt"
         return 1
     }
@@ -508,15 +538,16 @@ transaction.remove_or_backup_tgt_file() {
 # $4: old_src (for symlinks)
 # $5: old_tgt_cache
 # $6: conflict policy (-N: force, 0: fail, +N: keep N backups)
+# $7: (optional) filter
 transaction.remove_or_backup_managed_tgt_file() {
     local txn_name="$1" tgt="$2" old_type="$3" old_src="$4" old_tgt_cache="$5"
-    local conflict="${6:-0}"
+    local conflict="${6:-0}" filter="$7"
     [[ $conflict -eq 0 ]] || {
         transaction.remove_or_backup_tgt_file "$tgt" "$conflict"
         return $?
     }
     transaction.remove_managed_tgt_file "$txn_name" \
-        "$tgt" "$old_type" "$old_src" "$old_tgt_cache" || {
+        "$tgt" "$old_type" "$old_src" "$old_tgt_cache" "$filter" || {
         transaction.__error_remove_old_tgt "$tgt"
         return 1
     }
@@ -563,6 +594,7 @@ transaction.__prelude.install_link() {
     uid="$(id -u "$4")" || { transaction.__error_uid_not_found "$4" && return 1; }
     gid="$(id -g "$5")" || { transaction.__error_gid_not_found "$5" && return 1; }
     conflict="$6"
+    filter="$7"
 
     transaction.check_src_path "$2" || return 1
 
@@ -600,7 +632,7 @@ transaction.__prelude.install_link() {
             local delete=''
             # If src != cache, update cache
             uuid="$old_src_cache"
-            transaction.check_cache "$txn_name" "$src" "$old_src_cache" || {
+            transaction.check_cache "$txn_name" "$src" "$old_src_cache" "$filter" || {
                 uuid="$(transaction.add_cache "$txn_name" "$src")" || {
                     transaction.__error_cache_failed "$src"
                     return 1
@@ -610,7 +642,7 @@ transaction.__prelude.install_link() {
 
             # If tgt != cache, delete old tgt cache
             # No need to add new one since src cache == tgt cache
-            transaction.check_cache "$txn_name" "$tgt" "$old_tgt_cache" || delete+='.tgt.'
+            transaction.check_cache "$txn_name" "$tgt" "$old_tgt_cache" "$filter" || delete+='.tgt.'
 
             # Update new record, reuse old record data. We cannot directly
             # modify old record since it can be a record of different type.
@@ -618,6 +650,7 @@ transaction.__prelude.install_link() {
                 [id]='' [type]="link" [source]="$src" [target]="$tgt"
                 [uid]="${record[uid]}" [gid]="${record[gid]}"
                 [src_cache]="$uuid" [tgt_cache]="$uuid" [permission]=""
+                [filter]="${record[filter]}"
             )
 
             transaction.db_add_record "$new_db" new_record
@@ -627,7 +660,8 @@ transaction.__prelude.install_link() {
 
         # Cleanup old record remnants (remove both the link and cache)
         transaction.remove_or_backup_managed_tgt_file "$txn_name" "$tgt" \
-            "$old_type" "$old_src" "$old_tgt_cache" "$conflict" || return $?
+            "$old_type" "$old_src" "$old_tgt_cache" "$conflict" "$filter" ||
+            return $?
         transaction.db_mark_record "$old_db" "$old_id" del='.rec..src..tgt.'
     }
 
@@ -661,6 +695,7 @@ transaction.__prelude.install_link() {
         [id]="" [type]="link" [source]="$src" [target]="$tgt"
         [uid]="$uid" [gid]="$gid"
         [src_cache]="$uuid" [tgt_cache]="$uuid" [permission]=""
+        [filter]="$filter"
     )
     transaction.db_add_record "$new_db" record
     log.info "Link $src --> $tgt ... OK"
@@ -673,6 +708,7 @@ transaction.__prelude.install_link() {
 # $5: gid
 # $6: permission
 # $7 (optional): conflict policy
+# $8 (optional): filter
 # shellcheck disable=SC2034
 transaction.__prelude.install_copy() {
     local src tgt uid gid perm old_records new_records uuid src_type conflict
@@ -682,6 +718,7 @@ transaction.__prelude.install_copy() {
     gid="$(id -g "$5")" || { transaction.__error_gid_not_found "$5" && return 1; }
     perm="$6"
     conflict="$7"
+    filter="$8"
 
     transaction.check_src_path "$src" || return 1
     # Decide type and default permission
@@ -726,11 +763,11 @@ transaction.__prelude.install_copy() {
 
         # If old record is correctly installed, simply move the records
         # if transaction.check_link "$src" "$old_src_cache" "$tgt"; then
-        ! transaction.copy_correctly_installed "$src" "$tgt" || {
+        ! transaction.copy_correctly_installed "$src" "$tgt" "$filter" || {
             # If src != cache, update cache
             uuid="$old_src_cache"
             delete=''
-            transaction.check_cache "$txn_name" "$src" "$old_src_cache" || {
+            transaction.check_cache "$txn_name" "$src" "$old_src_cache" "$filter" || {
                 uuid="$(transaction.add_cache "$txn_name" "$src")" || {
                     transaction.__error_cache_failed "$src"
                     return 1
@@ -740,7 +777,7 @@ transaction.__prelude.install_copy() {
 
             # If tgt != cache, delete old tgt cache
             # No need to add new one since src cache == tgt cache
-            transaction.check_cache "$txn_name" "$tgt" "$old_tgt_cache" || delete+='.tgt.'
+            transaction.check_cache "$txn_name" "$tgt" "$old_tgt_cache" "$filter" || delete+='.tgt.'
 
             # Update tgt permission
             transaction.set_permission "$tgt" "$perm"
@@ -750,7 +787,7 @@ transaction.__prelude.install_copy() {
                 [id]='' [type]="$src_type" [source]="$src" [target]="$tgt"
                 [uid]="${record[uid]}" [gid]="${record[gid]}"
                 [src_cache]="$uuid" [tgt_cache]="$uuid"
-                [permission]="$perm"
+                [permission]="$perm" [filter]="${record[filter]}"
             )
             transaction.db_add_record "$new_db" new_record
             # Remove only the record later, don't touch the cache
@@ -760,12 +797,13 @@ transaction.__prelude.install_copy() {
 
         # Cleanup old record remnants (remove both the link and cache)
         transaction.remove_or_backup_managed_tgt_file "$txn_name" "$tgt" \
-            "$old_type" "$old_src" "$old_tgt_cache" "$conflict" || return $?
+            "$old_type" "$old_src" "$old_tgt_cache" "$conflict" "$filter" ||
+            return $?
         transaction.db_mark_record "$old_db" "$old_id" del='.rec..src..tgt.'
     }
 
     # Test whether correctly installed. If not, make it uninstalled.
-    [[ ! -e "$tgt" ]] || transaction.copy_correctly_installed "$src" "$tgt" || {
+    [[ ! -e "$tgt" ]] || transaction.copy_correctly_installed "$src" "$tgt" "$filter" || {
         [[ "$conflict" -ne 0 ]] || {
             transaction.__error_tgt_not_managed "$tgt"
             return 1
@@ -795,6 +833,7 @@ transaction.__prelude.install_copy() {
         [id]="" [type]="$src_type" [source]="$src" [target]="$tgt"
         [uid]="$uid" [gid]="$gid"
         [src_cache]="$uuid" [tgt_cache]="$uuid" [permission]="$perm"
+        [filter]="$filter"
     )
     transaction.db_add_record "$new_db" record
     log.info "Copy $src --> $tgt ... OK"
@@ -806,7 +845,8 @@ transaction.__prelude.install_copy() {
 # $4: uid
 # $5: gid
 # $6: permission
-# $7 (optional): conflict policy
+# $7: (optional) conflict policy
+# $7: (optional) filter
 transaction.__prelude.install_template() {
     local src tgt uid gid perm old_records new_records conflict
     src="$(realpath --relative-base=. "$2")"
@@ -815,6 +855,7 @@ transaction.__prelude.install_template() {
     gid="$(id -g "$5")" || { transaction.__error_gid_not_found "$5" && return 1; }
     perm="$6"
     conflict="$7"
+    filter="$8"
 
     transaction.check_src_path "$src" || return 1
     # Src must be a file
@@ -879,10 +920,10 @@ transaction.__prelude.install_template() {
     [[ -z "$old_records" ]] || {
         # If old record is correctly installed, simply move the records
         # Check whether dst is already correctly installed
-        ! transaction.template_correctly_installed "$rendered_file" "$tgt" || {
+        ! transaction.template_correctly_installed "$rendered_file" "$tgt" "$filter" || {
             local src_uuid="$old_src_cache" tgt_uuid="$old_tgt_cache" delete=''
             # If src != cache, update cache
-            transaction.check_cache "$txn_name" "$src" "$old_src_cache" || {
+            transaction.check_cache "$txn_name" "$src" "$old_src_cache" "$filter" || {
                 src_uuid="$(transaction.add_cache "$txn_name" "$src")" || {
                     transaction.__error_cache_failed "$src"
                     return 1
@@ -892,7 +933,7 @@ transaction.__prelude.install_template() {
             }
 
             # If tgt != cache, update cache
-            transaction.check_cache "$txn_name" "$tgt" "$old_tgt_cache" || {
+            transaction.check_cache "$txn_name" "$tgt" "$old_tgt_cache" "$filter" || {
                 tgt_uuid="$(transaction.add_cache "$txn_name" "$tgt")" || {
                     transaction.__error_cache_failed "$tgt"
                     return 1
@@ -909,7 +950,7 @@ transaction.__prelude.install_template() {
                 [id]="" [type]="template" [source]="$src" [target]="$tgt"
                 [uid]="${record[uid]}" [gid]="${record[gid]}"
                 [src_cache]="$src_uuid" [tgt_cache]="$tgt_uuid"
-                [permission]="${record[permission]}"
+                [permission]="$perm" [filter]="${record[filter]}"
                 [fingerprint]="$fingerprint"
             )
             transaction.db_add_record "$new_db" record
@@ -919,13 +960,14 @@ transaction.__prelude.install_template() {
 
         # Cleanup old record remnants (remove both the link and cache)
         transaction.remove_or_backup_managed_tgt_file "$txn_name" "$tgt" \
-            "$old_type" "$old_src" "$old_tgt_cache" "$conflict" || return $?
+            "$old_type" "$old_src" "$old_tgt_cache" "$conflict" "$filter" ||
+            return $?
         transaction.db_mark_record "$old_db" "$old_id" del='.rec..src..tgt.'
     }
 
     # Test whether correctly installed. If not, make it uninstalled.
     [[ ! -e "$tgt" ]] ||
-        transaction.template_correctly_installed "$rendered_file" "$tgt" || {
+        transaction.template_correctly_installed "$rendered_file" "$tgt" "$filter" || {
         [[ "$conflict" -ne 0 ]] || {
             transaction.__error_tgt_not_managed "$tgt"
             return 1
@@ -959,7 +1001,8 @@ transaction.__prelude.install_template() {
     local -A record=(
         [id]="" [type]="template" [source]="$src" [target]="$tgt"
         [uid]="$uid" [gid]="$gid"
-        [src_cache]="$src_uuid" [tgt_cache]="$tgt_uuid" [permission]="$perm"
+        [src_cache]="$src_uuid" [tgt_cache]="$tgt_uuid"
+        [permission]="$perm" [filter]="$filter"
         [fingerprint]="$fingerprint"
     )
     transaction.db_add_record "$new_db" record
@@ -968,8 +1011,9 @@ transaction.__prelude.install_template() {
 
 # Remove target and related cache immediately
 # $1: target location
+# $2: (optional) filter
 transaction.__remove_old_target() {
-    local tgt old_records new_records
+    local tgt old_records filter="$2"
     tgt="$(realpath -ms "$1")"
 
     # shellcheck disable=SC2317
@@ -995,7 +1039,7 @@ transaction.__remove_old_target() {
     log.info "Removing $tgt ..."
     transaction.remove_managed_tgt_file "$txn_name" \
         "${record[target]}" "${record[type]}" \
-        "${record[source]}" "${record[tgt_cache]}"
+        "${record[source]}" "${record[tgt_cache]}" "$filter"
     db.remove_record "$old_db" "${record[id]}"
     transaction.remove_cache "$txn_name" "${record[src_cache]}"
     transaction.remove_cache "$txn_name" "${record[tgt_cache]}"
@@ -1011,8 +1055,9 @@ transaction.__prelude.purge_leftovers() {
 
     for record_cmd in "${record_cmds[@]}"; do
         eval "$record_cmd"
-        local target="${record[target]}"
-        transaction.__remove_old_target "$target"
+        # We use old filter on old target file here, since new filter is not
+        # available in this context
+        transaction.__remove_old_target "${record[target]}" "${record[filter]}"
     done
     db.purge "$old_db"
 }
@@ -1083,6 +1128,7 @@ readonly -a __install_entries=(
     uid        # user id of the target file
     gid        # group id of the target file
     permission # file permissions (e.g. 755)
+    filter     # filter used when installing this entry
 )
 
 # Find install records with a filter (excluding the meta record)

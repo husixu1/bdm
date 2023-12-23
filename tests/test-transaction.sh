@@ -253,6 +253,7 @@ test_copy_file() {
     assert_equals "$(id -u)" "${record[uid]}"
     assert_equals "$(id -g)" "${record[gid]}"
     assert_equals 644 "${record[permission]}"
+    assert_equals '' "${record[filter]}"
 
     # Check src and tgt cache
     assert "[[ -n '${record[src_cache]}' ]]"
@@ -303,6 +304,7 @@ test_copy_directory() {
     assert_equals "$(id -u)" "${record[uid]}"
     assert_equals "$(id -g)" "${record[gid]}"
     assert_equals 755 "${record[permission]}"
+    assert_equals '' "${record[filter]}"
 
     # Check src and tgt cache
     assert "[[ -n '${record[src_cache]}' ]]"
@@ -345,6 +347,7 @@ test_install_template() {
     assert_equals "$(id -u)" "${record[uid]}"
     assert_equals "$(id -g)" "${record[gid]}"
     assert_equals 644 "${record[permission]}"
+    assert_equals '' "${record[filter]}"
 
     # Check src and tgt cache
     assert "[[ -n '${record[src_cache]}' ]]"
@@ -1107,7 +1110,6 @@ test_purge_resilience_to_db_removal() {
     assert_equals 0 $?
 
     # file removed
-    # assert_fail "[[ -f '$tgt_dir/copy1' ]]"
     assert "[[ -f '$tgt_dir/copy1' ]]"
 
     # record correctly removed
@@ -1451,6 +1453,175 @@ test_backup_changed_file() {
     assert "[[ -f '$tgt_dir/tgt1.bdm_bak.2' ]]"
     assert_no_diff <(echo "some paprika") "$tgt_dir/tgt1.bdm_bak.2"
 } 1>&"$_OUT" 2>&1
+
+test_copy_file_with_filter() {
+    transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/file1_copy" "$(id -u)" "$(id -g)" '' '' 'head -n 1'
+    assert_equals 0 $?
+    transaction.commit pkg
+
+    # file correctly installed
+    assert "[[ -f '$tgt_dir/file1_copy' ]]"
+    assert_no_diff file1 "$tgt_dir/file1_copy"
+
+    # If filtered contents unchanged, skip installation
+    echo "Another line" >>"$tgt_dir/file1_copy"
+    transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/file1_copy" "$(id -u)" "$(id -g)" '' '' 'head -n 1'
+    assert_equals 0 $?
+    transaction.commit pkg
+    transaction.purge_leftovers pkg
+    assert_equals "Another line" "$(tail -n 1 "$tgt_dir/file1_copy")"
+
+    # If filtered contents unchanged, skip installation
+    echo "Yet another line" >>file1
+    transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/file1_copy" "$(id -u)" "$(id -g)" '' '' 'head -n 1'
+    assert_equals 0 $?
+    transaction.commit pkg
+    transaction.purge_leftovers pkg
+    assert_equals "Another line" "$(tail -n 1 "$tgt_dir/file1_copy")"
+
+    # If filtered contents changed, proceed with installation
+    echo "Modified line" >|"$tgt_dir/file1_copy"
+    transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/file1_copy" "$(id -u)" "$(id -g)" '' '' 'head -n 1'
+    assert_not_equals 0 $?
+} 1>&"$_OUT" 2>&1
+
+test_install_template_with_filter() {
+    transaction.start pkg
+    transaction.install_template pkg tpl1 "$tgt_dir/rendered1" "$(id -u)" "$(id -g)" 644 '' 'cut -d" " -f1'
+    transaction.commit pkg
+
+    assert "[[ -f '$tgt_dir/rendered1' ]]"
+    assert_equals "A=1 B=42" "$(cat "$tgt_dir/rendered1")"
+
+    # If filtered contents unchanged, skip installation
+    echo "A=1 B=9999" >|"$tgt_dir/rendered1"
+    transaction.start pkg
+    transaction.install_template pkg tpl1 "$tgt_dir/rendered1" "$(id -u)" "$(id -g)" 644 '' 'cut -d" " -f1'
+    assert_equals 0 $?
+    transaction.commit pkg
+    transaction.purge_leftovers pkg
+
+    assert "[[ -f '$tgt_dir/rendered1' ]]"
+    assert_equals "A=1 B=9999" "$(cat "$tgt_dir/rendered1")"
+
+    # If filtered contents unchanged, skip installation
+    cat >|"$HOME/.config/bdm/bdmrc" <<ABC
+CONF__pkg__b=99
+CONF__pkg__a=1
+ABC
+    bdm.__read_rc_file
+
+    transaction.start pkg
+    transaction.install_template pkg tpl1 "$tgt_dir/rendered1" "$(id -u)" "$(id -g)" 644 '' 'cut -d" " -f1'
+    assert_equals 0 $?
+    transaction.commit pkg
+    transaction.purge_leftovers pkg
+
+    assert "[[ -f '$tgt_dir/rendered1' ]]"
+    assert_equals "A=1 B=9999" "$(cat "$tgt_dir/rendered1")"
+
+    # If filtered contents change, proceed with installation
+    cat >|"$HOME/.config/bdm/bdmrc" <<ABC
+CONF__pkg__b=42
+CONF__pkg__a=2
+ABC
+    bdm.__read_rc_file
+
+    transaction.start pkg
+    transaction.install_template pkg tpl1 "$tgt_dir/rendered1" "$(id -u)" "$(id -g)" 644 '' 'cut -d" " -f1'
+    assert_equals 0 $?
+    transaction.commit pkg
+    transaction.purge_leftovers pkg
+
+    assert "[[ -f '$tgt_dir/rendered1' ]]"
+    assert_equals "A=2 B=42" "$(cat "$tgt_dir/rendered1")"
+} 1>&"$_OUT" 2>&1
+
+test_filter_changes() {
+    transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/file1_copy" "$(id -u)" "$(id -g)" '' '' 'head -n 1'
+    assert_equals 0 $?
+    transaction.commit pkg
+
+    # file correctly installed
+    assert "[[ -f '$tgt_dir/file1_copy' ]]"
+    assert_no_diff file1 "$tgt_dir/file1_copy"
+
+    # Test cached tgt file
+    local -a db=()
+    db.load "$BDM_DB_DIR/pkg.db" db
+    local record_cmd=''
+    local -A record=()
+    transaction.db_non_meta_records db record_cmds
+    assert_equals 1 "${#record_cmds[@]}"
+    eval "${record_cmds[0]}"
+    assert_no_diff "$tgt_dir/file1_copy" "$BDM_PERSIST_DIR/pkg/${record[tgt_cache]}"
+
+    # If filtered contents changed (with new filter), proceed with installation
+    echo "New line" >>"file1"
+    transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/file1_copy" "$(id -u)" "$(id -g)" '' '' 'head -n 2'
+    assert_equals 0 $?
+    transaction.commit pkg
+    assert_equals 0 $?
+    transaction.purge_leftovers pkg
+    assert_equals 0 $?
+    assert_equals "New line" "$(tail -n 1 "$tgt_dir/file1_copy")"
+
+    # Make sure old tgt file is removed
+    assert_fail "[[ -f '$BDM_PERSIST_DIR/pkg/${record[tgt_cache]}' ]]"
+    local -a db=()
+    db.load "$BDM_DB_DIR/pkg.db" db
+    local record_cmd=''
+    local -A record=()
+    transaction.db_non_meta_records db record_cmds
+    assert_equals 1 "${#record_cmds[@]}"
+    eval "${record_cmds[0]}"
+    assert_no_diff "$tgt_dir/file1_copy" "$BDM_PERSIST_DIR/pkg/${record[tgt_cache]}"
+} 1>&"$_OUT" 2>&1
+
+test_filter_directory() {
+    transaction.start pkg
+    transaction.install_copy pkg dir1 "$tgt_dir/copy1" "$(id -u)" "$(id -g)" 755 '' 'head -n 1'
+    assert_equals 0 $?
+    transaction.commit pkg
+    assert_equals 0 $?
+
+    exec 3<> <(:)
+    transaction.start pkg
+    transaction.install_copy pkg dir1 "$tgt_dir/copy1" "$(id -u)" "$(id -g)" 755 '' 'head -n 1' 2>&3
+    assert_equals 0 $?
+    read -r -t1 -u3 stderr
+    assert_matches '.*cannot be applied on directory.*' "$stderr"
+
+    assert_equals 0 $?
+    transaction.commit pkg
+    assert_equals 0 $?
+    transaction.purge_leftovers pkg
+    assert_equals 0 $?
+} 1>&"$_OUT"
+
+test_erroneous_filter() {
+    transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/file1_copy" "$(id -u)" "$(id -g)"
+    assert_equals 0 $?
+    transaction.commit pkg
+
+    echo "some spice" >>"file1"
+    exec 3<> <(:)
+    transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/file1_copy" "$(id -u)" "$(id -g)" '' '' 'cat; false' 2>&3
+    assert_equals 0 $?
+    read -r -t1 -u3 stderr
+    assert_matches '.*Filter.*failed.*' "$stderr"
+    transaction.commit pkg
+
+    assert_equals "some spice" "$(tail -n 1 "$tgt_dir/file1_copy")"
+} 1>&"$_OUT"
 
 # Error tests -----------------------------------------------------------------
 

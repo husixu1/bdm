@@ -259,6 +259,7 @@ bdm.main() {
         bdm.remove "$@"
         ;;
     u*)
+        # TODO: Update a installed package
         bdm.update "$@"
         ;;
     s*)
@@ -324,6 +325,7 @@ bdm.main() {
         bdm.edit "$@"
         ;;
     a*)
+        # TODO: add file or dict to existing package
         bdm.add "$@"
         ;;
     n*)
@@ -656,6 +658,7 @@ bdm.list() {
                     -f "${record[source]}" && -f "${record[target]}" ]]; then
                     diff "${record[source]}" "${record[target]}"
                 elif [[ "${record[install_type]}" == "template" ]]; then
+                    # TODO: implement this
                     diff
                 else
                     continue

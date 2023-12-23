@@ -4,13 +4,12 @@
 
 dotfile.__exec_cmd() {
     local pkg_root="$1" cmd="$2" src="$3" tgt="$4"
-    local uid="$5" gid="$6" perm="$7" bak="$8"
-    [[ "$cmd" != 'L' ]] ||
-        transaction.install_link "$pkg_root" "$src" "$tgt" "$uid" "$gid" "$bak"
-    [[ "$cmd" != 'C' ]] ||
-        transaction.install_copy "$pkg_root" "$src" "$tgt" "$uid" "$gid" "$perm" "$bak"
-    [[ "$cmd" != 'T' ]] ||
-        transaction.install_template "$pkg_root" "$src" "$tgt" "$uid" "$gid" "$perm" "$bak"
+    local uid="$5" gid="$6" perm="$7" bak="$8" filter="$9"
+    case "$cmd" in
+    L) transaction.install_link "$pkg_root" "$src" "$tgt" "$uid" "$gid" "$bak" "$filter" ;;
+    C) transaction.install_copy "$pkg_root" "$src" "$tgt" "$uid" "$gid" "$perm" "$bak" "$filter" ;;
+    T) transaction.install_template "$pkg_root" "$src" "$tgt" "$uid" "$gid" "$perm" "$bak" "$filter" ;;
+    esac
 }
 
 # Installation wrapper

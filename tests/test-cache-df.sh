@@ -37,6 +37,7 @@ dotfile.tags(){
 dotfile.deps(){
     D vim
     E check=nvim
+    # TODO
 }
 
 dotfile.install(){

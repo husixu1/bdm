@@ -55,27 +55,27 @@ test_parse_install() {
     # Regular copy
     bootstrap.parse_install test 'C src=abc tgt=def' __process
     assert_equals 0 $?
-    assert_equals "C abc def $(id -u) $(id -g)  0" "${res[*]}"
+    assert_equals "C abc def $(id -u) $(id -g)  0 " "${res[*]}"
 
     # Random order
     bootstrap.parse_install test 'C tgt=def src=abc' __process
     assert_equals 0 $?
-    assert_equals "C abc def $(id -u) $(id -g)  0" "${res[*]}"
+    assert_equals "C abc def $(id -u) $(id -g)  0 " "${res[*]}"
 
     # Link
     bootstrap.parse_install test 'L tgt=def src=abc' __process
     assert_equals 0 $?
-    assert_equals "L abc def $(id -u) $(id -g)  0" "${res[*]}"
+    assert_equals "L abc def $(id -u) $(id -g)  0 " "${res[*]}"
 
     # Template
     bootstrap.parse_install test 'T tgt=def src=abc' __process
     assert_equals 0 $?
-    assert_equals "T abc def $(id -u) $(id -g)  0" "${res[*]}"
+    assert_equals "T abc def $(id -u) $(id -g)  0 " "${res[*]}"
 
     # Args
-    bootstrap.parse_install test 'C src=abc tgt=def uid=123 gid=123 perm=777 bak=2' __process
+    bootstrap.parse_install test 'C src=abc tgt=def uid=123 gid=123 perm=777 bak=2 filter=cat' __process
     assert_equals 0 $?
-    assert_equals "C abc def 123 123 777 2" "${res[*]}"
+    assert_equals "C abc def 123 123 777 2 cat" "${res[*]}"
 
     # False condition
     local -a res=()
@@ -92,12 +92,12 @@ test_parse_install_with_vars() {
     # Regular copy
     bootstrap.parse_install test 'C src={{var1}} tgt=def' __process
     assert_equals 0 $?
-    assert_equals "C abc def $(id -u) $(id -g)  0" "${res[*]}"
+    assert_equals "C abc def $(id -u) $(id -g)  0 " "${res[*]}"
 
     # Regular copy with condition
-    bootstrap.parse_install test 'C src={{var1}} tgt={{var1}} cond={{cond1}}' __process
+    bootstrap.parse_install test 'C src={{var1}} tgt={{var1}} cond={{cond1}} filter={{var1}}' __process
     assert_equals 0 $?
-    assert_equals "C abc abc $(id -u) $(id -g)  0" "${res[*]}"
+    assert_equals "C abc abc $(id -u) $(id -g)  0 abc" "${res[*]}"
 
     # Regular copy with condition
     local -a res=()
@@ -108,27 +108,27 @@ test_parse_install_with_vars() {
     # Non-vars
     bootstrap.parse_install test 'C src=${abc} tgt=$(def)' __process
     assert_equals 0 $?
-    assert_equals 'C ${abc} $(def) '"$(id -u) $(id -g)  0" "${res[*]}"
+    assert_equals 'C ${abc} $(def) '"$(id -u) $(id -g)  0 " "${res[*]}"
 
     # Non-vars with spaces
     bootstrap.parse_install test 'C src="${abc} def" tgt="$(def) ghi"' __process
     assert_equals 0 $?
-    assert_equals 'C ${abc} def $(def) ghi '"$(id -u) $(id -g)  0" "${res[*]}"
+    assert_equals 'C ${abc} def $(def) ghi '"$(id -u) $(id -g)  0 " "${res[*]}"
 
     # Escaped non-vars
     bootstrap.parse_install test 'C src="\${abc}" tgt=\$(def)' __process
     assert_equals 0 $?
-    assert_equals 'C \${abc} \$(def) '"$(id -u) $(id -g)  0" "${res[*]}"
+    assert_equals 'C \${abc} \$(def) '"$(id -u) $(id -g)  0 " "${res[*]}"
 
     # Obscure vars
     bootstrap.parse_install test 'C src={{var1}} tgt={{var2}}' __process
     assert_equals 0 $?
-    assert_equals 'C abc $(cat) '"$(id -u) $(id -g)  0" "${res[*]}"
+    assert_equals 'C abc $(cat) '"$(id -u) $(id -g)  0 " "${res[*]}"
 
     # Obscure vars with quoted brackets
     bootstrap.parse_install test 'C src={{quote:"{{"}}var1 tgt={{var2}}' __process
     assert_equals 0 $?
-    assert_equals 'C {{var1 $(cat) '"$(id -u) $(id -g)  0" "${res[*]}"
+    assert_equals 'C {{var1 $(cat) '"$(id -u) $(id -g)  0 " "${res[*]}"
 } 1>&"$_OUT"
 
 test_parse_install_invalid() {

@@ -79,7 +79,7 @@ bootstrap.collect_cmd_vars() {
 # $1: Dotfile name
 # $2: Command. i.e. (L|C|T) src=... dst=... ...
 # $3: Process function name. Args will be passed as :
-#   <fn> "$cmd" "$src" "$tgt" "$uid" "$gid" "$perm" "$bak"
+#   <fn> "$cmd" "$src" "$tgt" "$uid" "$gid" "$perm" "$bak" "$filter"
 bootstrap.parse_install() {
     local df_name="$1" full_cmd="$2" process_fn="$3"
     [[ ! $full_cmd =~ ^:\;?$ ]] || return 0
@@ -87,7 +87,8 @@ bootstrap.parse_install() {
     # Render command and check validity
     local -a cmd_args=()
     bootstrap.__render_cmd "$df_name" "$full_cmd" cmd_args || return 1
-    local cmd="${cmd_args[0]}" src='' tgt='' uid='' gid='' perm='' bak='' cond=''
+    local cmd="${cmd_args[0]}" src='' tgt=''
+    local uid='' gid='' perm='' bak='' cond='' filter=''
     [[ $cmd =~ ^(L|C|T)$ ]] || {
         log.error "Unknown command '$cmd' in '$full_cmd' in dotfile.install()"
         return 1
@@ -101,6 +102,7 @@ bootstrap.parse_install() {
         'gid='*) gid="${arg#gid=}" ;;
         'perm='*) perm="${arg#perm=}" ;;
         'bak='*) bak="${arg#bak=}" ;;
+        'filter='*) filter="${arg#filter=}" ;;
         'cond='*) cond="${arg#cond=}" && cond="${cond:-false}" ;;
         *)
             log.error "In: \`$full_cmd\`:"
@@ -134,7 +136,7 @@ bootstrap.parse_install() {
     # Determine install condition
     # (anything except true|yes|<non-0 integer> is taken as true)
     [[ "${cond,,}" == true || "${cond,,}" == yes || "$cond" -ne 0 ]] || return 0
-    "$process_fn" "$cmd" "$src" "$tgt" "$uid" "$gid" "$perm" "$bak"
+    "$process_fn" "$cmd" "$src" "$tgt" "$uid" "$gid" "$perm" "$bak" "$filter"
 }
 
 # $1: Dotfile name
