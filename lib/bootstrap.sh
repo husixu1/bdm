@@ -13,9 +13,8 @@ bootstrap.generate_vars() {
     [[ ! -f $vars_file ]] || return 0
     mkdir -p "$(dirname "$vars_file")" || exit 1
     (
-        set -eo pipefail
         # shellcheck source=/dev/null
-        source "$BDM_RC_RESULT"
+        source "$BDM_RC_RESULT" || exit
         for var in "${!CONF__@}"; do
             [[ ! $var =~ ^CONF__${df_name}__ ]] || {
                 cmd="$(declare -p "$var")"

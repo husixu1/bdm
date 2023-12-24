@@ -376,27 +376,27 @@ bdm.install() {
 
     # Filter a list of valid dotfiles
     local -a dotfiles=()
-
-    # filter a list of valid dotfiles
-    mapfile -t dotfiles < <(filter_valid_dotfiles "$@")
-    if [[ "${#dotfiles[@]}" -eq 0 ]]; then
+    cache.filter_valid_dotfiles dotfiles "$@"
+    [[ "${#dotfiles[@]}" -ne 0 ]] || {
         log.warning "No dotfile to install..."
         return 0
-    fi
+    }
 
     # Parse dependency graph
-    if [[ ${install_options[depends]} != 'skip' ]]; then
+    [[ ${install_options[depends]} == 'skip' ]] || {
         # Check for dependency loop, including makedepends
         dependency_loop_detection "${dotfiles[@]}" || {
             log.error "Dependency checking failed"
             return 1
         }
 
-        if [[ ${install_options[depends]} == 'install' ]]; then
+        [[ ${install_options[depends]} != 'install' ]] || {
             # add all dependency to 'dotfiles' and correct their order
-            mapfile -t dotfiles < <(list_and_sort_dependencies "${dotfiles[@]}")
-        fi
-    fi
+            local -a sorted_dotfiles=()
+            list_and_sort_dependencies sorted_dotfiles "${dotfiles[@]}"
+            dotfiles=("${sorted_dotfiles[@]}")
+        }
+    }
 
     echo "dotfiles to install: ${dotfiles[*]}"
     echo -n "Proceed? [Y/n]: "
@@ -413,16 +413,13 @@ bdm.install() {
             # if dependency is not met, check if there's a entry in the
             # 'packages' array to install it
             local -a missing_deps=()
-            local missing_deps_list
-            missing_deps_list="$(check_depends "$dotfile")" || {
+            check_depends "$dotfile" missing_deps || {
                 log.error "Unable to meet dependency requirements, aborting... "
                 return 1
             }
-            [[ -n $missing_deps_list ]] &&
-                mapfile -t missing_deps <<<"$missing_deps_list"
         fi
 
-        # 2. install misisng dependencies
+        # 2. install missing dependencies
         if [[ ${#missing_deps[@]} -gt 0 ]]; then
             if [[ ${install_options[depends]} == 'check' ]]; then
                 log.error "Dependency missing."
@@ -430,18 +427,16 @@ bdm.install() {
             elif [[ ${install_options[depends]} == 'install' ]]; then
                 # Don't use `install_depends ... || return $?' here, otherwise
                 # all errexit flags in the install_depends function will be shadowed
-                install_depends "$dotfile" "${missing_deps[@]}"
+                install_depends "$dotfile" missing_deps
                 [[ $? == 0 ]] || return 1
             fi
         fi
 
         # 3. install dotfiles
         (
-            set -eo pipefail
-            bootstrap_path="$(find_bootstrap_sh "$dotfile")" || return $?
-            # shellcheck source=/dev/null
-            source "$bootstrap_path" >/dev/null
-            dotfile.__install "$(dirname "$bootstrap_path")"
+            { bootstrap_path="$(find_bootstrap_sh "$dotfile")" &&
+                source "$bootstrap_path" >/dev/null; } || exit
+            dotfile.__install "$(dirname "$bootstrap_path")" || exit
         )
         [[ $? == 0 ]] || {
             log.warning "Failed installing $dotfile"
@@ -450,10 +445,10 @@ bdm.install() {
 
         # 4. execute post-install function
         (
-            set -eo pipefail
-            bootstrap_path="$(find_bootstrap_sh "$dotfile")" || return $?
-            source "$bootstrap_path" >/dev/null
-            [[ $(type -t "dotfile.post_install") != "function" ]] || dotfile.post_install
+            { bootstrap_path="$(find_bootstrap_sh "$dotfile")" &&
+                source "$bootstrap_path" >/dev/null; } || exit
+            [[ $(type -t "dotfile.post_install") != "function" ]] ||
+                dotfile.post_install || exit
         ) || {
             log.warning "Failed to execute dotfile.post_install of $dotfile"
             return 1
@@ -463,8 +458,7 @@ bdm.install() {
 
     for dotfile in "${dotfiles[@]}"; do
         (
-            set -eo pipefail
-            bootstrap_path="$(find_bootstrap_sh "$dotfile")" || return $?
+            bootstrap_path="$(find_bootstrap_sh "$dotfile")" || exit
             source "$bootstrap_path" >/dev/null
             [[ $(type -t "dotfile.post_install_all") != "function" ]] || dotfile.post_install_all
         ) || {
@@ -477,9 +471,7 @@ bdm.install() {
 bdm.remove() {
     # Filter a list of valid dotfiles to uninstall
     local -a dotfiles=()
-
-    # filter a list of valid dotfiles
-    mapfile -t dotfiles < <(filter_valid_dotfiles "$@")
+    cache.filter_valid_dotfiles dotfiles "$@"
     if [[ "${#dotfiles[@]}" -eq 0 ]]; then
         log.warning "No dotfile to uninstall..."
         return 0
@@ -490,13 +482,11 @@ bdm.remove() {
 
         # uninstall dotfiles
         (
-            set -eo pipefail
-            bootstrap_path="$(find_bootstrap_sh "$dotfile")" || return $?
+            bootstrap_path="$(find_bootstrap_sh "$dotfile")" || exit
             # shellcheck source=/dev/null
             source "$bootstrap_path" >/dev/null
             dotfile.__uninstall >/dev/null
-        )
-        [[ $? == 0 ]] || {
+        ) || {
             log.warning "Failed uninstalling $dotfile"
             return 1
         }
@@ -509,8 +499,8 @@ bdm:update() {
 
 bdm.search() {
     # dotfiles to search
-    local -a dotfiles
-    mapfile -t dotfiles < <(filter_valid_dotfiles "$@")
+    local -a dotfiles=()
+    cache.filter_valid_dotfiles dotfiles "$@"
     if [[ "${#dotfiles[@]}" -eq 0 ]]; then
         log.warning "No result ..."
         return 0
@@ -527,13 +517,13 @@ bdm.search() {
     for dotfile in "${dotfiles[@]}"; do
         echo -e "\033[1m$dotfile\033[0m"
         if "${search_options[tags]}"; then
-            local -a tags
-            mapfile -t tags < <(cache.dotfile_tags "$dotfile")
+            local -a tags=()
+            cache.dotfile_tags "$dotfile" tags
             echo "  Tags: ${tags[*]}"
         fi
         if "${search_options[depends]}"; then
-            local -a deps
-            mapfile -t deps < <(cache.dotfile_deps "$dotfile")
+            local -a deps=()
+            cache.dotfile_deps "$dotfile" deps
             echo "  Deps: ${deps[*]}"
         fi
         echo
@@ -546,9 +536,9 @@ bdm.list() {
     if command -v diff >/dev/null 2>&1; then has_diff=true; fi
 
     # dotfiles to list
-    local -a dotfiles
-    local -A dotfiles_set
-    mapfile -t dotfiles < <(filter_valid_dotfiles "$@")
+    local -a dotfiles=()
+    local -A dotfiles_set=()
+    cache.filter_valid_dotfiles dotfiles "$@"
     for dotfile in "${dotfiles[@]}"; do
         dotfiles_set["$dotfile"]=1
     done
@@ -685,9 +675,9 @@ bdm.edit() {
         return 1
     fi
 
-    local -a dotfiles
-    local -A dotfiles_set
-    mapfile -t dotfiles < <(filter_valid_dotfiles "$@")
+    local -a dotfiles=()
+    local -A dotfiles_set=()
+    cache.filter_valid_dotfiles dotfiles "$@"
     for dotfile in "${dotfiles[@]}"; do
         dotfiles_set["$dotfile"]=1
     done
@@ -842,47 +832,6 @@ bdm.__edit_file() {
     else
         log.info "\$EDITOR not set, please edit $1 manually"
     fi
-}
-
-# $@: list of dotfiles or tags. 'all' or 't:all' for every valid dotfiles
-# print: list of valid dotfiles, one per line
-filter_valid_dotfiles() {
-    local -a items=("$@")
-    [[ $# -eq 1 && ($1 == "all" || $1 == "t:all") ]] && {
-        items=()
-        for dir in "${dotfile_dirs[@]}"; do
-            if [[ -d "$dir" ]]; then
-                mapfile -t list < <(ls "$dir")
-                items+=("${list[@]}")
-            else
-                log.warning "dotfiles dir '$dir' does not exist"
-            fi
-        done
-    }
-
-    # filter out invalid dotfiles and tags
-    local -a valid_dotfiles=()
-    local -a tags=()
-    for item in "${items[@]}"; do
-        if [[ "$item" =~ ^t: ]]; then
-            tags+=("${item#t:}")
-        else
-            if find_dotfile_dir "$item" >/dev/null; then
-                valid_dotfiles+=("$item")
-            else
-                tags+=("$item")
-            fi
-        fi
-    done
-
-    local -a extra_dotfiles=()
-    mapfile -t extra_dotfiles <<<"$(cache.tags_to_dotfiles "${tags[@]}")"
-    [[ -n "${extra_dotfiles[*]}" ]] && valid_dotfiles+=("${extra_dotfiles[@]}")
-
-    # return
-    for dotfile in "${valid_dotfiles[@]}"; do
-        echo "$dotfile"
-    done | sort -u
 }
 
 # Help Messages ################################################################

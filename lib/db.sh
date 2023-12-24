@@ -1,4 +1,5 @@
 #!/bin/bash
+# shellcheck disable=SC2178
 
 if [[ -n $__DEFINED_DB_SH ]]; then return; fi
 declare __DEFINED_DB_SH=1

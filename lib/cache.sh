@@ -1,6 +1,8 @@
 #!/bin/bash
 # shellcheck disable=SC1090
+# shellcheck disable=SC2178
 # shellcheck source=utils.sh
+# shellcheck source=bootstrap.sh
 
 if [[ -n $__DEFINED_CACHE_SH ]]; then return; fi
 declare __DEFINED_CACHE_SH=1
@@ -8,27 +10,31 @@ declare __DEFINED_CACHE_SH=1
 # Dotfile Metadata Caches ######################################################
 ################################################################################
 
-# dotfile dependency arrays
-# key: dotfile name
-# value: dotfile hash value
-declare -A __dotfile_hashs
-# dotfile dependency arrays
-# key: dotfile name
-# value: declare command of the tags list of this dotfile
-declare -A __dotfile_tags
-# dotfile dependency arrays
-# key: dotfile name
-# value: declare command of the dependencies list
-declare -A __dotfile_deps
-# dotfile options
-# key: dotfile name
-# value: declare command of the option dict
-declare -A __dotfile_opts
+# Wrap all functions prefixed by '__prelude.' with '__prelude_wrapper'
+cache.__wrap_functions() {
+    local -a cmd=()
+    while read -ra cmd; do
+        local func_name="${cmd[2]}"
+        [[ ! $func_name =~ ^cache.__prelude_db.[[:alpha:]].*$ ]] ||
+            eval "cache${func_name#cache.__prelude_db}() {
+                    cache.__prelude_wrapper_db $func_name \"\$@\"; }"
+        [[ ! $func_name =~ ^cache.__prelude_df.[[:alpha:]].*$ ]] ||
+            eval "cache${func_name#cache.__prelude_df}() {
+                    cache.__prelude_wrapper_df $func_name \"\$@\"; }"
+    done < <(declare -F)
+}
 
 # $1: function name
 # ${@:1} function args
 cache.__prelude_wrapper_db() {
     local __PFX='__bdm_cache'
+
+    # Load cache only once (at the first call)
+    typeset -p "${__PFX}_db_loaded" &>/dev/null || {
+        [[ ! -f "$BDM_CACHE_DIR/db.cache" ]] ||
+            source "$BDM_CACHE_DIR/db.cache"
+        declare -g "${__PFX}_db_loaded=true"
+    }
 
     typeset -p "${__PFX}_uuid_d" &>/dev/null || declare -gA "${__PFX}_uuid_d=()"
     typeset -p "${__PFX}_d_uuid" &>/dev/null || declare -gA "${__PFX}_d_uuid=()"
@@ -53,28 +59,16 @@ cache.__prelude_wrapper_db() {
     local -n c_db_hashs="${__PFX}_db_h"
     # Map db name to '<tgt-uuid-1>\n<tgt-uuid-2>\n...'
     local -n c_db_tgts="${__PFX}_db_t"
-    # Map target files to ':<db-uuid-1>\n<db-uuid-2>\n...'
+    # Map target files to '<db-uuid-1>\n<db-uuid-2>\n...'
     local -n c_tgts_db="${__PFX}_t_db"
     "$@"
 }
 
-# Wrap all functions prefixed by '__prelude.' with '__prelude_wrapper'
-cache.__wrap_functions() {
-    local -a cmd=()
-    while read -ra cmd; do
-        local func_name="${cmd[2]}"
-        [[ ! $func_name =~ ^cache.__prelude_db.[[:alpha:]].*$ ]] ||
-            eval "cache${func_name#cache.__prelude_db}() {
-                    cache.__prelude_wrapper_db $func_name \"\$@\"; }"
-        [[ ! $func_name =~ ^cache.__prelude_bs.[[:alpha:]].*$ ]] ||
-            eval "cache${func_name#cache.__prelude_bs}() {
-                    cache.__prelude_wrapper_bootstrap $func_name \"\$@\"; }"
-    done < <(declare -F)
-}
-
-# Remove db frome cache
+# Remove db from cache
 # $1: db name (must exist in cache)
 cache.__remove_db() {
+    local db="$1"
+
     unset "c_db_ctime[$db]"
     unset "c_db_hashs[$db]"
     local db_uuid="${c_db_uuid["$db"]}"
@@ -82,10 +76,10 @@ cache.__remove_db() {
     unset "c_uuid_db[$db_uuid]"
 
     local -a tgt_uuids=()
-    mapfile -t tgt_uuids <<<"${c_db_tgts["$db"]}"
+    mapfile -t tgt_uuids < <(printf %s "${c_db_tgts["$db"]}")
+
     local tgt_uuid='' tgt=''
     for tgt_uuid in "${tgt_uuids[@]}"; do
-        [[ -n "$tgt_uuid" ]] || continue
         tgt="${c_uuid_tgts["$tgt_uuid"]}"
         c_tgts_db["$tgt"]="${c_tgts_db["$tgt"]/"$db_uuid"$'\n'/}"
         [[ -n ${c_tgts_db["$tgt"]} ]] || {
@@ -97,21 +91,24 @@ cache.__remove_db() {
 }
 
 # Incremental update of db to match the dbs' state in the $BDM_DB_DIR.
-# I'm must be drunk when writing this function.
+# I must be drunk when writing this function.
 cache.__load_dbs() {
     pushd "$BDM_DB_DIR" >/dev/null || exit 1
+    local db_unchanged=true
     # shellcheck disable=SC2064
-    trap "$(shopt -p nullglob dotglob failglob)
+    trap "$(shopt -p nullglob dotglob failglob)"'
         popd >/dev/null || exit 1
-        trap - RETURN" RETURN
+        $db_unchanged || cache.__save_dbs
+        trap - RETURN' RETURN
 
     shopt -s nullglob dotglob
     shopt -u failglob
     local -a db_files=(*.db)
-    [[ ${#db_files[@]} -gt 0 ]] || {
+    [[ "${#db_files[@]}" -gt 0 ]] || {
         # If there's no dbs, simply unset everything and return
         c_db_uuid=() c_uuid_db=() c_tgts_uuid=() c_uuid_tgts=()
         c_db_ctime=() c_db_hashs=() c_db_tgts=() c_tgts_db=()
+        unchanged=false
         return 0
     }
 
@@ -124,6 +121,7 @@ cache.__load_dbs() {
             printf '%s\n' "${db_files[@]}" | sort -u))
     for db_file in "${del_dbs[@]}"; do
         [[ -n "$db_file" ]] || continue
+        db_unchanged=false
         local db="${db_file%.db}"
         cache.__remove_db "$db"
     done
@@ -134,13 +132,14 @@ cache.__load_dbs() {
         old_ctimes+="${c_db_ctime["$db"]} $db.db"$'\n'
     done
     for db_file in "${db_files[@]}"; do
-        new_ctimes+="$(date -d "$(stat -c %z "$db_file")" +%s.%09N) $db_file"$'\n'
+        new_ctimes+="$(get_ctime_ms "$db_file") $db_file"$'\n'
     done
     mapfile -t add_dbs < <(comm -13 \
         <(sort <<<"$old_ctimes") <(sort <<<"$new_ctimes"))
     local db_file=''
     for line in "${add_dbs[@]}"; do
         [[ -n "$line" ]] || continue
+        db_unchanged=false
         read -r ctime db_file <<<"$line"
         local db="${db_file%.db}"
 
@@ -194,6 +193,15 @@ cache.__load_dbs() {
     done
 }
 
+cache.__save_dbs() {
+    local __PFX='__bdm_cache'
+    typeset -p \
+        "${__PFX}_uuid_d" "${__PFX}_d_uuid" \
+        "${__PFX}_uuid_t" "${__PFX}_t_uuid" \
+        "${__PFX}_db_c" "${__PFX}_db_h" \
+        "${__PFX}_db_t" "${__PFX}_t_db" >|"$BDM_CACHE_DIR/db.cache"
+}
+
 # $1: result array name
 # ${@:1}: target files
 cache.__prelude_db.find_installed_dbs_by_tgts() {
@@ -203,174 +211,368 @@ cache.__prelude_db.find_installed_dbs_by_tgts() {
 
     local -n __res_ref="$1"
     shift
+    local file=''
     local -a result=''
     for file in "$@"; do
-        [[ -z "${c_tgts_db["$file"]}" ]] || result+="${c_tgts_db["$file"]}"
+        while [[ $file != / && $file != . ]]; do
+            [[ -z "${c_tgts_db["$file"]}" ]] || result+="${c_tgts_db["$file"]}"
+            file="$(dirname "$file")"
+        done
     done
 
     # Print unique results
-    result="$(echo -n "$result" | sort -u)"
+    result="$(printf %s "$result" | sort -u)"
     __res_ref=()
     while read -r uuid; do
         [[ -z "$uuid" ]] || __res_ref+=("${c_uuid_db["$uuid"]}")
     done <<<"$result"
 
-    [[ ${#__res_ref[@]} -gt 0 ]]
+    [[ "${#__res_ref[@]}" -gt 0 ]]
 }
 
-# Update metadata of all dotfiles packages and update both the in-memory cache
-# and persistent file cache.
-cache.update_cache() {
-    # read in old tags file
-    local cache_file="${BDM_CACHE_DIR}/dotfiles.cache"
-    [[ -f "$cache_file" ]] && {
-        local cmd=""
-        while read -r cmd; do
-            eval "${cmd/#declare /declare -g }"
-        done <"$cache_file"
+cache.__prelude_wrapper_df() {
+    local __PFX='__bdm_cache'
+
+    # Load cache only once (at the first call)
+    typeset -p "${__PFX}_df_loaded" &>/dev/null || {
+        [[ ! -f "$BDM_CACHE_DIR/dotfiles.cache" ]] ||
+            source "$BDM_CACHE_DIR/dotfiles.cache"
+        declare -g "${__PFX}_df_loaded=true"
     }
 
-    local -A new_hashs=()
-    local -A new_tags=()
-    local -A new_opts=()
-    local -A new_deps=()
+    # We assume that the contnet of "$BDM_RC_RESULT" doesn't change
+    # during a single invocation of bdm.
+    declare -g "${__PFX}_br_c=true"
+    ! typeset -p "${__PFX}_br_h" &>/dev/null || {
+        local -n c_bdmrc_hash="${__PFX}_br_h"
+        local new_hash=''
+        new_hash="$(hash_file "$BDM_RC_RESULT")"
+        [[ $new_hash != "$c_bdmrc_hash" ]] || declare -g "${__PFX}_br_c=false"
+        declare -g "${__PFX}_br_h=$new_hash"
+    }
 
-    # decide which dotfiles to preserve and which to update
-    mapfile -t dotfiles < <(filter_valid_dotfiles "t:all")
-    for dotfile in "${dotfiles[@]}"; do
-        bootstrap_path="$(find_bootstrap_sh "$dotfile")" || return $?
-        new_hash="$(md5sum "$bootstrap_path" | cut -d' ' -f1)"
+    # local cache_file="${BDM_CACHE_DIR}/dotfiles.cache"
+    typeset -p "${__PFX}_df_c" &>/dev/null || declare -gA "${__PFX}_df_c=()"
+    typeset -p "${__PFX}_df_h" &>/dev/null || declare -gA "${__PFX}_df_h=()"
+    typeset -p "${__PFX}_df_t" &>/dev/null || declare -gA "${__PFX}_df_t=()"
+    typeset -p "${__PFX}_t_df" &>/dev/null || declare -gA "${__PFX}_t_df=()"
+    typeset -p "${__PFX}_df_d" &>/dev/null || declare -gA "${__PFX}_df_d=()"
+    typeset -p "${__PFX}_df_v" &>/dev/null || declare -gA "${__PFX}_df_v=()"
 
-        # if new has is equal to old hash, we need further judgement
-        if [[ "$new_hash" == "$(cache.dotfile_hash "$dotfile")" ]]; then
-            local -A opts=()
-            eval "${__dotfile_opts["$dotfile"]}"
-            for opt in "${!opts[@]}"; do
-                if [[ "${opts["$opt"]}" == "${!opt}" ]]; then
-                    dotfile_unchanged=false
-                    break
-                fi
-            done
-
-            if $dotfile_unchanged; then
-                # copy old metas to new metas
-                new_hashs["$dotfile"]="${__dotfile_hashs["$dotfile"]}"
-                new_opts["$dotfile"]="${__dotfile_opts["$dotfile"]}"
-                new_deps["$dotfile"]="${__dotfile_deps["$dotfile"]}"
-                new_tags["$dotfile"]="${__dotfile_tags["$dotfile"]}"
-                continue
-            fi
-        fi
-
-        # get new metadatas
-        local -a cmds=()
-        mapfile -t cmds < <(
-            # ignore any errors when parsing tags, otherwise some options
-            # may cause parsing failure. Don't use set -e here.
-            declare -a tags=()
-            declare -a deps=()
-            unset opts
-            declare -a opts=()
-
-            source "$bootstrap_path" >/dev/null 2>&1
-            export -n tags
-            export -n deps
-            export -n opts
-
-            declare -p tags
-            declare -p deps
-
-            # prase and print opts dict
-            declare -A __opts_dict=()
-            for opt in "${opts[@]}"; do
-                __opts_dict["$opt"]="${!opt}"
-            done
-            __opts_cmd="$(declare -p __opts_dict)"
-            echo "${__opts_cmd/ __opts_dict/ opts}"
-        )
-        if [[ "${#cmds[@]}" -eq 0 ]]; then
-            log.warning "'$dotfile' can't be parsed given current config, using empty metadata instead."
-            new_hashs["$dotfile"]="$new_hash"
-            new_tags["$dotfile"]="declare -a tags=()"
-            new_deps["$dotfile"]="declare -a deps=()"
-            new_opts["$dotfile"]="declare -A opts=()"
-        else
-            new_hashs["$dotfile"]="$new_hash"
-            new_tags["$dotfile"]="${cmds[0]}"
-            new_deps["$dotfile"]="${cmds[1]}"
-            new_opts["$dotfile"]="${cmds[2]}"
-        fi
-    done
-
-    __dotfile_hashs=()
-    __dotfile_tags=()
-    __dotfile_opts=()
-    __dotfile_deps=()
-    for dotfile in "${!new_hashs[@]}"; do
-        __dotfile_hashs["$dotfile"]="${new_hashs["$dotfile"]}"
-        __dotfile_tags["$dotfile"]="${new_tags["$dotfile"]}"
-        __dotfile_deps["$dotfile"]="${new_deps["$dotfile"]}"
-        __dotfile_opts["$dotfile"]="${new_opts["$dotfile"]}"
-    done
-
-    {
-        declare -p __dotfile_hashs
-        declare -p __dotfile_tags
-        declare -p __dotfile_deps
-        declare -p __dotfile_opts
-    } >|"$cache_file"
+    # Map dotfile name to ctimes
+    local -n c_df_ctime="${__PFX}_df_c"
+    # Map dotfile name to hashes
+    local -n c_df_hashs="${__PFX}_df_h"
+    # Map dotfile name to '<tag-1>\n<tag-2>\n...'
+    local -n c_df_tags="${__PFX}_df_t"
+    # Map tags to '<dotfile-name-1>\n<dotfile-name-2>\n...'
+    local -n c_tags_df="${__PFX}_t_df"
+    # Map dotfile name to a list of base64 of
+    # 'dep=([cmd]=X [check]=xxx [method]=xxx [install]=xxx)', one per line
+    local -n c_df_deps="${__PFX}_df_d"
+    # Map dotfile name to '<var-1>\n<var-2>\n...'
+    local -n c_df_vars="${__PFX}_df_v"
+    # Whether bdmrc has changed since last cache persist
+    local -n c_bdmrc_changed="${__PFX}_br_c"
+    "$@"
 }
 
-# read deps from cache
-# $1: name of the dotfile
-cache.dotfile_hash() {
-    echo "${__dotfile_hashs["$1"]}"
+# $1: Dotfile name
+# $2: Record to add
+cache.__df_deps_add_record() {
+    local rec=''
+    rec="$(base64 -w0 < <(printf %s "$2"))"
+    while read -r line; do
+        [[ "$line" != "$rec" ]] || return 0
+    done < <(printf %s "${c_df_deps["$1"]}")
+    c_df_deps["$1"]+="$rec"$'\n'
 }
 
-# read deps from cache
-# $1: name of the dotfile
-cache.dotfile_deps() {
-    declare -a deps=()
-    eval "${__dotfile_deps["$1"]}"
-    for dep in "${deps[@]}"; do
-        echo "$dep"
-    done
+# $1: Dotfile name
+# $2: Result (array) name
+cache.__df_deps_get_records() {
+    local -n __res_ref="$2"
+    __res_ref=()
+    while read -r line; do
+        __res_ref+=("$(base64 -d < <(printf %s "$line"))")
+    done < <(printf %s "${c_df_deps["$1"]}")
 }
 
-# read deps from cache
-# $1: name of the dotfile
-cache.dotfile_tags() {
-    declare -a tags=()
-    eval "${__dotfile_tags["$1"]}"
+# $1: dotfile name
+cache.__remove_df() {
+    local df_name="$1"
+
+    # Overwrite existing values
+    unset "c_df_ctime[$df_name]"
+    unset "c_df_hashs[$df_name]"
+
+    # Update tags and deps
+    local tags=()
+    mapfile -t tags < <(printf %s "${c_df_tags["$df_name"]}")
     for tag in "${tags[@]}"; do
-        echo "$tag"
+        c_tags_df["$tag"]="${c_tags_df["$tag"]/"$df_name"$'\n'/}"
     done
+    unset "c_df_tags[$df_name]"
+    unset "c_df_deps[$df_name]"
+    unset "c_df_vars[$df_name]"
 }
 
-# read existing opts from cache
-# echo: opt_name="opt_value" ..., one per line. This can be read into an array
-# and passed to the 'env'  command
-cache.dotfile_opts() {
-    declare -a opts=()
-    eval "${__dotfile_opts["$1"]}"
-    for opt in "${!opts[@]}"; do
-        printf "%s=%q\n" "$opt" "${opts["$opt"]}"
-    done
-}
+# $1: Path to the the dotfile's directory
+cache.__load_df() {
+    # We don't allow same dotfile name in two different repos.
+    local df_dir="$1" df_name='' new_ctime='' new_hash=''
+    local bootstrap_path="$df_dir/bootstrap.sh"
+    df_name="$(basename "$df_dir")"
+    new_ctime="$(get_ctime_ms "$bootstrap_path")"
+    new_hash="$(hash_file "$bootstrap_path")"
 
-# find dotfiles trough tags
-# $@: tags
-cache.tags_to_dotfiles() {
-    for dotfile in "${!__dotfile_hashs[@]}"; do
-        local dotfile_tags=()
-        mapfile -t dotfile_tags < <(cache.dotfile_tags "$dotfile")
-        for tag in "$@"; do
-            if [[ " ${dotfile_tags[*]} " == *" $tag "* ]]; then
-                echo "$dotfile"
-                break
-            fi
+    local bootstrap_changed=true
+    [[ $new_ctime != "${c_df_ctime["$df_name"]}" ]] ||
+        [[ $new_hash != "${c_df_hashs["$df_name"]}" ]] ||
+        bootstrap_changed=false
+
+    # Dotfile is unchanged if neither bdmrc result and bootstrap is changed.
+    $c_bdmrc_changed || $bootstrap_changed || return 0
+
+    # Overwrite existing values
+    cache.__remove_df "$df_name"
+    c_df_ctime["$df_name"]="$new_ctime"
+    c_df_hashs["$df_name"]="$new_hash"
+
+    # Get new tags, deps and vars
+    local meta_cmd=''
+
+    # shellcheck disable=SC2317
+    meta_cmd="$( # {{{
+        # Read the bootstrap file # shellcheck disable=SC2317
+        source "$bootstrap_path" >/dev/null || exit
+
+        # Defined after source to prevent unintentional var contamination
+        declare -a tags=() deps=() vars=() cmd_vars=()
+        declare line=''
+
+        # Parse tags and vars in tag commands
+        cache.__read_tags() { shift && [[ -z "$*" ]] || tags+=("$@"); }
+        declare -a tags_vars=()
+        ! typeset -Fp dotfile.tags &>/dev/null ||
+            while read -r line; do
+                bootstrap.parse_tag "$df_name" "$line" cache.__read_tags || exit
+                bootstrap.collect_cmd_vars "$df_name" "$line" cmd_vars || exit
+                tags_vars+=("${cmd_vars[@]}")
+            done <<<"$(typeset -fp dotfile.tags | tail -n +3 | head -n -1)"
+
+        # Parse deps and vars in dep commands
+        cache.__read_deps() {
+            local -A dep=()
+            dep[cmd]="$1" dep[check]="$2" dep[method]="$3" dep[install]="$4"
+            local dep_cmd=''
+            dep_cmd="$(typeset -p dep)"
+            deps+=("dep=${dep_cmd#*dep=}")
+        }
+        declare -a deps_vars=()
+        ! typeset -Fp dotfile.deps &>/dev/null ||
+            while read -r line; do
+                bootstrap.parse_dep "$df_name" "$line" cache.__read_deps || exit
+                bootstrap.collect_cmd_vars "$df_name" "$line" cmd_vars || exit
+                deps_vars+=("${cmd_vars[@]}")
+            done <<<"$(typeset -fp dotfile.deps | tail -n +3 | head -n -1)"
+
+        # Parse vars in install commands and template files
+        cache.__read_template_vars() {
+            local install_cmd="$1" src="$2"
+            [[ "$install_cmd" == T ]] || return 0
+            local -a tpl_vars=()
+            pushd "$df_dir" &>/dev/null || exit
+            bootstrap.generate_vars "$df_name" || exit
+            local output=''
+            output="$(
+                source "$BDM_RUNTIME_DIR/vars/$df_name" &>/dev/null
+                bpt.main collect-vars <"$df_dir/$src"
+                __ret=$? && echo / && exit "$__ret"
+            )" || {
+                log.error "Error collecting vars from '$df_dir/$src'"
+                exit 1
+            }
+            mapfile -t tpl_vars < <(printf %s "${output%/}")
+            popd &>/dev/null || exit 1
+            template_vars+=("${tpl_vars[@]}")
+        }
+        declare -a install_vars=() template_vars=()
+        ! typeset -Fp dotfile.install &>/dev/null ||
+            while read -r line; do
+                bootstrap.parse_install "$df_name" "$line" cache.__read_template_vars || exit
+                bootstrap.collect_cmd_vars "$df_name" "$line" cmd_vars || exit
+                install_vars+=("${cmd_vars[@]}")
+            done <<<"$(typeset -fp dotfile.install | tail -n +3 | head -n -1)"
+
+        # Deduplicate tags
+        declare -A dedup_tags=()
+        for tag in "${tags[@]}"; do dedup_tags["$tag"]=1; done
+        tags=("${!dedup_tags[@]}")
+
+        # Deduplicate vars
+        declare -A dedup_vars=()
+        for var in "${tags_vars[@]}" "${deps_vars[@]}" \
+            "${install_vars[@]}" "${template_vars[@]}"; do
+            dedup_vars["$var"]=1
         done
+        vars=("${!dedup_vars[@]}")
+
+        # Remove export attribute from tags/deps/vars, then print them
+        export -n tags deps vars
+        typeset -p tags deps vars
+    )" || return 1 # }}}
+
+    local -a tags=() deps=() vars=()
+    eval "$meta_cmd"
+
+    local OIFS="$IFS" IFS=$'\n'
+    c_df_tags["$df_name"]="${tags[*]}"
+    c_df_vars["$df_name"]="${vars[*]}"
+    IFS="$OIFS"
+    for dep in "${deps[@]}"; do cache.__df_deps_add_record "$df_name" "$dep"; done
+
+    # Add tags -> df map
+    for tag in "${tags[@]}"; do
+        [[ ${c_tags_df["$tag"]} == *${df_name}$'\n'* ]] ||
+            c_tags_df["$tag"]+="$df_name"$'\n'
     done
+
+    cache.__save_df
+}
+
+cache.__save_df() {
+    local __PFX='__bdm_cache'
+    typeset -p \
+        "${__PFX}_df_c" "${__PFX}_df_h" \
+        "${__PFX}_df_t" "${__PFX}_t_df" \
+        "${__PFX}_df_d" "${__PFX}_df_v" \
+        >|"$BDM_CACHE_DIR/dotfiles.cache"
+}
+
+cache.__load_all_dfs() {
+    local -a dotfiles=()
+
+    for repo in "${BDM_DOTFILE_DIRS[@]}"; do
+        [[ -d "$BDM_DOTFILE_ROOT/$repo" ]] || {
+            log.warning "Dotfiles repo '$BDM_DOTFILE_ROOT/$repo' does not exist"
+            continue
+        }
+        # shellcheck disable=SC2064
+        trap "$(shopt -p nullglob dotglob failglob); trap - RETURN" RETURN
+        shopt -s nullglob dotglob
+        shopt -u failglob
+        dotfiles+=("$BDM_DOTFILE_ROOT/$repo/"*)
+    done
+    local -A dotfiles_set=()
+    for dotfile in "${dotfiles[@]}"; do dotfiles_set["$dotfile"]=1; done
+
+    # Remove deleted dotfiles cache
+    for dotfile in "${!c_df_ctime[@]}"; do
+        [[ -n "${dotfiles_set["$dotfile"]}" ]] || cache.__remove_df "$dotfile"
+    done
+
+    # Load changed dotfile cache
+    for dotfile in "${dotfiles[@]}"; do
+        [[ ! -f "${dotfile}/bootstrap.sh" ]] ||
+            cache.__load_df "$dotfile" || return 1
+    done
+}
+
+# $1: Result array
+cache.__prelude_df.get_all_dotfiles() {
+    cache.__load_all_dfs
+    local -n __res_ref="$1"
+    __res_ref=("${!c_df_ctime[@]}")
+}
+
+# $1: Result array
+# ${@:2}: Tags
+cache.__prelude_df.find_dotfiles_by_tags() {
+    cache.__load_all_dfs
+    local -n __res_ref="$1" && shift
+    local -A unique_dotfiles=()
+    for tag in "$@"; do
+        local -a dotfiles=()
+        mapfile -t dotfiles < <(printf %s "${c_tags_df["$tag"]}")
+        for dotfile in "${dotfiles[@]}"; do unique_dotfiles[$dotfile]=1; done
+    done
+    __res_ref=("${!unique_dotfiles[@]}")
+}
+
+# $1: Result array
+# ${@:2}: list of dotfiles or tags. 'all' or 't:all' to specify all dotfiles.
+# print: list of valid dotfiles, one per line
+cache.filter_valid_dotfiles() {
+    local -n __res_ref="$1" && shift
+    local -a items=("$@")
+    [[ $# -eq 1 && ($1 == "all" || $1 == "t:all") ]] && {
+        items=()
+        cache.get_all_dotfiles items
+    }
+
+    # filter out invalid dotfiles and tags
+    local -A valid_dotfiles=()
+    local -a filter_tags=()
+    for item in "${items[@]}"; do
+        [[ ! "$item" =~ ^t: ]] || {
+            filter_tags+=("${item#t:}")
+            continue
+        }
+        ! find_dotfile_dir "$item" >/dev/null || {
+            valid_dotfiles["$item"]=1
+            continue
+        }
+        filter_tags+=("$item")
+    done
+
+    local -a extra_dotfiles=()
+    cache.find_dotfiles_by_tags extra_dotfiles "${filter_tags[@]}"
+    for dotfile in "${extra_dotfiles[@]}"; do valid_dotfiles["$dotfile"]=1; done
+    __res_ref=("${!valid_dotfiles[@]}")
+}
+
+# $1: Path to the dotfile directory
+# $2: result string name
+cache.__prelude_df.dotfile_hash() {
+    cache.__load_df "$1" || return 1
+    local -n __str_ref="$2"
+    __str_ref="${c_df_hashs["$(basename "$1")"]}"
+}
+
+# $1: Path to the dotfile directory
+# $2: result array name
+cache.__prelude_df.dotfile_tags() {
+    cache.__load_df "$1" || return 1
+    local df_name=''
+    df_name="$(basename "$1")"
+    local -a tags=()
+    mapfile -t tags < <(printf %s "${c_df_tags["$df_name"]}")
+    local -n __res_ref="$2"
+    __res_ref=("${tags[@]}")
+}
+
+# $1: Path to the dotfile directory
+# $2: result array name
+# Result a list, each item is a dict definition ready to be evaluated,
+# e.g. 'dep=([cmd]=X [check]=xxx [method]=xxx [install]=xxx)'
+cache.__prelude_df.dotfile_deps() {
+    cache.__load_df "$1" || return 1
+    local df_name=''
+    df_name="$(basename "$1")"
+    cache.__df_deps_get_records "$df_name" "$2"
+}
+
+# $1: Path to the dotfile directory
+# $2: result array name
+cache.__prelude_df.dotfile_vars() {
+    cache.__load_df "$1" || return 1
+    local df_name=''
+    df_name="$(basename "$1")"
+    local -a vars=()
+    mapfile -t vars < <(printf %s "${c_df_vars["$df_name"]}")
+    local -n __res_ref="$2"
+    __res_ref=("${vars[@]}")
 }
 
 cache.__wrap_functions

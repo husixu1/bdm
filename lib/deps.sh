@@ -4,109 +4,8 @@
 # shellcheck source=utils.sh
 # shellcheck source=cache.sh
 
-
 # Dependency Management ########################################################
 ################################################################################
-# $1 dependency string
-# print: <type> <name> <install-type> <install-name>, separated with space,
-# can be read into variable with `read -r type name i_type i_name`
-parse_dep_info() {
-    local dep_check="${1%%::*}"
-    if [[ "$1" == *::* ]]; then
-        local dep_install="${1##*::}"
-    else
-        local dep_install=""
-    fi
-
-    local -A check_prefix_map=(
-        ["v"]="virtual" ["fi"]="file" ["fu"]="function"
-        ["d"]="dotfile" ["e"]="executable"
-    )
-
-    local dep_type=""
-    local dep_name=""
-    local number_virtual=0
-    if [[ -z $dep_check ]]; then
-        dep_type="virtual"
-        dep_name="virtual-$number_virtual"
-        ((++number_virtual))
-    else
-        local match_prefix=false
-        for prefix in "${!check_prefix_map[@]}"; do
-            if [[ $dep_check =~ ^${prefix}[[:alnum:]]*:[[:print:]]+$ ]]; then
-                dep_type="${check_prefix_map[$prefix]}"
-                dep_name="${dep_check#"${prefix}"*:}"
-                match_prefix=true
-                break
-            fi
-        done
-
-        if ! $match_prefix; then
-            if [[ $dep_check =~ ^[[:alnum:]]*:[[:print:]]+$ ]]; then
-                dep_type="unknown"
-                dep_name="unknown"
-            else
-                # If command not found, and bootstrap script for the dotfile
-                # of the same name is found, treat as dotfile.
-                # In all other cases still treat as executable.
-                if ! command -v "$dep_check" >/dev/null 2>&1 &&
-                    find_dotfile_dir "$dep_check" >/dev/null 2>&1; then
-                    dep_type="dotfile"
-                    dep_name="$dep_check"
-                else
-                    dep_type="executable"
-                    dep_name="$dep_check"
-                fi
-            fi
-        fi
-    fi
-
-    local -A install_prefix_map=(["s"]="system" ["u"]="user" ["f"]="function" ["a"]="aur")
-
-    local install_type=""
-    local install_name=""
-    if [[ $dep_type == "dotfile" ]]; then
-        # installation type and name is invalid for dotfiles
-        install_type="_"
-        install_name="_"
-    elif [[ $dep_type == "executable" && -z "$dep_install" ]]; then
-        # if item after `::` is not specified, and dep_type is executable,
-        # treat as a system package with the of the same name
-        install_type="system"
-        install_name="${dep_check#*:}"
-    elif [[ -z "$dep_install" ]]; then
-        # if item after `::` is not specified, report error
-        install_type="unspecified"
-        install_name="unspecified"
-    else
-        local match_prefix=false
-        for prefix in "${!install_prefix_map[@]}"; do
-            if [[ $dep_install =~ ^${prefix}[[:alnum:]]*:[[:print:]]+$ ]]; then
-                install_type="${install_prefix_map[$prefix]}"
-                install_name="${dep_install#"${prefix}"*:}"
-                match_prefix=true
-                break
-            fi
-        done
-
-        if ! $match_prefix; then
-            if [[ $dep_install =~ ^[[:alnum:]]*:[[:print:]]+$ ]]; then
-                install_type="unknown"
-                install_name="unknown"
-            else
-                # if no prefix is detected, default to system package if $ISROOT is
-                # set, otherwise default to usermode package
-                if $ISROOT; then
-                    install_type="system"
-                else
-                    install_type="user"
-                fi
-                install_name="${dep_install}"
-            fi
-        fi
-    fi
-    echo "$dep_type $dep_name $install_type $install_name"
-}
 
 # $@: dotfiles to install
 dependency_loop_detection() {
@@ -158,8 +57,8 @@ dependency_loop_detection() {
             return 1
         fi
 
-        local -a depends
-        mapfile -t depends < <(extract_dotfile_depends "$cur_dotfile")
+        local -a depends=()
+        extract_dotfile_depends "$cur_dotfile" depends
 
         if [[ ${#depends[@]} -ne 0 ]]; then
             exam_queue=("${depends[@]}" "${exam_queue[@]}")
@@ -173,188 +72,147 @@ dependency_loop_detection() {
     return 0
 }
 
-# $@: all dotfiles to install
+# $1: Result array name
+# $@: All dotfiles to install
 list_and_sort_dependencies() {
-    local -a exam_queue
-    for dotfile in "$@"; do
-        exam_queue+=("$dotfile")
-    done
+    local -a __res_ref="$1" && shift
+    local -a exam_queue=("$@")
 
     # Use BFS to get the topological order.
     # Yeah I know this function can be merged with dependency_loop_detection,
     # but for the sake of simplicity and readability I'll just use BFS here.
     for ((i = 0; i < ${#exam_queue[@]}; ++i)); do
         local cur_dotfile="${exam_queue[$i]}"
-        local -a depends
-        mapfile -t depends < <(extract_dotfile_depends "$cur_dotfile")
+        local -a depends=()
+        extract_dotfile_depends "$cur_dotfile" depends
         if [[ ${#depends[@]} -ne 0 ]]; then
             exam_queue+=("${depends[@]}")
         fi
     done
 
-    local -A unique_set
+    __res_ref=()
+    local -A unique_set=()
     for ((i = 1; i <= ${#exam_queue[@]}; ++i)); do
         if [[ -z ${unique_set[${exam_queue[-$i]}]} ]]; then
             unique_set[${exam_queue[-$i]}]=1
-            echo "${exam_queue[-$i]}"
+            __res_ref+=("${exam_queue[-$i]}")
         fi
     done
 }
 
-# Extract `d*:` types dependencies from dotfiles' bootstrap file
-# $1: name of the dotfile
+# Extract dotfile (D) dependencies from dotfiles' bootstrap file
+# $1: Name of the dotfile
+# $2: Name of result array
 extract_dotfile_depends() {
     # avoid variable contamination of parent shell
     local -a deps=()
-    mapfile -t deps < <(cache.dotfile_deps "$1")
+    cache.dotfile_deps "$1" deps
     if [[ "${#deps[@]}" -eq 0 ]]; then return 0; fi
 
-    for dep in "${deps[@]}"; do
-        read -r dep_type dep_name _ _ <<<"$(parse_dep_info "$dep")"
-        if [[ $dep_type == "dotfile" ]]; then
-            echo "$dep_name"
-        fi
+    local -n __res_ref="$2"
+    for dep_cmd in "${deps[@]}"; do
+        local dep=() && eval "$dep_cmd"
+        [[ "${dep[cmd]}" != "D" ]] || __res_ref+=("${dep[check]}")
     done
 }
 
-# $1 dotfile dir name
+# $1: Dotfile dir name
+# $2: Result array name
 # ${install_options[depends]} affects the behavior of this function
-# print: a list of missing depends, one per line
+# Result array will contain a list of missing dep commands
 # return: 0 for success, 1 for fail
 check_depends() {
-    (
-        # run in subshell. exit when any error happens
-        set -eo pipefail
+    unset tags
+    local -a deps=()
+    cache.dotfile_deps "$1" deps
+    if [[ -z ${deps[*]} ]]; then return 0; fi
 
-        unset tags
-        local -a deps=()
-        mapfile -t deps <<<"$(cache.dotfile_deps "$1")"
-        if [[ -z ${deps[*]} ]]; then return 0; fi
+    # these variables are defined in subshell and
+    # does not interfere with the variables outside
+    declare -a missing_deps=()
 
-        # these variables are defined in subshell and
-        # does not interfere with the variables outside
-        declare -a missing_deps=()
+    # Check dependency files before installing
+    for dep_cmd in "${deps[@]}"; do
+        local -a dep=() && eval "$dep_cmd"
+        case "${dep[cmd]}" in
+        # Test if file exists
+        'F') [[ -e ${deps[check]} ]] || missing_deps+=("$dep_cmd") ;;
+        # Item is virtual, skip checking, but list as install
+        'V') [[ ${install_options[depends]} == 'install' ]] || missing_deps+=("$dep_cmd") ;;
+        # Use a function to decide if item exists
+        'N') (
+            { bootstrap_path="$(find_bootstrap_sh "$1")" &&
+                source "$bootstrap_path" >/dev/null; } || exit
+            ${dep[check]} || exit
+        ) || missing_deps+=("$dep_cmd") ;;
+        # Test if executable exists in $PATH
+        'E') command -v "$dep_name" >/dev/null 2>&1 || missing_deps+=("$dep_cmd") ;;
+        # Dotfile dependency is already handled before checking.
+        'D') : ;;
+        *)
+            log.error "$dotfile: unrecognized dependency type '${dep[cmd]}'"
+            return 1
+            ;;
+        esac
+    done
 
-        # Check dependency files before installing
-        for dep in "${deps[@]}"; do
-            read -r dep_type dep_name _ _ <<<"$(parse_dep_info "$dep")"
-            case "$dep_type" in
-            'file')
-                # test if file exists
-                if [[ ! -e $dep_name ]]; then
-                    missing_deps+=("$dep")
-                fi
-                ;;
-            'virtual')
-                # item is virtual, skip checking, but list as install
-                if [[ ${install_options[depends]} == 'install' ]]; then
-                    missing_deps+=("$dep")
-                fi
-                ;;
-            'function')
-                # if dep_type is function, update corresponding functions
-                bootstrap_path="$(find_bootstrap_sh "$1")" || return 1
-                source "$bootstrap_path" >/dev/null
+    if [[ ${#missing_deps[@]} -gt 0 ]]; then
+        log.warning "$dotfile: Dependency missing: ${missing_deps[*]}" >&2
+    fi
 
-                # Use a function to decide if item exists
-                set +e
-                (
-                    set -e
-                    ${dep_name#fu*:}
-                )
-                if [[ $? != 0 ]]; then
-                    missing_deps+=("$dep")
-                fi
-                set -e
-                ;;
-            'executable')
-                # test if executable exists in $PATH
-                if ! command -v "$dep_name" >/dev/null 2>&1; then
-                    missing_deps+=("$dep")
-                fi
-                ;;
-            'dotfile')
-                : # Skip. dotfile dependency is already handled before checking.
-                ;;
-            'unknown')
-                log.error "$dotfile: unrecognized dependency prefix in '$dep'"
-                return 1
-                ;;
-            esac
-        done
+    local -n __res_ref=()
+    local able_to_meet_dependency=true
+    for dep_cmd in "${missing_deps[@]}"; do
 
-        if [[ ${#missing_deps[@]} -gt 0 ]]; then
-            log.warning "$dotfile: Dependency missing: ${missing_deps[*]}" >&2
-        fi
+        # pass to outer shell
+        __res_ref+=("$dep_cmd")
 
-        local able_to_meet_dependency=true
-        for dep in "${missing_deps[@]}"; do
-
-            # pass to outer shell
-            echo "$dep"
-
-            # check if this dependency can be met
-            read -r _ _ install_type install_name <<<"$(parse_dep_info "$dep")"
-            if [[ $install_type == 'unknown' || \
-                $install_type == 'unspecified' ]]; then
-                log.error "$dotfile: Dependency '$dep': installation method $install_type."
-                able_to_meet_dependency=false
-            fi
-        done
-
-        $able_to_meet_dependency
-    )
+        # check if this dependency can be met
+        local -a dep=() && eval "$dep_cmd"
+        [[ ${dep[method]} ]] || {
+            log.error "$dotfile: Dependency '$dep_cmd': installation method not specified."
+            able_to_meet_dependency=false
+        }
+    done
+    $able_to_meet_dependency
 }
 
-# $1: dotfile dir name
-# ${@:1}: a list of missing deps in the `deps` array
+# Install missing dependencies
+# $1: Dotfile dir name
+# $2: Name of the array containing a list of missing deps (returned by check_depends)
 # return: 0 for success, 1 for fail
 install_depends() {
-
     local dotfile=$1
-    shift
-    local -a missing_deps=("$@")
-    # 2. install all the missing dependencies
-    (
-        set -eo pipefail
-        unset deps
+    local -n __missing_deps_ref="$2"
 
-        for dep in "${missing_deps[@]}"; do
-            read -r _ _ install_type install_name <<<"$(parse_dep_info "$dep")"
-            case $install_type in
-            'function')
-                install_pkg_command="${install_name}"
-                # update functions if install_type is functions
-                bootstrap_path="$(find_bootstrap_sh "$dotfile")" || return 1
-                source "$bootstrap_path" >/dev/null 2>&1
-                ;;
-            'system')
-                # package should be installed through package manager.
-                install_pkg_command="install_system_package_$DISTRO ${install_name}"
-                ;;
-            'user')
-                install_pkg_command="install_userland_package_pkgsrc ${install_name}"
-                ;;
-            'aur')
-                install_pkg_command="install_aur_package ${install_name}"
-                ;;
-            esac
+    for dep_cmd in "${__missing_deps_ref[@]}"; do
+        local -a dep=() && eval "$dep_cmd"
+        case "${dep[method]}" in
+        'function')
+            install_pkg_command="${dep[install]}"
+            ;;
+        'system')
+            # package should be installed through package manager.
+            install_pkg_command="install_system_package_$DISTRO ${dep[install]}"
+            ;;
+        'user')
+            install_pkg_command="install_userland_package_pkgsrc ${dep[install]}"
+            ;;
+        'aur')
+            install_pkg_command="install_aur_package ${dep[install]}"
+            ;;
+        esac
 
-            # package should be installed through function, in a subshell,
-            # so that set -e works correctly (both "exceptions" and returned
-            # error code are captured)
-            # We have to use this crooked way to simulate try-catch in an errexit environment ...
-            # see https://stackoverflow.com/questions/29532904/bash-subshell-errexit-semantics
-            set +e
-            (
-                set -e
-                $install_pkg_command
-            )
-            [[ $? == 0 ]] || {
-                log.error "$dotfile: Failed to process dependency $dep. Aborting ..."
-                return 1
-            }
-            set -e
-        done
-    )
+        # Errexit in subshell will be shadowed by outer ||
+        # See https://stackoverflow.com/questions/29532904
+        (
+            [[ ${dep[method]} != function ]] ||
+                { bootstrap_path="$(find_bootstrap_sh "$dotfile")" &&
+                    source "$bootstrap_path" >/dev/null 2>&1; } || exit
+            $install_pkg_command || exit
+        ) || {
+            log.error "$dotfile: Failed to process dependency $dep_cmd. Aborting ..."
+            return 1
+        }
+    done
 }
