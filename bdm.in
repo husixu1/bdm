@@ -198,7 +198,6 @@ bdm.main() {
         ;;
     esac
 
-    cache.update_cache || return $?
     case $cmd in
     i*)
         # Install a package
@@ -802,20 +801,19 @@ bdm.new() {
 # $1 (optional): file to store the results. Defaults to $BDM_RC_RESULT.
 bdm.__read_rc_file() {
     local result_file="${1:-$BDM_RC_RESULT}"
-    local bdm_rc=""
+    local bdm_rc='' global_cfgs_cmd=''
     : >|"$result_file"
     for f in "${bdm_rc_paths[@]}"; do
-        [[ -f "$f" ]] && {
-            bdm_rc="$f"
-            # read_ini --prefix CONF --booleans 0 "$config"
-            if ! env -i "$(realpath /proc/$$/exe)" -; then
-                log.error "Error reading rc file $f"
-                return 1
-            fi <<EOF
+        [[ -f "$f" ]] || continue
+        bdm_rc="$f"
+        # read_ini --prefix CONF --booleans 0 "$config"
+        if ! env -i "$(realpath /proc/$$/exe)" -; then
+            log.error "Error reading rc file $f"
+            return 1
+        fi <<EOF
 source "$f" || exit 1
 for var in "\${!CONF__@}"; do declare -p "\${var}" >> "$result_file"; done
 EOF
-        }
     done
 
     [[ -n $bdm_rc ]] || {
@@ -823,6 +821,22 @@ EOF
         for f in "${bdm_rc_paths[@]}"; do log.error "  - $f"; done
         exit 1
     }
+
+    # Export CONF__bdm__*
+    global_cfgs_cmd="$( # shellcheck source=/dev/null
+        source "$BDM_RC_RESULT" || exit
+        for var in "${!CONF__@}"; do
+            [[ ! $var =~ ^CONF__bdm__ ]] || {
+                cmd="$(declare -p "$var")"
+                cmd="declare -g ${cmd#declare}"
+                echo "$cmd"
+            }
+        done
+    )" || {
+        log.error "Internal Error: Failed to parse vars file '$1'."
+        return 1
+    }
+    eval "$global_cfgs_cmd"
 }
 
 # $1: file to edit
