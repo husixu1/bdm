@@ -48,7 +48,7 @@ dependency_loop_detection() {
         fi
 
         # read all dependency of current dotfile
-        if ! find_dotfile_dir "$cur_dotfile" >/dev/null; then
+        if ! find_dotfile_dir "$cur_dotfile"; then
             local chain
             chain=$(printf "%s -> " "${deps_stack[@]}")
             chain+="$cur_dotfile"
@@ -106,7 +106,9 @@ list_and_sort_dependencies() {
 extract_dotfile_depends() {
     # avoid variable contamination of parent shell
     local -a deps=()
-    cache.dotfile_deps "$1" deps
+    local dotfile_dir=''
+    find_dotfile_dir "$1" dotfile_dir || return
+    cache.dotfile_deps "$dotfile_dir" deps
     if [[ "${#deps[@]}" -eq 0 ]]; then return 0; fi
 
     local -n __res_ref="$2"
@@ -124,7 +126,9 @@ extract_dotfile_depends() {
 check_depends() {
     unset tags
     local -a deps=()
-    cache.dotfile_deps "$1" deps
+    local dotfile_dir=''
+    find_dotfile_dir "$1" dotfile_dir || return
+    cache.dotfile_deps "$dotfile_dir" deps
     if [[ -z ${deps[*]} ]]; then return 0; fi
 
     # these variables are defined in subshell and
@@ -141,7 +145,7 @@ check_depends() {
         'V') [[ ${install_options[depends]} == 'install' ]] || missing_deps+=("$dep_cmd") ;;
         # Use a function to decide if item exists
         'N') (
-            { bootstrap_path="$(find_bootstrap_sh "$1")" &&
+            { find_bootstrap_sh "$1" bootstrap_path &&
                 source "$bootstrap_path" >/dev/null; } || exit
             ${dep[check]} || exit
         ) || missing_deps+=("$dep_cmd") ;;
@@ -207,7 +211,7 @@ install_depends() {
         # See https://stackoverflow.com/questions/29532904
         (
             [[ ${dep[method]} != function ]] ||
-                { bootstrap_path="$(find_bootstrap_sh "$dotfile")" &&
+                { find_bootstrap_sh "$dotfile" bootstrap_path &&
                     source "$bootstrap_path" >/dev/null 2>&1; } || exit
             $install_pkg_command || exit
         ) || {

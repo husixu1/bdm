@@ -5,7 +5,6 @@ declare __DEFINED_UTILS_SH=1
 # Dotfiles Related #############################################################
 ################################################################################
 
-
 # Split args by spaces. Quoted args are not split. Quotes are consumed.
 # From: https://stackoverflow.com/a/12823008
 # $1: String to split
@@ -99,28 +98,32 @@ gen_uuid() {
 
 # find the directory of the dotfile
 # $1: name of the dotfile
-# print: absolute path to the dotfile dir
-# return: 1 if not found
+# $2: (optional) name of the result string
+# return: 1 if not found, 0 otherwise
 find_dotfile_dir() {
-    for dir in "${BDM_DOTFILE_DIRS[@]}"; do
-        if [[ -d "$BDM_DOTFILE_ROOT/$dir/$1" &&
-            -f "$BDM_DOTFILE_ROOT/$dir/$1/bootstrap.sh" ]]; then
-            echo "$BDM_DOTFILE_ROOT/$dir/$1"
-            return 0
-        fi
+    local __df_dir=''
+    [[ -z $2 ]] || local -n __res_path="$2"
+    for __df_dir in "${BDM_DOTFILE_DIRS[@]}"; do
+        [[ -d "$BDM_DOTFILE_ROOT/$__df_dir/$1" &&
+            -f "$BDM_DOTFILE_ROOT/$__df_dir/$1/bootstrap.sh" ]] || continue
+        [[ -z $2 ]] || __res_path="$BDM_DOTFILE_ROOT/$__df_dir/$1"
+        return 0
     done
     return 1
 }
 
+# find path to the bootstrap.sh of the dotfile
 # $1: name of the dotfile
-# print: absolute path to the dotfile dir
+# $2: name of the result string
 # return: 1 if not found
 find_bootstrap_sh() {
-    dir=$(find_dotfile_dir "$1") || {
+    local __bs_dir=''
+    local -n __res_path="$2"
+    find_dotfile_dir "$1" __bs_dir || {
         log.error "Cannot find bootstrap.sh for $1"
         return 1
     }
-    echo "$dir/bootstrap.sh"
+    __res_path="$__bs_dir/bootstrap.sh"
 }
 
 require_and_hold_root_access() {

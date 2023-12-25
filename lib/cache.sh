@@ -519,7 +519,7 @@ cache.filter_valid_dotfiles() {
             filter_tags+=("${item#t:}")
             continue
         }
-        ! find_dotfile_dir "$item" >/dev/null || {
+        ! find_dotfile_dir "$item" || {
             valid_dotfiles["$item"]=1
             continue
         }

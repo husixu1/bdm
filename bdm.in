@@ -433,7 +433,7 @@ bdm.install() {
 
         # 3. install dotfiles
         (
-            { bootstrap_path="$(find_bootstrap_sh "$dotfile")" &&
+            { find_bootstrap_sh "$dotfile" bootstrap_path &&
                 source "$bootstrap_path" >/dev/null; } || exit
             dotfile.__install "$(dirname "$bootstrap_path")" || exit
         )
@@ -444,7 +444,7 @@ bdm.install() {
 
         # 4. execute post-install function
         (
-            { bootstrap_path="$(find_bootstrap_sh "$dotfile")" &&
+            { find_bootstrap_sh "$dotfile" bootstrap_path &&
                 source "$bootstrap_path" >/dev/null; } || exit
             [[ $(type -t "dotfile.post_install") != "function" ]] ||
                 dotfile.post_install || exit
@@ -457,8 +457,8 @@ bdm.install() {
 
     for dotfile in "${dotfiles[@]}"; do
         (
-            bootstrap_path="$(find_bootstrap_sh "$dotfile")" || exit
-            source "$bootstrap_path" >/dev/null
+            { find_bootstrap_sh "$dotfile" bootstrap_path &&
+                source "$bootstrap_path" >/dev/null; } || exit
             [[ $(type -t "dotfile.post_install_all") != "function" ]] || dotfile.post_install_all
         ) || {
             log.warning "Failed to execute dotfile.post_install_all of $dotfile"
@@ -481,9 +481,8 @@ bdm.remove() {
 
         # uninstall dotfiles
         (
-            bootstrap_path="$(find_bootstrap_sh "$dotfile")" || exit
-            # shellcheck source=/dev/null
-            source "$bootstrap_path" >/dev/null
+            { find_bootstrap_sh "$dotfile" bootstrap_path &&
+                source "$bootstrap_path" >/dev/null; } || exit
             dotfile.__uninstall >/dev/null
         ) || {
             log.warning "Failed uninstalling $dotfile"
@@ -570,8 +569,8 @@ bdm.list() {
         meta_cmd="${tmp_db[meta]}"
         eval "$meta_cmd"
         local bootstrap_sh_status=" Good✔ "
-        local bootstrap_file
-        if ! bootstrap_file="$(find_bootstrap_sh "$dotfile_name")"; then
+        local bootstrap_file=''
+        if ! find_bootstrap_sh "$dotfile_name" bootstrap_file; then
             bootstrap_sh_status="Missing"
         elif [[ "${record[hash]}" != "$(hash_file "$bootstrap_file")" ]]; then
             bootstrap_sh_status="Updated"
@@ -703,8 +702,8 @@ bdm.edit() {
             fi
 
             if [[ "${record[type]}" == "dir" ]]; then
-                local bootstrap_path
-                bootstrap_path="$(find_bootstrap_sh "$dotfile_name")" || return $?
+                local bootstrap_path=''
+                find_bootstrap_sh "$dotfile_name" bootstrap_path || return $?
                 bdm.__edit_file "$bootstrap_path"
             elif [[ "${record[type]}" == "link" ]]; then
                 bdm.__edit_file "${record[source]}"
@@ -712,8 +711,8 @@ bdm.edit() {
                 bdm.__edit_file "${record[source]}"
             elif [[ "${record[type]}" == "template" ]]; then
                 read -r cmd _ <<<"${record[src]}"
-                local dotfile_dir
-                dotfile_dir="$(find_dotfile_dir "$dotfile_name")" || return $?
+                local dotfile_dir=''
+                find_dotfile_dir "$dotfile_name" dotfile_dir || return $?
 
                 # Test whether the first component of tempalte cmd is a file inside the src dir.
                 # If is, then we open for edit, otherwise we don't.
@@ -721,7 +720,7 @@ bdm.edit() {
                     bdm.__edit_file "$cmd"
                 else
                     local bootstrap_path
-                    bootstrap_path="$(find_bootstrap_sh "$dotfile_name")" || return $?
+                    find_bootstrap_sh "$dotfile_name" bootstrap_path || return $?
                     bdm.__edit_file "$bootstrap_path"
                 fi
             fi
@@ -738,8 +737,8 @@ bdm.new() {
         return 1
     }
 
-    local old_dir
-    if old_dir="$(find_dotfile_dir "$1")"; then
+    local old_dir=''
+    if find_dotfile_dir "$1" old_dir; then
         log.error "$1 already exists ($old_dir)"
         return 1
     fi
