@@ -52,7 +52,7 @@ bootstrap.__render_cmd() {
 
     # Remove trailing ';'
     cmd="${cmd%;}"
-    split_args "$cmd" "$res_name"
+    utils.split_args "$cmd" "$res_name"
 }
 
 # $1: Dotfile name

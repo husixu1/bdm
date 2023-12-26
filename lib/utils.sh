@@ -10,7 +10,7 @@ declare __DEFINED_UTILS_SH=1
 # $1: String to split
 # $2: Result array name
 # shellcheck disable=SC2015
-split_args() {
+utils.split_args() {
     local string="$1"
     local -n __res_ref="$2" && __res_ref=()
     local str='' q='' c='' # str: current string, q: quote char, c: current char
@@ -32,13 +32,13 @@ split_args() {
     [[ -z $q ]] || { log.error "Error parsing '$str'." && return 1; }
 }
 
-get_ctime_ms() {
+utils.get_ctime_ms() {
     printf '%s' "$(date -d "$(stat -c %z "$1")" +%s.%09N)"
 }
 
 # $1: path to the file
 # print: file hash
-hash_file() {
+utils.hash_file() {
     local md5
     read -r md5 _ <<<"$(md5sum "$1")"
     echo "${md5[0]}"
@@ -47,7 +47,7 @@ hash_file() {
 # $1: directory 1
 # $2: directory 2
 # return: 0 if they are the same, 1 otherwise
-compare_directories() {
+utils.compare_directories() {
     local dir1 dir2 list1 list2
     dir1="$1"
     dir2="$2"
@@ -69,12 +69,12 @@ compare_directories() {
 
         # Test path1 == path2
         [[ ! -f "$path2" ]] ||
-            [[ $(hash_file "$path1") == $(hash_file "$path2") ]] || return 1
+            [[ $(utils.hash_file "$path1") == $(utils.hash_file "$path2") ]] || return 1
     done
     return 0
 }
 
-gen_uuid() {
+utils.gen_uuid() {
     if [[ -f /proc/sys/kernel/random/uuid ]]; then
         cat /proc/sys/kernel/random/uuid
     else
@@ -100,7 +100,7 @@ gen_uuid() {
 # $1: name of the dotfile
 # $2: (optional) name of the result string
 # return: 1 if not found, 0 otherwise
-find_dotfile_dir() {
+utils.find_dotfile_dir() {
     local __df_dir=''
     [[ -z $2 ]] || local -n __res_path="$2"
     for __df_dir in "${BDM_DOTFILE_DIRS[@]}"; do
@@ -116,17 +116,17 @@ find_dotfile_dir() {
 # $1: name of the dotfile
 # $2: name of the result string
 # return: 1 if not found
-find_bootstrap_sh() {
+utils.find_bootstrap_sh() {
     local __bs_dir=''
     local -n __res_path="$2"
-    find_dotfile_dir "$1" __bs_dir || {
+    utils.find_dotfile_dir "$1" __bs_dir || {
         log.error "Cannot find bootstrap.sh for $1"
         return 1
     }
     __res_path="$__bs_dir/bootstrap.sh"
 }
 
-require_and_hold_root_access() {
+utils.require_and_hold_root_access() {
     # At least `sudo` is needed
     type sudo >/dev/null 2>&1 || {
         log.error "the 'sudo' program is needed for running this script"
@@ -155,13 +155,13 @@ require_and_hold_root_access() {
     done &
     pid=$!
 
-    trap_add "kill -- $pid" SIGINT SIGTERM EXIT
+    utils.trap_add "kill -- $pid" SIGINT SIGTERM EXIT
 }
 
 # from https://stackoverflow.com/questions/3338030#answer-7287873
 # $1: cmd
 # ${@:2} signals to trap
-trap_add() {
+utils.trap_add() {
     trap_add_cmd=$1
     shift || log.error "${FUNCNAME[0]} usage error"
     for trap_add_name in "$@"; do

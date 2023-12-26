@@ -132,7 +132,7 @@ cache.__load_dbs() {
         old_ctimes+="${c_db_ctime["$db"]} $db.db"$'\n'
     done
     for db_file in "${db_files[@]}"; do
-        new_ctimes+="$(get_ctime_ms "$db_file") $db_file"$'\n'
+        new_ctimes+="$(utils.get_ctime_ms "$db_file") $db_file"$'\n'
     done
     mapfile -t add_dbs < <(comm -13 \
         <(sort <<<"$old_ctimes") <(sort <<<"$new_ctimes"))
@@ -146,7 +146,7 @@ cache.__load_dbs() {
         # Test if db content changed/added. If content not changed,
         # no update other than ctime is needed
         [[ -z "${c_db_ctime[$db]}" ]] || {
-            [[ ${c_db_hashs[$db]} != "$(hash_file "$db_file")" ]] || {
+            [[ ${c_db_hashs[$db]} != "$(utils.hash_file "$db_file")" ]] || {
                 c_db_ctime["$db"]="$ctime"
                 continue
             }
@@ -156,13 +156,13 @@ cache.__load_dbs() {
         # udpate everything
         local db_uuid=''
         while
-            db_uuid="$(gen_uuid)"
+            db_uuid="$(utils.gen_uuid)"
             [[ -n ${c_uuid_db["$db_uuid"]} ]]
         do :; done
         c_uuid_db["$db_uuid"]="$db"
         c_db_uuid["$db"]="$db_uuid"
 
-        c_db_hashs["$db"]="$(hash_file "$db_file")"
+        c_db_hashs["$db"]="$(utils.hash_file "$db_file")"
         c_db_tgts["$db"]=''
         c_db_ctime["$db"]="$ctime"
 
@@ -180,7 +180,7 @@ cache.__load_dbs() {
             local tgt_uuid="${c_tgts_uuid["$tgt"]}"
             [[ -n "$tgt_uuid" ]] || {
                 while
-                    tgt_uuid="$(gen_uuid)"
+                    tgt_uuid="$(utils.gen_uuid)"
                     [[ -n ${c_uuid_tgts["$tgt_uuid"]} ]]
                 do :; done
             }
@@ -246,7 +246,7 @@ cache.__prelude_wrapper_df() {
     ! typeset -p "${__PFX}_br_h" &>/dev/null || {
         local -n c_bdmrc_hash="${__PFX}_br_h"
         local new_hash=''
-        new_hash="$(hash_file "$BDM_RC_RESULT")"
+        new_hash="$(utils.hash_file "$BDM_RC_RESULT")"
         [[ $new_hash != "$c_bdmrc_hash" ]] || declare -g "${__PFX}_br_c=false"
         declare -g "${__PFX}_br_h=$new_hash"
     }
@@ -323,8 +323,8 @@ cache.__load_df() {
     local df_dir="$1" df_name='' new_ctime='' new_hash=''
     local bootstrap_path="$df_dir/bootstrap.sh"
     df_name="$(basename "$df_dir")"
-    new_ctime="$(get_ctime_ms "$bootstrap_path")"
-    new_hash="$(hash_file "$bootstrap_path")"
+    new_ctime="$(utils.get_ctime_ms "$bootstrap_path")"
+    new_hash="$(utils.hash_file "$bootstrap_path")"
 
     local bootstrap_changed=true
     [[ $new_ctime != "${c_df_ctime["$df_name"]}" ]] ||
@@ -519,7 +519,7 @@ cache.filter_valid_dotfiles() {
             filter_tags+=("${item#t:}")
             continue
         }
-        ! find_dotfile_dir "$item" || {
+        ! utils.find_dotfile_dir "$item" || {
             valid_dotfiles["$item"]=1
             continue
         }

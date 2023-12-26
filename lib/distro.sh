@@ -1,9 +1,9 @@
 #!/bin/bash
-if [[ -n $__DEFINED_DISTRO_SH ]]; then return ;fi
+if [[ -n $__DEFINED_DISTRO_SH ]]; then return; fi
 declare __DEFINED_DISTRO_SH=1
 
 # From https://unix.stackexchange.com/questions/6345
-distro() {
+distro.distro() {
     (
         if [ -f /etc/os-release ]; then
             # freedesktop.org and systemd
@@ -50,18 +50,18 @@ distro() {
     return 0
 }
 
-check_system_package_arch() { pacman -Q "$1" >/dev/null 2>&1; }
-check_system_package_debian() { dpkg -s "$1" >/dev/null 2>&1; }
-install_system_package_arch() { sudo pacman -S --noconfirm --needed "$@"; }
-install_system_package_debian_7() { sudo apt-get install --yes "$@"; }
-install_system_package_debian_8() { sudo apt-get install --yes "$@"; }
-install_system_package_debian_9() { sudo apt-get install --yes "$@"; }
-install_system_package_debian_10() { sudo apt-get install --yes "$@"; }
-install_system_package_debian_11() { sudo apt-get install --yes "$@"; }
-install_system_package_termux() { apt install --yes "$@"; }
-install_system_package_linux() { log.error "General linux package not supported"; }
+distro.check_system_package_arch() { pacman -Q "$1" >/dev/null 2>&1; }
+distro.check_system_package_debian() { dpkg -s "$1" >/dev/null 2>&1; }
+distro.install_system_package_arch() { sudo pacman -S --noconfirm --needed "$@"; }
+distro.install_system_package_debian_7() { sudo apt-get install --yes "$@"; }
+distro.install_system_package_debian_8() { sudo apt-get install --yes "$@"; }
+distro.install_system_package_debian_9() { sudo apt-get install --yes "$@"; }
+distro.install_system_package_debian_10() { sudo apt-get install --yes "$@"; }
+distro.install_system_package_debian_11() { sudo apt-get install --yes "$@"; }
+distro.install_system_package_termux() { apt install --yes "$@"; }
+distro.install_system_package_linux() { log.error "General linux package not supported"; }
 
-install_aur_package() {
+distro.install_aur_package() {
     local err="AUR helper command not specified in config file."
     local exe
     read -r exe _ <<<"${CONF__bdm__aur_helper_cmd:?$err}"
@@ -73,7 +73,7 @@ install_aur_package() {
     $cmd
 }
 
-install_userland_package_pkgsrc() {
+distro.install_userland_package_pkgsrc() {
     if [[ ! -e "${CONF__pkgsrc__prefix:?}/bin/bmake" ]]; then
         log.error "command 'bmake' not found. \n" \
             "Please check the installation of pkgsrc, and make sure \n" \
@@ -94,7 +94,7 @@ install_userland_package_pkgsrc() {
     done
 }
 
-get_host_name() {
+distro.get_host_name() {
     if command -v hostname >/dev/null 2>&1; then
         hostname
     elif [[ -f /etc/hostname ]]; then
@@ -111,8 +111,8 @@ get_host_name() {
 LOCAL_CONFIG_DIR="${XDG_CONFIG_HOME:-"$HOME/.config"}"
 export LOCAL_CONFIG_DIR
 
-DISTRO=$(distro)
+DISTRO=$(distro.distro)
 export DISTRO
 
-HOST_NAME=$(get_host_name)
+HOST_NAME=$(distro.get_host_name)
 export HOST_NAME

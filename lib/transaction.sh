@@ -81,7 +81,7 @@ transaction.__prelude.start() {
     # Log metadata
     # shellcheck disable=SC2034
     local -A meta_record=(
-        [id]='meta' [hash]="$(hash_file "bootstrap.sh")"
+        [id]='meta' [hash]="$(utils.hash_file "bootstrap.sh")"
         [bdmver]="$BDM_VERSION" [time]="$(date +%s)"
         [bootstrap_cache]="$bootstrap_uuid" [vars_file_cache]="$vars_file_uuid"
     )
@@ -222,13 +222,13 @@ transaction.__warn_filter_applied_on_dir() { log.warning "Filter ($1) cannot be 
 # $3: (optional) filter
 transaction.__filter_compare() {
     local filter="${3:-cat}" hash_1='' hash_2=''
-    hash_1="$(hash_file <(
+    hash_1="$(utils.hash_file <(
         output="$(eval "$filter" <"$1")" || {
             log.error "Filter '$filter' on '$1' failed, using 'cat' instead"
             cat "$1" && exit
         } && printf '%s' "$output"
     ))"
-    hash_2="$(hash_file <(
+    hash_2="$(utils.hash_file <(
         output="$(eval "$filter" <"$2")" || {
             log.error "Filter '$filter' on '$2' failed, using 'cat' instead"
             cat "$2" && exit
@@ -257,7 +257,7 @@ transaction.check_cache() {
     elif [[ -d "$2" ]]; then
         # Compare directories
         [[ ! "$4" ]] || transaction.__warn_filter_applied_on_dir "$4" "$2"
-        compare_directories "$2" "$BDM_PERSIST_DIR/$1/$3" || return 1
+        utils.compare_directories "$2" "$BDM_PERSIST_DIR/$1/$3" || return 1
     else
         # block/character devices are not supported
         return 1
@@ -269,7 +269,7 @@ transaction.get_new_uuid() {
     # Generate uuid
     local uuid
     while
-        uuid="$(gen_uuid)"
+        uuid="$(utils.gen_uuid)"
         [[ -e "$BDM_PERSIST_DIR/$1/$uuid" ||
             -e "$BDM_RUNTIME_DIR/persist/$1/$uuid" ]]
     do :; done
@@ -338,7 +338,7 @@ transaction.copy_correctly_installed() {
             transaction.__filter_compare "$2" "$1" "$3"
             return $?
         }
-        compare_directories "$1" "$2"
+        utils.compare_directories "$1" "$2"
     }
 }
 

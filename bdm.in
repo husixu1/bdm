@@ -99,7 +99,7 @@ bdm.__import_libraries() {
 bdm.__import_libraries
 
 # Don't remove runtime directory if in debug mode or generating coverage reports
-[[ "$__BDM_DEBUG" ]] || trap_add "rm -rf -- ${BDM_RUNTIME_DIR:?}" EXIT
+[[ "$__BDM_DEBUG" ]] || utils.trap_add "rm -rf -- ${BDM_RUNTIME_DIR:?}" EXIT
 
 # Setup Environments ###########################################################
 ################################################################################
@@ -115,7 +115,7 @@ bdm.__export_constants() {
     # Result file to store rc processing
     export BDM_RC_RESULT="${BDM_RUNTIME_DIR}/__bdm_rc_result"
     : >"${BDM_RC_RESULT:?Failed to create "${BDM_RUNTIME_DIR}/__bdm_rc_result"}"
-    [[ "$__BDM_DEBUG" ]] || trap_add "rm -rf -- ${BDM_RC_RESULT:?}" EXIT
+    [[ "$__BDM_DEBUG" ]] || utils.trap_add "rm -rf -- ${BDM_RC_RESULT:?}" EXIT
 
     BDM_CACHE_DIR="$HOME/.cache/bdm"
     mkdir -p "$BDM_CACHE_DIR" || {
@@ -199,7 +199,7 @@ bdm.main() {
     esac
 
     case $cmd in
-    i*)
+    install)
         # Install a package
         local -A install_options=(
             [depends]="${CONF__bdm__depends:-check}"
@@ -250,7 +250,7 @@ bdm.main() {
         ${install_options[usermode]} && export ISROOT=false
         bdm.install "$@"
         ;;
-    r*)
+    remove)
         # Uninstall a package
         while [[ $1 =~ $_OPTION_PATTERN ]]; do
             log.error "Option $1 unrecognized"
@@ -258,11 +258,11 @@ bdm.main() {
         done
         bdm.remove "$@"
         ;;
-    u*)
+    update)
         # TODO: Update a installed package
         bdm.update "$@"
         ;;
-    s*)
+    search)
         # search packages
         local -A search_options=(
             [depends]=false
@@ -287,7 +287,7 @@ bdm.main() {
         done
         bdm.search "${@:-all}"
         ;;
-    l*)
+    list)
         # list packages
         local -A list_options=(
             [files]=false
@@ -321,14 +321,14 @@ bdm.main() {
         # list only installed packages
         bdm.list "${@:-all}"
         ;;
-    e*)
+    edit)
         bdm.edit "$@"
         ;;
-    a*)
-        # TODO: add file or dict to existing package
+    add)
+        # TODO: add file or dict to existing package (rename to collect?)
         bdm.add "$@"
         ;;
-    n*)
+    new)
         # new package
         local -A new_options=(
             [usermode]=''
@@ -372,7 +372,7 @@ bdm.install() {
     # Preparation install ######################################################
     # Require root if not in usermode
     if ${install_options[holdsudo]}; then
-        ${install_options[usermode]} || require_and_hold_root_access || return 1
+        ${install_options[usermode]} || utils.require_and_hold_root_access || return 1
     fi
 
     # Filter a list of valid dotfiles
@@ -386,7 +386,7 @@ bdm.install() {
     # Parse dependency graph
     [[ ${install_options[depends]} == 'skip' ]] || {
         # Check for dependency loop, including makedepends
-        dependency_loop_detection "${dotfiles[@]}" || {
+        deps.dependency_loop_detection "${dotfiles[@]}" || {
             log.error "Dependency checking failed"
             return 1
         }
@@ -394,7 +394,7 @@ bdm.install() {
         [[ ${install_options[depends]} != 'install' ]] || {
             # add all dependency to 'dotfiles' and correct their order
             local -a sorted_dotfiles=()
-            list_and_sort_dependencies sorted_dotfiles "${dotfiles[@]}"
+            deps.list_and_sort_dependencies sorted_dotfiles "${dotfiles[@]}"
             dotfiles=("${sorted_dotfiles[@]}")
         }
     }
@@ -414,7 +414,7 @@ bdm.install() {
             # if dependency is not met, check if there's a entry in the
             # 'packages' array to install it
             local -a missing_deps=()
-            check_depends "$dotfile" missing_deps || {
+            deps.check_depends "$dotfile" missing_deps || {
                 log.error "Unable to meet dependency requirements, aborting... "
                 return 1
             }
@@ -426,16 +426,16 @@ bdm.install() {
                 log.error "Dependency missing."
                 return 1
             elif [[ ${install_options[depends]} == 'install' ]]; then
-                # Don't use `install_depends ... || return $?' here, otherwise
-                # all errexit flags in the install_depends function will be shadowed
-                install_depends "$dotfile" missing_deps
+                # Don't use `deps.install_depends ... || return $?' here, otherwise
+                # all errexit flags in the deps.install_depends function will be shadowed
+                deps.install_depends "$dotfile" missing_deps
                 [[ $? == 0 ]] || return 1
             fi
         fi
 
         # 3. install dotfiles
         (
-            { find_bootstrap_sh "$dotfile" bootstrap_path &&
+            { utils.find_bootstrap_sh "$dotfile" bootstrap_path &&
                 source "$bootstrap_path" >/dev/null; } || exit
             dotfile.__install "$(dirname "$bootstrap_path")" || exit
         )
@@ -446,7 +446,7 @@ bdm.install() {
 
         # 4. execute post-install function
         (
-            { find_bootstrap_sh "$dotfile" bootstrap_path &&
+            { utils.find_bootstrap_sh "$dotfile" bootstrap_path &&
                 source "$bootstrap_path" >/dev/null; } || exit
             [[ $(type -t "dotfile.post_install") != "function" ]] ||
                 dotfile.post_install || exit
@@ -459,7 +459,7 @@ bdm.install() {
 
     for dotfile in "${dotfiles[@]}"; do
         (
-            { find_bootstrap_sh "$dotfile" bootstrap_path &&
+            { utils.find_bootstrap_sh "$dotfile" bootstrap_path &&
                 source "$bootstrap_path" >/dev/null; } || exit
             [[ $(type -t "dotfile.post_install_all") != "function" ]] || dotfile.post_install_all
         ) || {
@@ -483,7 +483,7 @@ bdm.remove() {
 
         # uninstall dotfiles
         (
-            { find_bootstrap_sh "$dotfile" bootstrap_path &&
+            { utils.find_bootstrap_sh "$dotfile" bootstrap_path &&
                 source "$bootstrap_path" >/dev/null; } || exit
             dotfile.__uninstall >/dev/null
         ) || {
@@ -508,7 +508,7 @@ bdm.search() {
 
     if ${search_options[depends]}; then
         # Check for dependency loop, including makedepends
-        dependency_loop_detection "${dotfiles[@]}" || {
+        deps.dependency_loop_detection "${dotfiles[@]}" || {
             log.error "Dependency checking failed"
             return 1
         }
@@ -572,9 +572,9 @@ bdm.list() {
         eval "$meta_cmd"
         local bootstrap_sh_status=" Good✔ "
         local bootstrap_file=''
-        if ! find_bootstrap_sh "$dotfile_name" bootstrap_file; then
+        if ! utils.find_bootstrap_sh "$dotfile_name" bootstrap_file; then
             bootstrap_sh_status="Missing"
-        elif [[ "${record[hash]}" != "$(hash_file "$bootstrap_file")" ]]; then
+        elif [[ "${record[hash]}" != "$(utils.hash_file "$bootstrap_file")" ]]; then
             bootstrap_sh_status="Updated"
         fi
 
@@ -598,7 +598,7 @@ bdm.list() {
                     status="Tgt Missing"
                 elif [[ ! ${record[source]} -ef ${record[target]} ]]; then
                     status="Link Broken"
-                elif [[ "$(hash_file "${record[source]}")" != "${record[hash]}" ]]; then
+                elif [[ "$(utils.hash_file "${record[source]}")" != "${record[hash]}" ]]; then
                     status="Src Updated"
                 fi
             elif [[ "${record[install_type]}" == "file" ]]; then
@@ -606,12 +606,12 @@ bdm.list() {
                 src="${record[source]}"
                 if [[ ! -e ${record[source]} ]]; then
                     status="Src Missing"
-                elif [[ "$(hash_file "${record[source]}")" != "${record[hash]}" ]]; then
+                elif [[ "$(utils.hash_file "${record[source]}")" != "${record[hash]}" ]]; then
                     status="Src Updated"
                 fi
                 if [[ ! -e ${record[target]} ]]; then
                     status="Tgt Missing"
-                elif [[ "$(hash_file "${record[target]}")" != "${record[hash]}" ]]; then
+                elif [[ "$(utils.hash_file "${record[target]}")" != "${record[hash]}" ]]; then
                     status="Tgt Changed"
                 elif [[ "$(stat -c%u "${record[target]}")" != "${record[uid]}" ]]; then
                     status="Uid Changed"
@@ -625,7 +625,7 @@ bdm.list() {
                 echo "  Template: ... --> ${record[target]}"
                 if [[ ! -e ${record[target]} ]]; then
                     status="Tgt Missing"
-                elif [[ "$(hash_file "${record[target]}")" != "${record[hash]}" ]]; then
+                elif [[ "$(utils.hash_file "${record[target]}")" != "${record[hash]}" ]]; then
                     status="Tgt Changed"
                 elif [[ "$(stat -c%u "${record[target]}")" != "${record[uid]}" ]]; then
                     status="Uid Changed"
@@ -706,7 +706,7 @@ bdm.edit() {
 
             if [[ "${record[type]}" == "dir" ]]; then
                 local bootstrap_path=''
-                find_bootstrap_sh "$dotfile_name" bootstrap_path || return $?
+                utils.find_bootstrap_sh "$dotfile_name" bootstrap_path || return $?
                 bdm.__edit_file "$bootstrap_path"
             elif [[ "${record[type]}" == "link" ]]; then
                 bdm.__edit_file "${record[source]}"
@@ -715,7 +715,7 @@ bdm.edit() {
             elif [[ "${record[type]}" == "template" ]]; then
                 read -r cmd _ <<<"${record[src]}"
                 local dotfile_dir=''
-                find_dotfile_dir "$dotfile_name" dotfile_dir || return $?
+                utils.find_dotfile_dir "$dotfile_name" dotfile_dir || return $?
 
                 # Test whether the first component of tempalte cmd is a file inside the src dir.
                 # If is, then we open for edit, otherwise we don't.
@@ -723,7 +723,7 @@ bdm.edit() {
                     bdm.__edit_file "$cmd"
                 else
                     local bootstrap_path
-                    find_bootstrap_sh "$dotfile_name" bootstrap_path || return $?
+                    utils.find_bootstrap_sh "$dotfile_name" bootstrap_path || return $?
                     bdm.__edit_file "$bootstrap_path"
                 fi
             fi
@@ -741,7 +741,7 @@ bdm.new() {
     }
 
     local old_dir=''
-    if find_dotfile_dir "$1" old_dir; then
+    if utils.find_dotfile_dir "$1" old_dir; then
         log.error "$1 already exists ($old_dir)"
         return 1
     fi
