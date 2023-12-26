@@ -54,10 +54,13 @@ dotfile.__install() (
             return 1
         }
     else
-        # Purge old db and commit it installation is successful
-        transaction.purge_leftovers "$pkg_name"
         transaction.commit "$pkg_name" || {
             log.error "Failed to commit transaction '$pkg_name'"
+            return 1
+        }
+        # Purge old db and if installation is successful
+        transaction.purge_leftovers "$pkg_name" || {
+            log.error "Failed to cleanup leftovrs for '$pkg_name'"
             return 1
         }
     fi

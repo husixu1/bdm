@@ -435,6 +435,8 @@ test_install_link_twice_across_transaction() {
     transaction.install_link pkg file1 "$tgt_dir/file1_link" "$(id -u)" "$(id -g)"
     assert_equals 0 $?
     transaction.commit pkg
+    transaction.purge_leftovers pkg
+    assert_equals 0 $?
 
     # file remains the same
     assert "[[ -L '$tgt_dir/file1_link' ]]"
@@ -482,6 +484,9 @@ test_install_file_thrice_across_transaction() {
     transaction.install_copy pkg file1 "$tgt_dir/file1_copy" "$(id -u)" "$(id -g)" 755
     assert_equals 0 $?
     transaction.commit pkg
+    assert_equals 0 $?
+    transaction.purge_leftovers pkg
+    assert_equals 0 $?
 
     # file correctly installed
     assert "[[ -f '$tgt_dir/file1_copy' ]]"
@@ -535,6 +540,8 @@ test_install_template_thrice_across_transaction() {
     transaction.install_template pkg tpl1 "$tgt_dir/rendered1" "$(id -u)" "$(id -g)" 777
     assert_equals 0 $?
     transaction.commit pkg
+    transaction.purge_leftovers pkg
+    assert_equals 0 $?
 
     # file correctly installed
     assert "[[ -f '$tgt_dir/rendered1' ]]"
@@ -547,6 +554,9 @@ test_install_template_thrice_across_transaction() {
     transaction.install_template pkg tpl1 "$tgt_dir/rendered1" "$(id -u)" "$(id -g)" 755
     assert_equals 0 $?
     transaction.commit pkg
+    assert_equals 0 $?
+    transaction.purge_leftovers pkg
+    assert_equals 0 $?
 
     # file correctly installed
     assert "[[ -f '$tgt_dir/rendered1' ]]"
@@ -597,6 +607,9 @@ test_change_install_type_across_transaction_1() {
     transaction.install_copy pkg file2 "$tgt_dir/tgt" "$(id -u)" "$(id -g)" 666
     assert_equals 0 $?
     transaction.commit pkg
+    assert_equals 0 $?
+    transaction.purge_leftovers pkg
+    assert_equals 0 $?
 
     # file correctly installed
     assert "[[ -f '$tgt_dir/tgt' ]]"
@@ -631,6 +644,9 @@ test_change_install_type_across_transaction_1() {
     transaction.install_template pkg tpl1 "$tgt_dir/tgt" "$(id -u)" "$(id -g)" 777
     assert_equals 0 $?
     transaction.commit pkg
+    assert_equals 0 $?
+    transaction.purge_leftovers pkg
+    assert_equals 0 $?
 
     assert "[[ -f '$tgt_dir/tgt' ]]"
     assert "[[ ! -L '$tgt_dir/tgt' ]]"
@@ -678,6 +694,9 @@ test_change_install_type_across_transaction_2() {
     transaction.install_copy pkg dir1 "$tgt_dir/tgt" "$(id -u)" "$(id -g)" 777
     assert_equals 0 $?
     transaction.commit pkg
+    assert_equals 0 $?
+    transaction.purge_leftovers pkg
+    assert_equals 0 $?
 
     # file correctly installed
     assert "[[ -d '$tgt_dir/tgt' ]]"
@@ -715,6 +734,9 @@ test_change_install_type_across_transaction_2() {
     transaction.install_template pkg tpl1 "$tgt_dir/tgt" "$(id -u)" "$(id -g)" 777
     assert_equals 0 $?
     transaction.commit pkg
+    assert_equals 0 $?
+    transaction.purge_leftovers pkg
+    assert_equals 0 $?
 
     assert "[[ -f '$tgt_dir/tgt' ]]"
     assert "[[ ! -L '$tgt_dir/tgt' ]]"
@@ -766,6 +788,9 @@ test_install_resilience_to_foreign_remove() {
     transaction.install_link pkg file1 "$tgt_dir/link1" "$(id -u)" "$(id -g)"
     assert_equals 0 $?
     transaction.commit pkg
+    assert_equals 0 $?
+    transaction.purge_leftovers pkg
+    assert_equals 0 $?
 
     # new link correctly installed
     assert "[[ -L $tgt_dir/link1 ]]"
@@ -793,6 +818,9 @@ test_install_resilience_to_foreign_remove() {
     transaction.start pkg
     transaction.install_link pkg file2 "$tgt_dir/link1" "$(id -u)" "$(id -g)"
     transaction.commit pkg
+    assert_equals 0 $?
+    transaction.purge_leftovers pkg
+    assert_equals 0 $?
 
     # new link correctly installed
     assert "[[ -L '$tgt_dir/link1' ]]"
@@ -921,6 +949,9 @@ test_install_resilience_to_db_removal() {
     transaction.install_link pkg file1 "$tgt_dir/link" "$(id -u)" "$(id -g)"
     transaction.install_copy pkg file2 "$tgt_dir/copy" "$(id -u)" "$(id -g)" 644
     transaction.commit pkg
+    assert_equals 0 $?
+    transaction.purge_leftovers pkg
+    assert_equals 0 $?
 
     # file still correctly installed
     assert "[[ -L '$tgt_dir/link' ]]"
