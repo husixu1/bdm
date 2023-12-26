@@ -1019,13 +1019,13 @@ transaction.__prelude.purge_leftovers() {
 
 ## Install-DB I/O functions ####################################################
 
-readonly -A __meta_entries=(
-    ["id"]=1              # id of the meta record (default to 'meta')
-    ["hash"]=1            # hash of the bootstrap.sh file
-    ["bdmver"]=1          # version of bdm used
-    ["time"]=1            # install time (seconds since epoch)
-    ["bootstrap_cache"]=1 # cache file for bootstrap.sh
-    ["vars_file_cache"]=1 # cache file for variables
+readonly -a __meta_entries=(
+    id              # id of the meta record (default to 'meta')
+    hash            # hash of the bootstrap.sh file
+    bdmver          # version of bdm used
+    time            # install time (seconds since epoch)
+    bootstrap_cache # cache file for bootstrap.sh
+    vars_file_cache # cache file for variables
 )
 
 # add the meta record to db
@@ -1037,9 +1037,9 @@ transaction.db_add_meta_record() {
     record_cmd="$(declare -p "$2")"
     eval "${record_cmd/ $2=/ record=}"
 
-    for key in "${!record[@]}"; do
-        [[ -n "${__meta_entries["$key"]}" ]] || {
-            log.error "$key must exist in record"
+    for key in "${__meta_entries[@]}"; do
+        [[ -v record["$key"] ]] || {
+            log.error "$key must exist in meta record"
             return 1
         }
     done
@@ -1073,16 +1073,16 @@ transaction.db_get_meta_record() {
 # Records are store in a plain text file, with each record entry per row
 # the first line of that file is the maximum record id
 
-readonly -A __install_entries=(
-    ["id"]=1         # a unique id to identify this record
-    ["type"]=1       # type of the installation (dir|link|file|template)
-    ["source"]=1     # source path (relative to dotfiles dir, asbolute for link)
-    ["src_cache"]=1  # soruce file/dir cache
-    ["target"]=1     # absolute resolved destination path
-    ["tgt_cache"]=1  # rendered template cache. "" if source == target
-    ["uid"]=1        # user id of the target file
-    ["gid"]=1        # group id of the target file
-    ["permission"]=1 # file permissions (e.g. 755)
+readonly -a __install_entries=(
+    id         # a unique id to identify this record
+    type       # type of the installation (dir|link|file|template)
+    source     # source path (relative to dotfiles dir, asbolute for link)
+    src_cache  # soruce file/dir cache
+    target     # absolute resolved destination path
+    tgt_cache  # rendered template cache. "" if source == target
+    uid        # user id of the target file
+    gid        # group id of the target file
+    permission # file permissions (e.g. 755)
 )
 
 # Find install records with a filter (excluding the meta record)
@@ -1123,7 +1123,7 @@ transaction.db_add_record() {
     eval "${record_cmd}"
 
     local -n __record_ref="$2_copy"
-    for key in "${!__install_entries[@]}"; do
+    for key in "${__install_entries[@]}"; do
         [[ -v __record_ref["$key"] ]] || {
             log.error "$key must exist in record"
             return 1
