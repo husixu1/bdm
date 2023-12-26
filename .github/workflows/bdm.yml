@@ -14,6 +14,8 @@ jobs:
   run-tests:
     runs-on: ubuntu-latest
     env:
+      BASH_UNIT_VER: v2.1.0
+      SHFMT_VER: v3.7.0
       BUNDLE_DEPLOYMENT: false
     steps:
       - name: Check out repository
@@ -28,12 +30,16 @@ jobs:
         uses: actions/cache@v3
         with:
           path: deps
-          key: ${{ runner.os }}-deps
-      - name: Install bash_unit
+          key: ${{ runner.os }}-deps-${{env.BASH_UNIT_VER}}-${{env.SHFMT_VER}}
+      - name: Install dependencies
         run: |
           mkdir -p deps && cd deps
-          bash <(curl -s https://raw.githubusercontent.com/pgrange/bash_unit/master/install.sh)
+          curl -k -sSL "https://raw.githubusercontent.com/pgrange/bash_unit/${BASH_UNIT_VER}/install.sh" | bash
+          curl -k -sSL "https://github.com/mvdan/sh/releases/download/${SHFMT_VER}/shfmt_${SHFMT_VER}_linux_amd64" -o shfmt
+          chmod +x shfmt
         if: steps.cache-deps.outputs.cache-hit != 'true'
+      - name: Check script formatting
+        run: ./deps/shfmt -d -i 4 bdm.in lib/* tests/*
       - name: Setup bashcov
         run: |
           mkdir -p deps && cd deps
