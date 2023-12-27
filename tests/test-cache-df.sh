@@ -37,11 +37,13 @@ dotfile.tags(){
 dotfile.deps(){
     D vim
     E check=nvim
-    # TODO
 }
 
 dotfile.install(){
-    :
+    C src=a tgt=e uid=111 gid=222 perm=333 bak=100 filter='head -n 1'
+    C src=b tgt=f cond=false
+    L src=c tgt=g
+    L src=d tgt=h
 }
 EOF
 
@@ -220,7 +222,7 @@ EOF
     exec 3<> <(:)
     cache.dotfile_tags "$BDM_DOTFILE_ROOT/test/test3" res 2>&3
     assert_not_equals 0 $?
-    for i in {1..6}; do read -r -t1 -u3 stderr; done
+    for _ in {1..6}; do read -r -t1 -u3 stderr; done
     exec 3>&-
     assert_matches '.*Error parsing command.*' "$stderr"
 } 1>&"$_OUT"
@@ -273,9 +275,45 @@ EOF
     exec 3<> <(:)
     cache.dotfile_deps "$BDM_DOTFILE_ROOT/test/test3" res 2>&3
     assert_not_equals 0 $?
-    for i in {1..6}; do read -r -t1 -u3 stderr; done
+    for _ in {1..6}; do read -r -t1 -u3 stderr; done
     exec 3>&-
     assert_matches '.*Error parsing command.*' "$stderr"
+} 1>&"$_OUT"
+
+test_dotfile_install_cmds() {
+    local -a res=()
+    cache.dotfile_install_cmds "$BDM_DOTFILE_ROOT/test/test1" res
+    assert_equals 3 "${#res[@]}"
+
+    local -A cmd=()
+    eval "${res[0]}"
+    assert_equals 'C' "${cmd[cmd]}"
+    assert_equals 'a' "${cmd[src]}"
+    assert_equals 'e' "${cmd[tgt]}"
+    assert_equals '111' "${cmd[uid]}"
+    assert_equals '222' "${cmd[gid]}"
+    assert_equals '333' "${cmd[perm]}"
+    assert_equals '100' "${cmd[bak]}"
+    assert_equals 'head -n 1' "${cmd[filter]}"
+} 1>&"$_OUT"
+
+test_dotfile_invalid_install_cmds() {
+    mkdir -p "$BDM_DOTFILE_ROOT/test/test3"
+    cat >|"$BDM_DOTFILE_ROOT/test/test3/bootstrap.sh" <<EOF
+dotfile.install(){
+    C src=def tgt={{var5}}
+    T src=abc tgt=def uid={{var3 gid={{var2}}
+}
+EOF
+
+    # Test dotfile vars
+    local -a res=()
+    exec 3<> <(:)
+    cache.dotfile_install_cmds "$BDM_DOTFILE_ROOT/test/test3" res 2>&3
+    assert_not_equals 0 $?
+    for _ in {1..2}; do read -r -t1 -u3 stderr; done
+    exec 3>&-
+    assert_matches '.*Target not specified.*' "$stderr"
 } 1>&"$_OUT"
 
 test_dotfile_vars() {
@@ -348,7 +386,7 @@ EOF
     exec 3<> <(:)
     cache.dotfile_vars "$BDM_DOTFILE_ROOT/test/test3" res 2>&3
     assert_not_equals 0 $?
-    for i in {1..6}; do read -r -t1 -u3 stderr; done
+    for _ in {1..6}; do read -r -t1 -u3 stderr; done
     exec 3>&-
     assert_matches '.*Error collecting vars.*' "$stderr"
 } 1>&"$_OUT"

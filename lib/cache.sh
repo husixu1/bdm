@@ -271,30 +271,37 @@ cache.__prelude_wrapper_df() {
     local -n c_df_deps="${__PFX}_df_d"
     # Map dotfile name to '<var-1>\n<var-2>\n...'
     local -n c_df_vars="${__PFX}_df_v"
+    # Map dotfile name to a list of base64 of
+    # 'cmd=([src]=X [tgt]=X [uid]=X [gid]=X [perm]=X [bak]=X [filter]=X)'
+    local -n c_df_cmds="${__PFX}_df_C"
     # Whether bdmrc has changed since last cache persist
     local -n c_bdmrc_changed="${__PFX}_br_c"
     "$@"
 }
 
-# $1: Dotfile name
-# $2: Record to add
-cache.__df_deps_add_record() {
+# $1: List to add to
+# $2: Dotfile name
+# $3: Record to add
+cache.__df_add_base64_record() {
+    local -n __list_ref="$1"
     local rec=''
-    rec="$(base64 -w0 < <(printf %s "$2"))"
+    rec="$(base64 -w0 < <(printf %s "$3"))"
     while read -r line; do
         [[ "$line" != "$rec" ]] || return 0
-    done < <(printf %s "${c_df_deps["$1"]}")
-    c_df_deps["$1"]+="$rec"$'\n'
+    done < <(printf %s "${__list_ref["$2"]}")
+    __list_ref["$2"]+="$rec"$'\n'
 }
 
-# $1: Dotfile name
-# $2: Result (array) name
-cache.__df_deps_get_records() {
-    local -n __res_ref="$2"
+# $1: List to get from
+# $2: Dotfile name
+# $3: Result (array) name
+cache.__df_get_baes64_records() {
+    local -n __list_ref="$1"
+    local -n __res_ref="$3"
     __res_ref=()
     while read -r line; do
         __res_ref+=("$(base64 -d < <(printf %s "$line"))")
-    done < <(printf %s "${c_df_deps["$1"]}")
+    done < <(printf %s "${__list_ref["$2"]}")
 }
 
 # $1: dotfile name
@@ -347,7 +354,7 @@ cache.__load_df() {
         source "$bootstrap_path" >/dev/null || exit
 
         # Defined after source to prevent unintentional var contamination
-        declare -a tags=() deps=() vars=() cmd_vars=()
+        declare -a tags=() deps=() vars=() install_cmds=() cmd_vars=()
         declare line=''
 
         # Parse tags and vars in tag commands
@@ -376,20 +383,29 @@ cache.__load_df() {
                 deps_vars+=("${cmd_vars[@]}")
             done <<<"$(typeset -fp dotfile.deps | tail -n +3 | head -n -1)"
 
-        # Parse vars in install commands and template files
-        cache.__read_template_vars() {
-            local install_cmd="$1" src="$2"
-            [[ "$install_cmd" == T ]] || return 0
+        # Record cmd and parse vars in install commands and template files
+        cache.__read_install_cmds() {
+            local -A install=(
+                [cmd]="$1" [src]="$2" [tgt]="$3" [uid]="$4" [gid]="$5"
+                [perm]="$6" [bak]="$7" [filter]="$8")
+
+            # Record install command
+            local install_cmd=''
+            install_cmd="$(typeset -p install)"
+            install_cmds+=("cmd=${install_cmd#*install=}")
+
+            # Read template variables
+            [[ "${install[cmd]}" == T ]] || return 0
             local -a tpl_vars=()
             pushd "$df_dir" &>/dev/null || exit
             bootstrap.generate_vars "$df_name" || exit
             local output=''
-            output="$(
+            output="$( # shellcheck source=/dev/null
                 source "$BDM_RUNTIME_DIR/vars/$df_name" &>/dev/null
-                bpt.main collect-vars <"$df_dir/$src"
+                bpt.main collect-vars <"$df_dir/${install[src]}"
                 __ret=$? && echo / && exit "$__ret"
             )" || {
-                log.error "Error collecting vars from '$df_dir/$src'"
+                log.error "Error collecting vars from '$df_dir/${install[src]}'"
                 exit 1
             }
             mapfile -t tpl_vars < <(printf %s "${output%/}")
@@ -399,7 +415,7 @@ cache.__load_df() {
         declare -a install_vars=() template_vars=()
         ! typeset -Fp dotfile.install &>/dev/null ||
             while read -r line; do
-                bootstrap.parse_install "$df_name" "$line" cache.__read_template_vars || exit
+                bootstrap.parse_install "$df_name" "$line" cache.__read_install_cmds || exit
                 bootstrap.collect_cmd_vars "$df_name" "$line" cmd_vars || exit
                 install_vars+=("${cmd_vars[@]}")
             done <<<"$(typeset -fp dotfile.install | tail -n +3 | head -n -1)"
@@ -418,18 +434,23 @@ cache.__load_df() {
         vars=("${!dedup_vars[@]}")
 
         # Remove export attribute from tags/deps/vars, then print them
-        export -n tags deps vars
-        typeset -p tags deps vars
+        export -n tags deps vars install_cmds
+        typeset -p tags deps vars install_cmds
     )" || return 1 # }}}
 
-    local -a tags=() deps=() vars=()
+    local -a tags=() deps=() vars=() install_cmds=()
     eval "$meta_cmd"
 
     local OIFS="$IFS" IFS=$'\n'
     c_df_tags["$df_name"]="${tags[*]}"
     c_df_vars["$df_name"]="${vars[*]}"
     IFS="$OIFS"
-    for dep in "${deps[@]}"; do cache.__df_deps_add_record "$df_name" "$dep"; done
+    for dep in "${deps[@]}"; do
+        cache.__df_add_base64_record c_df_deps "$df_name" "$dep"
+    done
+    for dep in "${install_cmds[@]}"; do
+        cache.__df_add_base64_record c_df_cmds "$df_name" "$dep"
+    done
 
     # Add tags -> df map
     for tag in "${tags[@]}"; do
@@ -553,13 +574,25 @@ cache.__prelude_df.dotfile_tags() {
 
 # $1: Path to the dotfile directory
 # $2: result array name
-# Result a list, each item is a dict definition ready to be evaluated,
+# Result a list, each item is a dict definition named 'dep' ready to be evaluated,
 # e.g. 'dep=([cmd]=X [check]=xxx [method]=xxx [install]=xxx)'
 cache.__prelude_df.dotfile_deps() {
     cache.__load_df "$1" || return 1
     local df_name=''
     df_name="$(basename "$1")"
-    cache.__df_deps_get_records "$df_name" "$2"
+    cache.__df_get_baes64_records c_df_deps "$df_name" "$2"
+}
+
+# $1: Path to the dotfile directory
+# $2: result array name
+# Result a list, each item is a dict definition named 'cmd' ready to be evaluated,
+# e.g. 'cmd=([src]=X [tgt]=X [uid]=X [gid]=X [perm]=X [bak]=X [filter]=X)'
+# All values are rendered. 'cond' is not stored since it is used and discarded/
+cache.__prelude_df.dotfile_install_cmds() {
+    cache.__load_df "$1" || return 1
+    local df_name=''
+    df_name="$(basename "$1")"
+    cache.__df_get_baes64_records c_df_cmds "$df_name" "$2"
 }
 
 # $1: Path to the dotfile directory
