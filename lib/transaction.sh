@@ -91,7 +91,7 @@ transaction.__prelude.start() {
 # Commit new_db and related persist files
 # $1: dotfile directory
 transaction.__prelude.commit() {
-    # Clear old cache and assoicated persist files. We keep the old cache alive
+    # Clear old cache and associated persist files. We keep the old cache alive
     # before commit so that we can restore them in case any installation failed.
     local -a record_cmds=()
     transaction.db_non_meta_records "$old_db" record_cmds

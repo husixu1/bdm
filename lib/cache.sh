@@ -108,7 +108,7 @@ cache.__load_dbs() {
         # If there's no dbs, simply unset everything and return
         c_db_uuid=() c_uuid_db=() c_tgts_uuid=() c_uuid_tgts=()
         c_db_ctime=() c_db_hashs=() c_db_tgts=() c_tgts_db=()
-        unchanged=false
+        db_unchanged=false
         return 0
     }
 
@@ -211,8 +211,7 @@ cache.__prelude_db.find_installed_dbs_by_tgts() {
 
     local -n __res_ref="$1"
     shift
-    local file=''
-    local -a result=''
+    local file='' result=''
     for file in "$@"; do
         while [[ $file != / && $file != . ]]; do
             [[ -z "${c_tgts_db["$file"]}" ]] || result+="${c_tgts_db["$file"]}"
