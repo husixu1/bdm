@@ -172,7 +172,7 @@ test_link_file() {
     local -A record=()
     eval "${record_cmds[0]}"
     assert_equals 1 "${record[id]}"
-    assert_equals "$(realpath file1)" "${record[source]}"
+    assert_equals "file1" "${record[source]}"
     assert_equals "$(realpath -s "$tgt_dir/link1")" "${record[target]}"
     assert_equals 'link' "${record[type]}"
     assert_equals "$(id -u)" "${record[uid]}"
@@ -204,7 +204,7 @@ test_link_directory() {
     local -A record=()
     eval "${record_cmds[0]}"
     assert_equals 1 "${record[id]}"
-    assert_equals "$(realpath dir1)" "${record[source]}"
+    assert_equals "dir1" "${record[source]}"
     assert_equals "$(realpath -s "$tgt_dir/link1")" "${record[target]}"
     assert_equals 'link' "${record[type]}"
     assert_equals "$(id -u)" "${record[uid]}"
@@ -810,7 +810,7 @@ test_install_resilience_to_foreign_remove() {
     local -A record=()
     eval "${record_cmds[0]}"
     assert_equals 1 "${record[id]}"
-    assert_equals "$(realpath file1)" "${record[source]}"
+    assert_equals "file1" "${record[source]}"
     assert_equals "$(realpath -s "$tgt_dir/link1")" "${record[target]}"
     assert_equals 'link' "${record[type]}"
 
@@ -840,7 +840,7 @@ test_install_resilience_to_foreign_remove() {
     local -A record=()
     eval "${record_cmds[0]}"
     assert_equals 1 "${record[id]}"
-    assert_equals "$(realpath file2)" "${record[source]}"
+    assert_equals "file2" "${record[source]}"
     assert_equals "$(realpath -s "$tgt_dir/link1")" "${record[target]}"
     assert_equals 'link' "${record[type]}"
 } 1>&"$_OUT"

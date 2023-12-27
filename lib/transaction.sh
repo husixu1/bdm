@@ -441,7 +441,8 @@ transaction.remove_managed_tgt_file() {
     [[ -e "$tgt" ]] || return 0
 
     # Check if old target is modified externally
-    [[ (-L "$tgt" && "$old_type" == link && "$old_src" == "$(realpath -m "$tgt")") ]] ||
+    [[ (-L "$tgt" && "$old_type" == link &&
+        "$old_src" == "$(realpath -m --relative-base=. "$(realpath -m "$tgt")")") ]] ||
         { [[ (-f "$tgt" && ("$old_type" == file || "$old_type" == template)) ||
             (-d "$tgt" && "$old_type" == dir) ]] &&
             transaction.check_cache "$txn_name" "$tgt" "$old_tgt_cache" "$filter"; } || {
@@ -588,8 +589,7 @@ transaction.fingerprint_template() {
 # shellcheck disable=SC2034
 transaction.__prelude.install_link() {
     local src tgt uid gid perm old_records new_records uuid conflict
-    # For symlinks, we use absolute src path
-    src="$(realpath -s "$2")"
+    src="$(realpath --relative-base=. "$2")"
     tgt="$(realpath -ms "$3")"
     uid="$(id -u "$4")" || { transaction.__error_uid_not_found "$4" && return 1; }
     gid="$(id -g "$5")" || { transaction.__error_gid_not_found "$5" && return 1; }
