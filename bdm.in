@@ -437,6 +437,10 @@ bdm.install() {
         (
             { utils.find_bootstrap_sh "$dotfile" bootstrap_path &&
                 source "$bootstrap_path" >/dev/null; } || exit
+            [[ $(type -t "dotfile.install") == "function" ]] || {
+                log.error "In '$bootstrap_path': dotfile.install() not found"
+                exit 1
+            }
             dotfile.__install "$(dirname "$bootstrap_path")" || exit
         )
         [[ $? == 0 ]] || {
