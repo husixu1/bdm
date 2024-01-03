@@ -2,26 +2,19 @@
 # shellcheck disable=SC2317
 # shellcheck disable=SC2012
 
-source ../bdm
-
-set -eo pipefail
-
-_OUT=1 # Debug
-# exec {_OUT}<>/dev/null # No debug
+source prelude.sh
 
 setup_suite() {
-    mkdir -p "$HOME/.config"
-    cat >|"$HOME/.config/bdmrc" <<'EOF'
+    __test.update_bdmrc <<'EOF'
     CONF__test__var1=abc
     CONF__test__var2='$(cat)'
     CONF__test__cond1=true
     CONF__test__cond0=false
 EOF
-    bdm.__read_rc_file
 }
 
 teardown_suite() {
-    rm -f "$HOME/.config/bdmrc"
+    __test.update_bdmrc <<<""
 }
 
 test_collect_command_vars() {

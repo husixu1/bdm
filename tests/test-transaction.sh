@@ -2,11 +2,7 @@
 # shellcheck disable=SC2317
 # shellcheck disable=SC2012
 
-source ../bdm
-set -eo pipefail
-
-# _OUT=1 # Debug
-exec {_OUT}<>/dev/null # No debug
+source prelude.sh
 
 setup_suite() {
     # playground directory
@@ -34,7 +30,7 @@ setup() {
     echo "I'm file 5" >|dir1/dir2/file5
     echo "I'm file 6" >|dir1/dir2/file6
 
-    cat >|"$HOME/.config/bdm/bdmrc" <<ABC
+    __test.setup <<ABC
 CONF__pkg__b=42
 CONF__pkg__a=1
 CONF__pkg__c="asdf"
@@ -42,15 +38,12 @@ CONF__pkg__d=(1 2 3)
 ABC
 
     tgt_dir="$(mktemp -d)"
-    bdm.__read_rc_file
 }
 
 teardown() {
     sudo rm -rf "$tgt_dir"
-    sudo rm -rf "${BDM_CACHE_DIR:?}"/{*,.[^.]*}
-    sudo rm -rf "${BDM_DB_DIR}"/{*,.[^.]*}
-    sudo rm -rf "${BDM_PERSIST_DIR}"/{*,.[^.]*}
     sudo rm -rf "${root_dir:?}"
+    __test.clear_bdm_storage
     popd >/dev/null || return 1
 }
 

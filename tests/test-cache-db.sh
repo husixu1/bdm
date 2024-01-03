@@ -2,12 +2,7 @@
 # shellcheck disable=SC2317
 # shellcheck disable=SC2012
 
-source ../bdm
-
-set -eo pipefail
-
-_OUT=1 # Debug
-# exec {_OUT}<>/dev/null # No debug
+source prelude.sh
 
 setup_suite() {
     mkdir -p "$BDM_DB_DIR"

@@ -1,7 +1,7 @@
 #!/bin/bash
 # shellcheck disable=SC2317
 
-source ../bdm
+source prelude.sh
 
 setup_suite() {
     BDM_DB_DIR="$(mktemp -d)"

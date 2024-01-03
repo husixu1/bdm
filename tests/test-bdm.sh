@@ -2,11 +2,7 @@
 # shellcheck disable=SC2034
 # shellcheck disable=SC2317
 
-source ../bdm
-set -eo pipefail
-
-_OUT=1 # Debug
-# exec {_OUT}<>/dev/null # No debug
+source prelude.sh
 
 setup_suite() {
     # playground directory
