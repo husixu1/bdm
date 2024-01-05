@@ -46,25 +46,25 @@ bdm.__prereq_checks
 readonly BDM_VERSION="@BDM_VERSION@"
 export BDM_VERSION
 
-# Temporary directory to store runtime files
-[[ -n "$__BDM_DEBUG" ]] ||
-    BDM_RUNTIME_DIR="$(mktemp -p "${TMPDIR:-/tmp}" -d 'bdm-XXXXXX')" || {
-    log.error "Failed to runtime directory '$BDM_RUNTIME_DIR'."
-    exit 1
-}
-# Change the location of runtime directrory to generate coverage reports
-[[ -z "$__BDM_DEBUG" ]] || {
-    BDM_RUNTIME_DIR="$(dirname "$(realpath "${BASH_SOURCE[0]}")")/tmp"
-    mkdir -p "$BDM_RUNTIME_DIR"
-}
+bdm.__init_directories() {
+    # Temporary directory to store runtime files
+    [[ -n "$__BDM_DEBUG" ]] ||
+        BDM_RUNTIME_DIR="$(mktemp -p "${TMPDIR:-/tmp}" -d 'bdm-XXXXXX')" || {
+        log.error "Failed to create runtime directory '$BDM_RUNTIME_DIR'."
+        exit 1
+    }
+    # Change the location of runtime directrory to generate coverage reports
+    [[ -z "$__BDM_DEBUG" ]] || {
+        BDM_RUNTIME_DIR="$(dirname "$(realpath "${BASH_SOURCE[0]}")")/tmp"
+        mkdir -p "$BDM_RUNTIME_DIR"
+    }
+    export BDM_RUNTIME_DIR
 
-readonly BDM_RUNTIME_DIR
-export BDM_RUNTIME_DIR
-
-# Library dir
-readonly BDM_LIBDIR="$BDM_RUNTIME_DIR/libs"
-mkdir -p "$BDM_LIBDIR" || exit $?
-export BDM_LIBDIR
+    # Library dir
+    export BDM_LIBDIR="$BDM_RUNTIME_DIR/libs"
+    mkdir -p "$BDM_LIBDIR" || exit $?
+}
+bdm.__init_directories
 
 bdm.__import_libraries() {
     local cur_file='' lineno=0
@@ -95,11 +95,13 @@ bdm.__import_libraries() {
         source "$BDM_LIBDIR/${lib,,}"
     done
 }
-
 bdm.__import_libraries
 
-# Don't remove runtime directory if in debug mode or generating coverage reports
-[[ "$__BDM_DEBUG" ]] || utils.trap_add "rm -rf -- ${BDM_RUNTIME_DIR:?}" EXIT
+bdm.__add_runtime_cleanup_hook() {
+    # Don't remove runtime directory if in debug mode or generating coverage reports
+    [[ "$__BDM_DEBUG" ]] || utils.trap_add "rm -rf -- ${BDM_RUNTIME_DIR:?}" EXIT
+}
+bdm.__add_runtime_cleanup_hook
 
 # Setup Environments ###########################################################
 ################################################################################
@@ -114,7 +116,7 @@ bdm.__export_constants() {
 
     # Result file to store rc processing
     export BDM_RC_RESULT="${BDM_RUNTIME_DIR}/__bdm_rc_result"
-    : >"${BDM_RC_RESULT:?Failed to create "${BDM_RUNTIME_DIR}/__bdm_rc_result"}"
+    : >|"${BDM_RC_RESULT:?Failed to create "${BDM_RUNTIME_DIR}/__bdm_rc_result"}"
     [[ "$__BDM_DEBUG" ]] || utils.trap_add "rm -rf -- ${BDM_RC_RESULT:?}" EXIT
 
     BDM_CACHE_DIR="$HOME/.cache/bdm"
