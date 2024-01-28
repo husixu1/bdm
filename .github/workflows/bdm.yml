@@ -61,25 +61,24 @@ jobs:
           useradd -m user
           echo 'user ALL=(ALL:ALL) NOPASSWD:ALL' >> /etc/sudoers
           su user -c './deps/bash_unit tests/test-*.sh'
-      - name: Generate coverage report
-        run: |
-          mkdir coverage && chown user:user coverage
-          mkdir tmp      && chown user:user tmp
-          su user -c \
-          'GEM_HOME="$(realpath deps/vendor/bundle/ruby/3.2.0)" \
-           __BDM_DEBUG=1 \
-           ${RUNNER_TOOL_CACHE}/Ruby/3.2.0/x64/bin/ruby \
-           deps/vendor/bundle/ruby/3.2.0/bin/bashcov --skip-uncovered \
-           ./deps/bash_unit tests/test-*.sh'
-          tar -cvzf coverage.tgz coverage
-      - name: Archive coverage results
-        uses: actions/upload-artifact@v3
-        with:
-          name: coverage-report
-          path: coverage.tgz
+      # - name: Generate coverage report
+      #   run: |
+      #     mkdir coverage && chown user:user coverage
+      #     mkdir tmp      && chown user:user tmp
+      #     su user -c \
+      #     'GEM_HOME="$(realpath deps/vendor/bundle/ruby/3.2.0)" \
+      #      ${RUNNER_TOOL_CACHE}/Ruby/3.2.0/x64/bin/ruby \
+      #      deps/vendor/bundle/ruby/3.2.0/bin/bashcov --skip-uncovered \
+      #      ./deps/bash_unit tests/test-*.sh'
+      #     tar -cvzf coverage.tgz coverage
+      # - name: Archive coverage results
+      #   uses: actions/upload-artifact@v3
+      #   with:
+      #     name: coverage-report
+      #     path: coverage.tgz
       - name: Archive dist package
         uses: actions/upload-artifact@v2
         with:
-          path: artifacts/bdm-*.tar.gz
-          retention-days: 5
+          path: ./bdm
+          retention-days: 30
         if: github.ref_name == 'master' && github.event_name != 'pull_request'
