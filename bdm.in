@@ -206,7 +206,6 @@ bdm.main() {
         local -A install_options=(
             [depends]="${CONF__bdm__depends:-check}"
             [usermode]="${CONF__bdm__usermode:-false}"
-            [holdsudo]=true
         )
 
         while [[ $1 =~ $_OPTION_PATTERN ]]; do
@@ -372,11 +371,6 @@ bdm.main() {
 # 'bdm.' namesapce avoids function name overwrites
 bdm.install() {
     # Preparation install ######################################################
-    # Require root if not in usermode
-    if ${install_options[holdsudo]}; then
-        ${install_options[usermode]} || utils.require_and_hold_root_access || return 1
-    fi
-
     # Filter a list of valid dotfiles
     local -a dotfiles=()
     cache.filter_valid_dotfiles dotfiles "$@"

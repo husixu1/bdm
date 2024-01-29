@@ -126,38 +126,6 @@ utils.find_bootstrap_sh() {
     __res_path="$__bs_dir/bootstrap.sh"
 }
 
-utils.require_and_hold_root_access() {
-    # At least `sudo` is needed
-    type sudo >/dev/null 2>&1 || {
-        log.error "the 'sudo' program is needed for running this script"
-        exit 1
-    }
-
-    # Require root privilege
-    if sudo -v; then
-        export ISROOT=true
-    else
-        log.warning "Require root failed."
-        echo "All installation process will be done in user mode."
-        echo -n "Those dotfiles that requires root are doomed to fail. Proceed? [y/N]: "
-        read -r ans
-        if [[ $ans != y ]]; then
-            return 1
-        fi
-        export ISROOT=false
-    fi
-
-    # keep sudo credential cache up-to-date
-    while true; do
-        sleep 5
-        sudo -n true
-        kill -0 "$$" 2>/dev/null || exit
-    done &
-    pid=$!
-
-    utils.trap_add "kill -- $pid" SIGINT SIGTERM EXIT
-}
-
 # from https://stackoverflow.com/questions/3338030#answer-7287873
 # $1: cmd
 # ${@:2} signals to trap
