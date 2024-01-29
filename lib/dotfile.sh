@@ -67,12 +67,16 @@ dotfile.__install() (
 )
 
 # $1: package root directory
+# shellcheck disable=SC2031
 dotfile.__uninstall() (
+    export LOG_INDENT=4
     local pkg_root="$1"
     local pkg_name=''
     pkg_name="$(basename "$pkg_root")"
-    # shellcheck disable=SC2031
-    export LOG_INDENT=4
+
+    # Change to the dir containing bootstrap.sh to process relative paths
+    pushd "$pkg_root" >/dev/null 2>&1 || return 1
+    trap "popd >/dev/null || exit 1; unset LOG_INDENT; trap - RETURN" RETURN
 
     # Package_root might be missing, but that shouldn't affect unintsall
     transaction.start "$pkg_name"
