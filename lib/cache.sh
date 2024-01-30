@@ -45,7 +45,7 @@ cache.__prelude_wrapper_db() {
     typeset -p "${__PFX}_db_t" &>/dev/null || declare -gA "${__PFX}_db_t=()"
     typeset -p "${__PFX}_t_db" &>/dev/null || declare -gA "${__PFX}_t_db=()"
 
-    # map adhoc uuids to dbs
+    # map adhoc uuids to dbs (basename without .db suffx)
     local -n c_uuid_db="${__PFX}_uuid_d"
     # map dbs to adhoc uuids
     local -n c_db_uuid="${__PFX}_d_uuid"
@@ -208,23 +208,20 @@ cache.__prelude_db.find_installed_dbs_by_tgts() {
     # Since we don't know which dotfiles will own these target files,
     # we need a full cache update.
     cache.__load_dbs
+    local -n __res_ref="$1" && shift
 
-    local -n __res_ref="$1"
-    shift
-    local file='' result=''
-    for file in "$@"; do
-        while [[ $file != / && $file != . ]]; do
-            [[ -z "${c_tgts_db["$file"]}" ]] || result+="${c_tgts_db["$file"]}"
-            file="$(dirname "$file")"
-        done
-    done
-
-    # Print unique results
-    result="$(printf %s "$result" | sort -u)"
     __res_ref=()
     while read -r uuid; do
         [[ -z "$uuid" ]] || __res_ref+=("${c_uuid_db["$uuid"]}")
-    done <<<"$result"
+    done < <(
+        # Print unique results
+        for file in "$@"; do
+            while [[ $file != / && $file != . ]]; do
+                [[ -z "${c_tgts_db["$file"]}" ]] || printf %s "${c_tgts_db["$file"]}"
+                file="$(dirname "$file")"
+            done
+        done | sort -u
+    )
 
     [[ "${#__res_ref[@]}" -gt 0 ]]
 }

@@ -26,11 +26,10 @@ declare __DEFINED_BDM_SH=1
 ################################################################################
 # This script requires bash >= 4.3, since it uses `declare -n`
 bdm.__prereq_checks() {
-    if [[ ${BASH_VERSINFO[0]} -lt 4 ]] ||
-        [[ ${BASH_VERSINFO[0]} -eq 4 && ${BASH_VERSINFO[1]} -lt 3 ]]; then
+    [[ ${BASH_VERSINFO[0]}${BASH_VERSINFO[1]} -ge 43 ]] || {
         echo "This script requires Bash version >= 4.3"
         exit 1
-    fi
+    }
 
     [[ $EUID -ne 0 ]] || {
         echo "This script cannot be run as root," \
@@ -502,7 +501,7 @@ bdm.remove() {
     done
 }
 
-bdm:update() {
+bdm.update() {
     :
 }
 
@@ -752,69 +751,78 @@ bdm.list() {
     done
 }
 
+# $1: file to edit
+bdm.__edit_file() {
+    command -v "$EDITOR" >/dev/null 2>&1 && {
+        log.info "\$EDITOR not avaialble, please edit $1 manually"
+        return 0
+    }
+    $EDITOR "$1"
+}
+
+# $1: directory to edit
+bdm.__edit_dir() {
+    pushd "$1" >/dev/null || return 1
+    log.info "This is a directory, use popd to return after editing"
+}
+
 bdm.edit() {
     local tgt="$1"
-    if [[ -z "$tgt" ]]; then
-        log.error "Please specify a file to edit"
-        return 1
-    fi
+    [[ "$tgt" ]] || { log.error "Please specify a file to edit" && return 1; }
 
     local -a dotfiles=()
     local -A dotfiles_set=()
     cache.filter_valid_dotfiles dotfiles "$@"
-    for dotfile in "${dotfiles[@]}"; do
-        dotfiles_set["$dotfile"]=1
+    for dotfile in "${dotfiles[@]}"; do dotfiles_set["$dotfile"]=1; done
+
+    # Find db of the installed file
+    local -a dbs=()
+    cache.find_installed_dbs_by_tgts dbs "$tgt"
+    [[ "${#dbs[@]}" -gt 0 ]] || {
+        bdm.__edit_file "$tgt"
+        return
+    }
+    [[ "${#dbs[@]}" -eq 1 ]] || {
+        log.error "Multiple dotfiles own '$tgt' (${dbs[*]%.db})"
+        return 1
+    }
+
+    local db_file="${dbs[0]}" df_name="${dbs[0]%.db}" df_dir=''
+    utils.find_dotfile_dir "$df_name" df_dir || {
+        bdm.__edit_file "$tgt"
+        return
+    }
+
+    # Find corresponding source file
+    local -A tmp_db=()
+    local rec
+    db.load "$db_file" tmp_db
+    for rec in "${tmp_db[@]}" ''; do
+        local -A record=() && eval "$rec"
+        [[ ! $(realpath -ms "${record[dst]}") -ef "$tgt" ]] || break
     done
 
-    # Find dst file in installed dotfiles
-    local dotfile_name
-    for db_file in "$BDM_DB_DIR"/*.db; do
-        if [[ ! -f "$db_file" ]]; then
-            continue
-        fi
+    # Corresponding source file not found
+    [[ "$rec" ]] || {
+        bdm.__edit_file "$tgt"
+        return
+    }
 
-        dotfile_name="$(basename "${db_file%.db}")"
-        local -gA tmp_db=()
-        db.load "$db_file" tmp_db
-        if [[ "${#tmp_db[@]}" -eq 0 || -z "${dotfiles_set["$dotfile_name"]}" ]]; then
-            continue
-        fi
+    # Corresponding source file found
+    case "${record[type]}" in
+    dir) bdm.__edit_dir "${record[src]}" ;;
+    link) if [[ -d "${record[src]}" ]]; then
+        bdm.__edit_dir "${record[src]}"
+    else
+        bdm.__edit_file "${record[src]}"
+    fi ;;
+    file) bdm.__edit_file "${record[source]}" ;;
+    template) bdm.__edit_file "${record[source]}" ;;
+    esac
+}
 
-        for rec in "${tmp_db[@]}"; do
-            local -A record=()
-            eval "$rec"
-            if [[ ! $(realpath -ms "${record[dst]}") -ef "$tgt" ]]; then
-                continue
-            fi
-
-            if [[ "${record[type]}" == "dir" ]]; then
-                local bootstrap_path=''
-                utils.find_bootstrap_sh "$dotfile_name" bootstrap_path || return $?
-                bdm.__edit_file "$bootstrap_path"
-            elif [[ "${record[type]}" == "link" ]]; then
-                bdm.__edit_file "${record[source]}"
-            elif [[ "${record[type]}" == "file" ]]; then
-                bdm.__edit_file "${record[source]}"
-            elif [[ "${record[type]}" == "template" ]]; then
-                read -r cmd _ <<<"${record[src]}"
-                local dotfile_dir=''
-                utils.find_dotfile_dir "$dotfile_name" dotfile_dir || return $?
-
-                # Test whether the first component of tempalte cmd is a file inside the src dir.
-                # If is, then we open for edit, otherwise we don't.
-                if [[ $(realpath -m "$cmd") == $(realpath "$dotfile_dir")* ]]; then
-                    bdm.__edit_file "$cmd"
-                else
-                    local bootstrap_path
-                    utils.find_bootstrap_sh "$dotfile_name" bootstrap_path || return $?
-                    bdm.__edit_file "$bootstrap_path"
-                fi
-            fi
-            return 0
-        done
-    done
-    log.error "Cannot find corresponding source file of $tgt"
-    return 1
+bdm.collect() {
+    : # Iterate all files specified in dotfile.install, and collect non-existing ones (in source)
 }
 
 bdm.new() {
@@ -922,15 +930,6 @@ EOF
         return 1
     }
     eval "$global_cfgs_cmd"
-}
-
-# $1: file to edit
-bdm.__edit_file() {
-    if command -v "$EDITOR" >/dev/null 2>&1; then
-        $EDITOR "$1"
-    else
-        log.info "\$EDITOR not set, please edit $1 manually"
-    fi
 }
 
 # Help Messages ################################################################
