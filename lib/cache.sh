@@ -251,6 +251,7 @@ cache.__prelude_db.filter_valid_installed_dbs() {
     done
 }
 
+# shellcheck disable=SC2034
 cache.__prelude_wrapper_df() {
     local __PFX='__bdm_cache'
 
@@ -619,10 +620,9 @@ cache.__prelude_df.dotfile_vars() {
     cache.__load_df "$1" || return 1
     local df_name=''
     df_name="$(basename "$1")"
-    local -a vars=()
-    mapfile -t vars < <(printf %s "${c_df_vars["$df_name"]}")
     local -n __res_ref="$2"
-    __res_ref=("${vars[@]}")
+    __res_ref=()
+    mapfile -t __res_ref < <(printf %s "${c_df_vars["$df_name"]}" | sort)
 }
 
 cache.__wrap_functions

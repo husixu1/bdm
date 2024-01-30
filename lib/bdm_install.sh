@@ -1,0 +1,196 @@
+#!/bin/bash
+
+# shellcheck source=utils.sh
+# shellcheck source=cache.sh
+
+# $1: Name of list options directory
+# $2: Name of list dotfiles array
+# ${@:3}: Options and dotfiles
+bdm.__install_parse_options() {
+    local -n __options_ref="$1" __dotfiles_ref="$2" && shift 2
+
+    while [[ $# -gt 0 ]]; do
+        case $1 in
+        -d | --depends) shift && __options_ref['depends']="$1" ;;
+        -s | --skip-depends) __options_ref['depends']='skip' ;;
+        -c | --check-depends) __options_ref['depends']='check' ;;
+        -i | --install-depends) __options_ref['depends']='install' ;;
+        -u | --user-mode) __options_ref['usermode']=true ;;
+        -r | --root-mode) __options_ref['usermode']=false ;;
+        -y | --yes) __options_ref['yes']=true ;;
+        -*)
+            log.error "Option $1 unrecognized"
+            return 1
+            ;;
+        *) __dotfiles_ref+=("$1") ;;
+        esac
+        shift
+    done
+
+    [[ ' skip check install ' == *" ${__options_ref[depends]} "* ]] || {
+        log.error "-d | --depends must be followed by one of skip|check|install"
+        return 1
+    }
+
+    [[ ' false true ' == *" ${__options_ref[usermode]} "* ]] || {
+        log.error "-u | --usermode must be followed by either 'true' or 'false'"
+        return 1
+    }
+
+    # TODO: eliminate this hack
+    export ISROOT=true
+    ! ${__options_ref[usermode]} || export ISROOT=false
+}
+
+# 'bdm.' namesapce avoids function name overwrites
+bdm.install() {
+    local -A install_options=(
+        [depends]="${CONF__bdm__depends:-check}"
+        [usermode]="${CONF__bdm__usermode:-false}"
+        [yes]=false # skip confirmation
+    )
+    local -a dotfiles=()
+    bdm.__install_parse_options install_options dotfiles "$@" || return
+
+    # Preparation install ######################################################
+    # Filter a list of valid dotfiles
+    cache.filter_valid_dotfiles dotfiles "${dotfiles[@]}"
+    [[ "${#dotfiles[@]}" -ne 0 ]] || {
+        log.warning "No dotfile to install..."
+        return 0
+    }
+
+    # Parse dependency graph
+    [[ ${install_options[depends]} == 'skip' ]] || {
+        # Check for dependency loop, including makedepends
+        deps.dependency_loop_detection "${dotfiles[@]}" || {
+            log.error "Dependency checking failed"
+            return 1
+        }
+
+        [[ ${install_options[depends]} != 'install' ]] || {
+            # add all dependency to 'dotfiles' and correct their order
+            local -a sorted_dotfiles=()
+            deps.list_and_sort_dependencies sorted_dotfiles "${dotfiles[@]}" || {
+                log.error "Failed to sort dependencies"
+                return 1
+            }
+            dotfiles=("${sorted_dotfiles[@]}")
+        }
+    }
+
+    echo "dotfiles to install: ${dotfiles[*]}"
+    "${install_options[yes]}" || {
+        read -r ans -p "Proceed? [Y/n]: "
+        [[ $ans != n ]] || return 0
+    }
+
+    # Dotfile installation #####################################################
+    for dotfile in "${dotfiles[@]}"; do
+        log.info "Installing $dotfile ..."
+
+        # 1. check for misisng dependencies
+        [[ ${install_options[depends]} == 'skip' ]] || {
+            # 1. check if all dependencies in the 'check' array,
+            # if dependency is not met, check if there's a entry in the
+            # 'packages' array to install it
+            local -a missing_deps=()
+            local count_virtual=false
+            [[ ${install_options[depends]} != 'install' ]] || count_virtual=true
+            deps.check_depends "$dotfile" missing_deps "$count_virtual" || {
+                log.error "Unable to meet dependency requirements, aborting... "
+                return 1
+            }
+        }
+
+        # 2. install missing dependencies
+        [[ ${#missing_deps[@]} -eq 0 ]] || {
+            [[ ${install_options[depends]} != 'check' ]] || {
+                log.error "Dependency missing."
+                return 1
+            }
+            [[ ${install_options[depends]} != 'install' ]] ||
+                deps.install_depends "$dotfile" missing_deps ||
+                return
+        }
+
+        # 3. install dotfiles
+        ( # shellcheck disable=SC2154
+            { utils.find_bootstrap_sh "$dotfile" bootstrap_path &&
+                source "$bootstrap_path" >/dev/null; } || exit
+            [[ $(type -t "dotfile.install") == "function" ]] || {
+                log.error "In '$bootstrap_path': dotfile.install() not found"
+                exit 1
+            }
+            dotfile.__install "$(dirname "$bootstrap_path")" || exit
+        ) || {
+            log.warning "Failed installing $dotfile"
+            return 1
+        }
+
+        # 4. execute post-install function
+        (
+            { utils.find_bootstrap_sh "$dotfile" bootstrap_path &&
+                source "$bootstrap_path" >/dev/null; } || exit
+            [[ $(type -t "dotfile.post_install") != "function" ]] ||
+                dotfile.post_install || exit
+        ) || {
+            log.warning "Failed to execute dotfile.post_install of $dotfile"
+            return 1
+        }
+    done
+
+    for dotfile in "${dotfiles[@]}"; do
+        (
+            { utils.find_bootstrap_sh "$dotfile" bootstrap_path &&
+                source "$bootstrap_path" >/dev/null; } || exit
+            [[ $(type -t "dotfile.post_install_all") != "function" ]] ||
+                dotfile.post_install_all
+        ) || {
+            log.warning "Failed to execute dotfile.post_install_all of $dotfile"
+            return 1
+        }
+    done
+}
+
+bdm.uninstall() {
+    # Filter a list of valid dotfiles to uninstall
+    local -a dotfiles=()
+    cache.filter_valid_dotfiles dotfiles "$@"
+    [[ "${#dotfiles[@]}" -ne 0 ]] || {
+        log.warning "No dotfile to uninstall..."
+        return 0
+    }
+
+    for dotfile in "${dotfiles[@]}"; do
+        log.info "Uninstalling $dotfile ..."
+
+        # uninstall dotfiles
+        (
+            { utils.find_bootstrap_sh "$dotfile" bootstrap_path &&
+                source "$bootstrap_path" >/dev/null; } || exit
+            dotfile.__uninstall "$(dirname "$bootstrap_path")" || exit
+        ) || {
+            log.warning "Failed uninstalling $dotfile"
+            return 1
+        }
+    done
+}
+
+bdm.update() {
+    # Filter a list of valid dotfiles to uninstall
+    local -a dotfiles=()
+    cache.filter_valid_installed_dbs dotfiles "$@"
+
+    [[ "${#dotfiles[@]}" -ne 0 ]] || {
+        log.warning "No dotfile to update ..."
+        return 0
+    }
+
+    bdm.install --yes --skip-depends "${dotfiles[@]}"
+}
+
+bdm.rename() {
+    local from="$1" to="$2"
+    : # TODO
+}

@@ -27,17 +27,23 @@ done
         uppsercase_name="${uppsercase_name%.sh}"
         uppsercase_name="${uppsercase_name^^}"
         echo
-        echo "##___ARCHIVE__${uppsercase_name}_S___##"
+        echo "##___ARCHIVE__LIB_${uppsercase_name}_S___##"
         # Old nl doesn't support -i0. Thus we use a wide numbering column
         base64 -w78 "$lib" | nl -w10 -s '# ' | cut -c11-
-        echo "##___ARCHIVE__${uppsercase_name}_E___##"
+        echo "##___ARCHIVE__LIB_${uppsercase_name}_E___##"
+    done
+
+    for tpl in templates/*; do
+        uppsercase_name="$(basename "$tpl")"
+        uppsercase_name="${uppsercase_name%.sh}"
+        uppsercase_name="${uppsercase_name^^}"
+        echo
+        echo "##___ARCHIVE__TPL_${uppsercase_name}_S___##"
+        # Old nl doesn't support -i0. Thus we use a wide numbering column
+        base64 -w78 "$tpl" | nl -w10 -s '# ' | cut -c11-
+        echo "##___ARCHIVE__TPL_${uppsercase_name}_E___##"
     done
 } >|"$TARGET"
 
 # Make executable
 chmod +x "$TARGET"
-
-# Compile manual
-if command -v a2x >/dev/null 2>&1; then
-    a2x --doctype manpage --format manpage docs/bdm.adoc
-fi

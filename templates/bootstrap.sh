@@ -63,5 +63,7 @@ dotfile.post_install() {
 
 dotfile.post_install_all() {
     : # Commands to execute after installing all packages (usually for messages)
+
+    # e.g.
     # log.warning "Further human intervention required ..."
 }

@@ -19,15 +19,14 @@
 # shellcheck disable=SC1090
 # shellcheck disable=SC2181
 
-if [[ -n $__DEFINED_BDM_SH ]]; then return; fi
-declare __DEFINED_BDM_SH=1
+[[ -z $__BDM_SOURCE ]] || return
+declare __BDM_SOURCE='' && __BDM_SOURCE="$(realpath "${BASH_SOURCE[0]}")"
 
 # Startup Checking #############################################################
 ################################################################################
-# This script requires bash >= 4.3, since it uses `declare -n`
 bdm.__prereq_checks() {
-    [[ ${BASH_VERSINFO[0]}${BASH_VERSINFO[1]} -ge 43 ]] || {
-        echo "This script requires Bash version >= 4.3"
+    [[ ${BASH_VERSINFO[0]}${BASH_VERSINFO[1]} -ge 50 ]] || {
+        echo "This script requires Bash version >= 5.0"
         exit 1
     }
 
@@ -38,36 +37,27 @@ bdm.__prereq_checks() {
     }
 }
 
-bdm.__prereq_checks
-
 # Init & Includes ##############################################################
 ################################################################################
 readonly BDM_VERSION="@BDM_VERSION@"
 export BDM_VERSION
 
-bdm.__init_directories() {
+bdm.__init_runtime() {
     # Temporary directory to store runtime files
-    [[ -n "$__BDM_DEBUG" ]] ||
-        BDM_RUNTIME_DIR="$(mktemp -p "${TMPDIR:-/tmp}" -d 'bdm-XXXXXX')" || {
-        log.error "Failed to create runtime directory '$BDM_RUNTIME_DIR'."
+    export BDM_RUNTIME_DIR='/tmp/bdm'
+    mkdir -p "$BDM_RUNTIME_DIR" || {
+        echo "Failed to create runtime directory '$BDM_RUNTIME_DIR'." >&2
         exit 1
     }
-    # Change the location of runtime directory to generate coverage reports
-    [[ -z "$__BDM_DEBUG" ]] || {
-        BDM_RUNTIME_DIR="$(dirname "$(realpath "${BASH_SOURCE[0]}")")/tmp"
-        mkdir -p "$BDM_RUNTIME_DIR"
-    }
-    export BDM_RUNTIME_DIR
 
-    # Library dir
+    # Library dir and templates dir
     export BDM_LIBDIR="$BDM_RUNTIME_DIR/libs"
-    mkdir -p "$BDM_LIBDIR" || exit $?
+    mkdir -p "$BDM_LIBDIR/templates" || exit $?
 }
-bdm.__init_directories
 
 bdm.__import_libraries() {
     local cur_file='' lineno=0
-    cur_file="$(realpath "${BASH_SOURCE[0]}")"
+    cur_file="${__BDM_SOURCE}"
 
     # Build library location map
     local -A lmap=()
@@ -77,47 +67,49 @@ bdm.__import_libraries() {
             lmap["${BASH_REMATCH[1]}"]="$lineno"
     done <"$cur_file"
 
+    # $1: name of the archive to extract
+    bdm.__extract() {
+        tail -n "+$((${lmap["${1}_S"]} + 1))" "$cur_file" |
+            head -n "$((${lmap["${1}_E"]} - ${lmap["${1}_S"]} - 1))" |
+            cut -c3- | base64 -d
+    }
+
     # extract and source library
     local lib=''
-    for lib in BPT UTILS DISTRO DB BOOTSTRAP CACHE TRANSACTION DEPS DOTFILE; do
-        [[ -v lmap["${lib}_S"] && -v lmap["${lib}_E"] ]] || {
-            echo "ARCHIVE $lib not found" >&2
+    for lib in \
+        BPT UTILS DISTRO DB BOOTSTRAP CACHE TRANSACTION DEPS DOTFILE \
+        BDM_NEW BDM_INSTALL BDM_LIST; do
+        [[ -v lmap["LIB_${lib}_S"] && -v lmap["LIB_${lib}_E"] ]] || {
+            echo "ARCHIVE LIB_$lib not found" >&2
             return 1
         }
-        [[ -f "$BDM_LIBDIR/${lib,,}" ]] || {
-            # Extract library
-            tail -n "+$((${lmap["${lib}_S"]} + 1))" "$cur_file" |
-                head -n "$((${lmap["${lib}_E"]} - ${lmap["${lib}_S"]} - 1))" |
-                cut -c3- | base64 -d >|"$BDM_LIBDIR/${lib,,}"
-        }
+        [[ -f "$BDM_LIBDIR/${lib,,}" ]] ||
+            bdm.__extract "LIB_$lib" >|"$BDM_LIBDIR/${lib,,}"
         # Import library
         source "$BDM_LIBDIR/${lib,,}"
     done
+
+    # export templates
+    for tpl in BOOTSTRAP; do
+        [[ -v lmap["TPL_${tpl}_S"] && -v lmap["TPL_${tpl}_E"] ]] || {
+            echo "ARCHIVE TPL_$tpl not found" >&2
+            return 1
+        }
+        [[ -f "$BDM_LIBDIR/templates/${tpl,,}" ]] ||
+            bdm.__extract "TPL_$tpl" >|"$BDM_LIBDIR/templates/${tpl,,}"
+    done
+
+    unset -f bdm.__extract
 }
-bdm.__import_libraries
 
 bdm.__add_runtime_cleanup_hook() {
     # Don't remove runtime directory if in debug mode or generating coverage reports
     [[ "$__BDM_DEBUG" ]] || utils.trap_add "rm -rf -- ${BDM_RUNTIME_DIR:?}" EXIT
 }
-bdm.__add_runtime_cleanup_hook
 
 # Setup Environments ###########################################################
 ################################################################################
-bdm.__export_constants() {
-    bdm_rc_paths=(
-        "$HOME/.bdmrc"
-        "$HOME/.bdm/.bdmrc"
-        "$LOCAL_CONFIG_DIR/bdmrc"
-        "$LOCAL_CONFIG_DIR/bdm/bdmrc"
-        "/etc/bdmrc"
-    )
-
-    # Result file to store rc processing
-    export BDM_RC_RESULT="${BDM_RUNTIME_DIR}/__bdm_rc_result"
-    : >|"${BDM_RC_RESULT:?Failed to create "${BDM_RUNTIME_DIR}/__bdm_rc_result"}"
-    [[ "$__BDM_DEBUG" ]] || utils.trap_add "rm -rf -- ${BDM_RC_RESULT:?}" EXIT
-
+bdm.__init_directories() {
     BDM_CACHE_DIR="$HOME/.cache/bdm"
     mkdir -p "$BDM_CACHE_DIR" || {
         log.error "Cannot create $BDM_CACHE_DIR"
@@ -142,18 +134,8 @@ bdm.__export_constants() {
     }
 
     # Pin the dotfile dirs (repos) to be ~/.config/bdm/<repo-name>
-    BDM_DOTFILE_ROOT="$LOCAL_CONFIG_DIR/bdm"
+    export BDM_DOTFILE_ROOT="$LOCAL_CONFIG_DIR/bdm"
     mkdir -p "$BDM_DOTFILE_ROOT"
-
-    trap "$(shopt -p nullglob dotglob failglob); trap - RETURN" RETURN
-    shopt -s nullglob dotglob
-    shopt -u failglob
-    local -a dotfile_dirs=("$BDM_DOTFILE_ROOT"/*)
-
-    declare -ga BDM_DOTFILE_DIRS=()
-    for dir in "${dotfile_dirs[@]}"; do
-        [[ -d "$dir" ]] && BDM_DOTFILE_DIRS+=("$(basename "$dir")")
-    done
 
     # Termux Support ###########################################################
     # Fake a `sudo' command, since termux does not have a sudo command
@@ -169,17 +151,21 @@ bdm.__export_constants() {
     _OPTION_PATTERN='^--?[[:alnum:]][[:alnum:]-]*$'
 }
 
-bdm.__export_constants
+bdm.__setup() {
+    bdm.__prereq_checks
+    bdm.__init_runtime
+    bdm.__import_libraries
+    bdm.__add_runtime_cleanup_hook
+    bdm.__init_directories
+    bdm.__read_rc_file ''
+}
 
 # Body #########################################################################
 ################################################################################
 bdm.main() {
-    bdm.__read_rc_file "$BDM_RC_RESULT"
+    bdm.__setup
 
-    [[ $# -eq 0 ]] && {
-        echo "$_HELP_MESSAGE"
-        return 0
-    }
+    [[ $# -eq 0 ]] && { bdm.__print_help && return 0; }
 
     # Parse command line #######################################################
     ############################################################################
@@ -187,715 +173,48 @@ bdm.main() {
     local cmd=$1
     shift
 
-    # TODO: split commands into lib/cmd_* files, and also split arg parsing
-    # avoid updating cache when printing help/version
+    # Avoid updating cache when printing help/version
     case $cmd in
-    -h | --help)
-        echo "$_HELP_MESSAGE"
-        return 0
-        ;;
-    -v | --version)
-        echo "bdm @BDM_VERSION@"
-        return 0
-        ;;
+    -h | --help) bdm.__print_help && return 0 ;;
+    -v | --version) echo "bdm @BDM_VERSION@" && return 0 ;;
     esac
 
     case $cmd in
-    install)
-        # Install a package
-        local -A install_options=(
-            [depends]="${CONF__bdm__depends:-check}"
-            [usermode]="${CONF__bdm__usermode:-false}"
-        )
-
-        while [[ $1 =~ $_OPTION_PATTERN ]]; do
-            case $1 in
-            "-d" | "--depends")
-                shift
-                install_options[depends]="$1"
-                ;;
-            "-s" | "--skip-depends")
-                install_options[depends]="skip"
-                ;;
-            "-c" | "--check-depends")
-                install_options[depends]="check"
-                ;;
-            "-i" | "--install-depends")
-                install_options[depends]="install"
-                ;;
-            "-u" | "--user-mode")
-                install_options[usermode]=true
-                ;;
-            "-r" | "--root-mode")
-                install_options[usermode]=false
-                ;;
-            *)
-                log.error "Option $1 unrecognized"
-                return 1
-                ;;
-            esac
-            shift
-        done
-
-        [[ ' skip check install ' == *" ${install_options[depends]} "* ]] || {
-            log.error "-d | --depends must be followed by one of skip|check|install"
-            return 1
-        }
-
-        [[ ' false true ' == *" ${install_options[usermode]} "* ]] || {
-            log.error "-u | --usermode must be followed by either 'true' or 'false'"
-            return 1
-        }
-
-        export ISROOT=true
-        ${install_options[usermode]} && export ISROOT=false
-        bdm.install "$@"
-        ;;
-    remove)
-        # Uninstall a package
-        while [[ $1 =~ $_OPTION_PATTERN ]]; do
-            log.error "Option $1 unrecognized"
-            return 1
-        done
-        bdm.remove "$@"
-        ;;
-    update)
-        # TODO: Update a installed package
-        bdm.update "$@"
-        ;;
-    search)
-        # search packages
-        local -A search_options=(
-            [depends]=false
-            [tags]=false
-            [usermode]="$CONF__bdm__usermode"
-        )
-
-        while [[ $1 =~ $_OPTION_PATTERN ]]; do
-            case $1 in
-            '-t' | '--tags')
-                search_options['tags']=true
-                ;;
-            '-d' | '--depends')
-                search_options['depends']=true
-                ;;
-            *)
-                log.error "Option $1 unrecognized"
-                exit 1
-                ;;
-            esac
-            shift
-        done
-        bdm.search "${@:-all}"
-        ;;
-    list)
-        # list packages
-        local -A list_options=(
-            [files]=false     # list files
-            [diff]=false      # list file diffs
-            [details]=false   # list details, such as deps, tags, etc
-            [installed]=false # list only install dotfiles
-            [diff_cmd]=diff   # diff command
-        )
-
-        while [[ $1 =~ $_OPTION_PATTERN ]]; do
-            case $1 in
-            '-i' | '--installed') list_options[installed]=true ;;
-            '-f' | '--files') list_options[files]=true ;;
-            '-d' | '--diff')
-                # implies files
-                list_options[files]=true
-                list_options[diff]=true
-                ;;
-            '-D' | '--details')
-                # implies diff
-                list_options[files]=true
-                list_options[diff]=true
-                list_options[details]=true
-                ;;
-            '-dc' | '--diff-cmd') shift && list_options[diff_cmd]="$1" ;;
-            *)
-                log.error "Option $1 unrecognized"
-                exit 1
-                ;;
-            esac
-            shift
-        done
-        # list only installed packages
-        bdm.list list_options "${@:-all}"
-        ;;
-    edit)
-        bdm.edit "$@"
-        ;;
-    add)
-        # TODO: add file or dict to existing package (rename to collect?)
-        bdm.add "$@"
-        ;;
-    new)
-        # new package
-        local -A new_options=(
-            [usermode]=''
-            [target_dir]=''
-            [distros]=''
-        )
-
-        while [[ $1 =~ $_OPTION_PATTERN ]]; do
-            case $1 in
-            '-u' | '--usermode')
-                new_options['usermode']=true
-                ;;
-            '-d' | '--distros')
-                shift
-                new_options[distros]+=":$1:"
-                ;;
-            '-t' | '--target-dir')
-                shift
-                new_options[target_dir]="$1"
-                ;;
-            *)
-                log.error "Option $1 unrecognized"
-                exit 1
-                ;;
-            esac
-            shift
-        done
-
-        # create a new package
-        bdm.new "$1"
-        ;;
+    install) bdm.install "$@" ;;
+    uninstall) bdm.uninstall "$@" ;;
+    update) bdm.update "${@:-all}" ;;
+    list) bdm.list "${@:-all}" ;;
+    info) bdm.info "$@" ;;
+    edit) bdm.edit "$@" ;;
+    collect) bdm.collect "$@" ;;
+    prune) bdm.prune "$@" ;;
+    new) bdm.new "$@" ;;
     *)
-        log.error "Command '$cmd' not recognized. Run '${BASH_SOURCE[0]}' for help"
-        exit 1
+        log.error "Command '$cmd' not recognized."
+        bdm.__print_help
+        return 1
         ;;
     esac
-}
-
-# 'bdm.' namesapce avoids function name overwrites
-bdm.install() {
-    # Preparation install ######################################################
-    # Filter a list of valid dotfiles
-    local -a dotfiles=()
-    cache.filter_valid_dotfiles dotfiles "$@"
-    [[ "${#dotfiles[@]}" -ne 0 ]] || {
-        log.warning "No dotfile to install..."
-        return 0
-    }
-
-    # Parse dependency graph
-    [[ ${install_options[depends]} == 'skip' ]] || {
-        # Check for dependency loop, including makedepends
-        deps.dependency_loop_detection "${dotfiles[@]}" || {
-            log.error "Dependency checking failed"
-            return 1
-        }
-
-        [[ ${install_options[depends]} != 'install' ]] || {
-            # add all dependency to 'dotfiles' and correct their order
-            local -a sorted_dotfiles=()
-            deps.list_and_sort_dependencies sorted_dotfiles "${dotfiles[@]}" || {
-                log.error "Failed to sort dependencies"
-                return 1
-            }
-            dotfiles=("${sorted_dotfiles[@]}")
-        }
-    }
-
-    echo "dotfiles to install: ${dotfiles[*]}"
-    echo -n "Proceed? [Y/n]: "
-    read -r ans
-    [[ $ans == n ]] && return 0
-
-    # Dotfile installation #####################################################
-    for dotfile in "${dotfiles[@]}"; do
-        log.info "Installing $dotfile ..."
-
-        # 1. check for misisng dependencies
-        [[ ${install_options[depends]} == 'skip' ]] || {
-            # 1. check if all dependencies in the 'check' array,
-            # if dependency is not met, check if there's a entry in the
-            # 'packages' array to install it
-            local -a missing_deps=()
-            local count_virtual=false
-            [[ ${install_options[depends]} != 'install' ]] || count_virtual=true
-            deps.check_depends "$dotfile" missing_deps "$count_virtual" || {
-                log.error "Unable to meet dependency requirements, aborting... "
-                return 1
-            }
-        }
-
-        # 2. install missing dependencies
-        [[ ${#missing_deps[@]} -eq 0 ]] || {
-            [[ ${install_options[depends]} != 'check' ]] || {
-                log.error "Dependency missing."
-                return 1
-            }
-            [[ ${install_options[depends]} != 'install' ]] || {
-                # Don't use `deps.install_depends ... || return $?', otherwise
-                # all errexit flags in the deps.install_depends will be shadowed
-                deps.install_depends "$dotfile" missing_deps
-                [[ $? == 0 ]] || return 1
-            }
-        }
-
-        # 3. install dotfiles
-        (
-            { utils.find_bootstrap_sh "$dotfile" bootstrap_path &&
-                source "$bootstrap_path" >/dev/null; } || exit
-            [[ $(type -t "dotfile.install") == "function" ]] || {
-                log.error "In '$bootstrap_path': dotfile.install() not found"
-                exit 1
-            }
-            dotfile.__install "$(dirname "$bootstrap_path")" || exit
-        )
-        [[ $? == 0 ]] || {
-            log.warning "Failed installing $dotfile"
-            return 1
-        }
-
-        # 4. execute post-install function
-        (
-            { utils.find_bootstrap_sh "$dotfile" bootstrap_path &&
-                source "$bootstrap_path" >/dev/null; } || exit
-            [[ $(type -t "dotfile.post_install") != "function" ]] ||
-                dotfile.post_install || exit
-        ) || {
-            log.warning "Failed to execute dotfile.post_install of $dotfile"
-            return 1
-        }
-    done
-
-    for dotfile in "${dotfiles[@]}"; do
-        (
-            { utils.find_bootstrap_sh "$dotfile" bootstrap_path &&
-                source "$bootstrap_path" >/dev/null; } || exit
-            [[ $(type -t "dotfile.post_install_all") != "function" ]] ||
-                dotfile.post_install_all
-        ) || {
-            log.warning "Failed to execute dotfile.post_install_all of $dotfile"
-            return 1
-        }
-    done
-}
-
-bdm.remove() {
-    # Filter a list of valid dotfiles to uninstall
-    local -a dotfiles=()
-    cache.filter_valid_dotfiles dotfiles "$@"
-    [[ "${#dotfiles[@]}" -ne 0 ]] || {
-        log.warning "No dotfile to uninstall..."
-        return 0
-    }
-
-    for dotfile in "${dotfiles[@]}"; do
-        log.info "Uninstalling $dotfile ..."
-
-        # uninstall dotfiles
-        (
-            { utils.find_bootstrap_sh "$dotfile" bootstrap_path &&
-                source "$bootstrap_path" >/dev/null; } || exit
-            dotfile.__uninstall "$(dirname "$bootstrap_path")" || exit
-        ) || {
-            log.warning "Failed uninstalling $dotfile"
-            return 1
-        }
-    done
-}
-
-bdm.update() {
-    :
-}
-
-bdm.search() {
-    # dotfiles to search
-    local -a dotfiles=()
-    cache.filter_valid_dotfiles dotfiles "$@"
-    if [[ "${#dotfiles[@]}" -eq 0 ]]; then
-        log.warning "No result ..."
-        return 0
-    fi
-
-    if ${search_options[depends]}; then
-        # Check for dependency loop, including makedepends
-        deps.dependency_loop_detection "${dotfiles[@]}" || {
-            log.error "Dependency checking failed"
-            return 1
-        }
-    fi
-
-    for dotfile in "${dotfiles[@]}"; do
-        echo -e "\033[1m$dotfile\033[0m"
-        if "${search_options[tags]}"; then
-            local -a tags=()
-            cache.dotfile_tags "$dotfile" tags
-            echo "  Tags: ${tags[*]}"
-        fi
-        if "${search_options[depends]}"; then
-            local -a deps=()
-            cache.dotfile_deps "$dotfile" deps
-            echo "  Deps: ${deps[*]}"
-        fi
-        echo
-    done
-}
-
-# $1: Dotfile directory
-bdm.__list_details() {
-    local df_dir="$1"
-    local -a deps=() tags=()
-    cache.dotfile_tags "$df_dir" tags
-    cache.dotfile_deps "$df_dir" deps
-    [[ "${#tags[@]}" -eq 0 ]] || {
-        echo "  tags:"
-        echo "    ${tags[*]}"
-    }
-    [[ "${#deps[@]}" -eq 0 ]] || {
-        local -r G=$'\033[90m' N=$'\033[0m'
-        echo "  deps:"
-        for dep_cmd in "${deps[@]}"; do
-            local -A dep=() && eval "$dep_cmd"
-            echo -n "    ${dep[cmd]} ${dep[check]} "
-            echo "${G}install=${N}${dep[install]} ${G}method=${N}${dep[method]}"
-        done
-    }
-}
-
-# List newly added files for dotfile specified by $1, and return a list of
-# similar files among files specified by bootstrap.sh and it's corresponding
-# db that records the installed files.
-# $1: Dotfile directory
-# $2: Install db name
-# $3: Result array name, stores similar db records among bootstrap.sh and db.
-# $4: Result array name, stores similar install cmds among bootstrap.sh and db.
-bdm.__list_new_files() {
-    local df_dir="$1" db="$2"
-    local -n __similar_recs_ref="$3" __similar_cmds_ref="$4"
-
-    # Show newly added files
-    local entry=''
-    local -a install_cmds=()
-    cache.dotfile_install_cmds "$df_dir" install_cmds
-    for entry in "${install_cmds[@]}"; do
-        local -A cmd=() && eval "$entry"
-
-        # shellcheck disable=SC2317
-        filter_similar() {
-            local -n rec="$1"
-            local type_match=true
-            case "${rec[type]}" in
-            template) [[ ${cmd[cmd]} == T ]] ;;
-            link) [[ ${cmd[cmd]} == L ]] ;;
-            file) [[ ${cmd[cmd]} == C && -f "${cmd[src]}" ]] ;;
-            dir) [[ ${cmd[cmd]} == C && -d "${cmd[src]}" ]] ;;
-            esac || type_match=false
-            $type_match && [[ "${rec[source]}" == "${cmd[src]}" &&
-                "${rec[target]}" == "$(realpath -ms "${cmd[tgt]}")" ]]
-        }
-        local -a recs=()
-        transaction.db_filter_records "$db" filter_similar recs
-        # Move recs from db to similar_recs
-        for rec in "${recs[@]}"; do
-            __similar_recs_ref+=("$rec")
-            __similar_cmds_ref+=("$entry")
-            local -A record=() && eval "$rec"
-            db.remove_record "$db" "${record[id]}"
-        done
-        [[ "${#recs[@]}" -eq 0 ]] || continue
-
-        local status="!?"
-        echo "  [$status] ${cmd[cmd]}: ${cmd[src]}${cmd[src]:+ --> }${cmd[tgt]}"
-    done
-}
-
-# $1: Name of list options directory
-# $2: Simlar records array name
-# $3: Simlar commands array name
-# $4: Dotfile name
-bdm.__list_common_files() {
-    # shellcheck disable=SC2178
-    local -n __options_ref="$1" __similar_recs_ref="$2" __similar_cmds_ref="$3"
-    local df_name="$4"
-    local -r G=$'\033[92m' Y=$'\033[93m' N=$'\033[0m'
-
-    # Test whether diff exists
-    local has_diff=false
-    ! command -v diff >/dev/null 2>&1 || has_diff=true
-    $has_diff || "'diff' not found, not showing file diffs"
-
-    local -a install_cmds=()
-    cache.dotfile_install_cmds "$df_dir" install_cmds
-    local i=0
-    for ((i = 0; i < "${#__similar_recs_ref[@]}"; ++i)); do
-        local rec_cmd="${__similar_recs_ref[$i]}" entry="${__similar_cmds_ref[$i]}"
-        local -A record=() && eval "$rec_cmd" # Installed record
-        local -A cmd=() && eval "$entry"      # bootstrap.sh commands
-        local status="✔✔" type=${record[type]} C="$G"
-        local src="${record[source]}" tgt="${record[target]}"
-
-        [[ -e "$src" ]] || { status="?${status:1:1}" && C="$Y"; }
-        [[ -e "$tgt" ]] || { status="${status:0:1}?" && C="$Y"; }
-
-        # Diff sources use new filter, tgt use cached old filter
-        [[ ! -e "$src" ]] ||
-            transaction.check_cache \
-                "$df_name" "$src" "${record[src_cache]}" "${cmd[filter]}" ||
-            { status="*${status:1:1}" && C="$Y"; }
-        [[ ! -e "$tgt" ]] ||
-            transaction.check_cache \
-                "$df_name" "$tgt" "${record[tgt_cache]}" "${record[filter]}" ||
-            { status="${status:0:1}*" && C="$Y"; }
-
-        echo "  ${C}[$status]${N} ${cmd[cmd]}: $src${src:+ --> }$tgt"
-        # Show file diff details
-        { "${__options_ref[diff]}" && $has_diff; } || continue
-        local diff_cmd="${__options_ref[diff_cmd]:-diff}"
-        [[ ! -f "$src" || ! -f "$tgt" ]] || diff_cmd="diff -r"
-        [[ "$type" == link ]] || {
-            $diff_cmd "$BDM_PERSIST_DIR/$df_name/${record[src_cache]}" "$src"
-            $diff_cmd "$BDM_PERSIST_DIR/$df_name/${record[tgt_cache]}" "$tgt"
-        }
-    done
-}
-
-# $1: Name of list options directory
-# ${@:2}: Dotfiles to list
-# shellcheck disable=SC2064
-bdm.list() {
-    local -n __options_ref="$1"
-    local -r R=$'\033[91m' G=$'\033[92m' Y=$'\033[93m' N=$'\033[0m'
-
-    # dotfiles to list
-    local -a dotfiles=("${@:2}")
-    local -A dotfiles_set=()
-    ! "${__options_ref[installed]}" || dotfiles=(all)
-    cache.filter_valid_dotfiles dotfiles "${dotfiles[@]}"
-    for dotfile in "${dotfiles[@]}"; do dotfiles_set["$dotfile"]=1; done
-
-    # list all entries of installed dotfiles
-    trap "$(shopt -p nullglob dotglob failglob); trap - RETURN" RETURN
-    shopt -s nullglob dotglob
-    shopt -u failglob
-    local df_name=''
-    for db_file in "$BDM_DB_DIR"/*.db; do
-        [[ -f "$db_file" ]] || continue
-        df_name="$(basename "${db_file%.db}")"
-        local -A tmp_db=() record=()
-        db.load "$db_file" tmp_db
-        [[ "${#tmp_db[@]}" -gt 0 ]] || continue
-        [[ ! "${dotfiles_set["$df_name"]}" ]] || unset "dotfiles_set[$df_name]"
-
-        # Status are pairs of [src dst] installation status
-        # ! - new, * - updated, ? - missing, ✔ - good, ✗ - (to be) removed
-
-        # Check if bootstrap.sh is missing or changed, and show its status
-        local meta_cmd='' bootstrap_file='' bootstrap_sh_status='?' df_dir=''
-        db.load "$db_file" tmp_db
-        transaction.db_get_meta_record tmp_db meta_cmd
-        eval "$meta_cmd"
-        ! utils.find_bootstrap_sh "$df_name" bootstrap_file || {
-            local bootstrap_sh_status="✔"
-            [[ "${record[hash]}" == "$(utils.hash_file "$bootstrap_file")" ]] ||
-                bootstrap_sh_status="*"
-        }
-        echo -e "\033[1m[$bootstrap_sh_status] $dotfile\033[0m"
-        "${__options_ref[files]}" || continue
-
-        [[ -z "$bootstrap_file" ]] || {
-            df_dir="$(dirname "$bootstrap_file")"
-            # List details: deps, tags, etc
-            ! "${__options_ref[details]}" || bdm.__list_details "$df_dir"
-            # shellcheck disable=SC2034
-            local -a similar_recs=() similar_cmds=()
-            # List newly added files, and diff common files
-            pushd "$df_dir" >/dev/null || return 1
-            bdm.__list_new_files "$df_dir" tmp_db similar_recs similar_cmds
-            bdm.__list_common_files "$1" similar_recs similar_cmds "$df_name"
-            popd >/dev/null || return 1
-        }
-
-        # List leftovers (to be removed)
-        local -a remaining_recs=()
-        transaction.db_non_meta_records tmp_db remaining_recs
-        for rec in "${remaining_recs[@]}"; do
-            record=() && eval "$rec"
-            local status="?✗" type=${record[type]:0:1}
-            # For remaining files, we still need to calculate status for target
-            [[ -e "${record[target]}" ]] || status="??"
-            local src="${record[src]}" tgt="${record[target]}"
-            echo "  ${R}[$status]${N} ${type^^}: $src${src:+ --> }$tgt"
-        done
-    done
-
-    # Show not yet installed dotfiles
-    ! "${__options_ref[installed]}" || return 0
-    for df_name in "${!dotfiles_set[@]}"; do
-        local bootstrap_sh_status="!" df_dir='' bootstrap_file=''
-        local -a install_cmds=()
-        utils.find_bootstrap_sh "$df_name" bootstrap_file || continue
-        echo -e "\033[1m[$bootstrap_sh_status] $dotfile\033[0m"
-        "${__options_ref[files]}" || continue
-
-        df_dir="$(dirname "$bootstrap_file")"
-        cache.dotfile_install_cmds "$df_dir" install_cmds || continue
-
-        # Show bootstrap.sh status
-        echo -e "\033[1m[$bootstrap_sh_status] $dotfile \033[0m"
-        # List details: deps, tags, etc
-        ! "${__options_ref[details]}" || bdm.__list_details "$df_dir"
-
-        # Show newly added files
-        for entry in "${install_cmds[@]}"; do
-            local -A cmd=() && eval "$entry"
-            local status="!?"
-            echo "  [$status] ${cmd[cmd]}: ${cmd[src]}${cmd[src]:+ --> }${cmd[tgt]}"
-        done
-    done
-}
-
-# $1: file to edit
-bdm.__edit_file() {
-    command -v "$EDITOR" >/dev/null 2>&1 && {
-        log.info "\$EDITOR not avaialble, please edit $1 manually"
-        return 0
-    }
-    $EDITOR "$1"
-}
-
-# $1: directory to edit
-bdm.__edit_dir() {
-    pushd "$1" >/dev/null || return 1
-    log.info "This is a directory, use popd to return after editing"
-}
-
-bdm.edit() {
-    local tgt="$1"
-    [[ "$tgt" ]] || { log.error "Please specify a file to edit" && return 1; }
-
-    local -a dotfiles=()
-    local -A dotfiles_set=()
-    cache.filter_valid_dotfiles dotfiles "$@"
-    for dotfile in "${dotfiles[@]}"; do dotfiles_set["$dotfile"]=1; done
-
-    # Find db of the installed file
-    local -a dbs=()
-    cache.find_installed_dbs_by_tgts dbs "$tgt"
-    [[ "${#dbs[@]}" -gt 0 ]] || {
-        bdm.__edit_file "$tgt"
-        return
-    }
-    [[ "${#dbs[@]}" -eq 1 ]] || {
-        log.error "Multiple dotfiles own '$tgt' (${dbs[*]%.db})"
-        return 1
-    }
-
-    local db_file="${dbs[0]}" df_name="${dbs[0]%.db}" df_dir=''
-    utils.find_dotfile_dir "$df_name" df_dir || {
-        bdm.__edit_file "$tgt"
-        return
-    }
-
-    # Find corresponding source file
-    local -A tmp_db=()
-    local rec
-    db.load "$db_file" tmp_db
-    for rec in "${tmp_db[@]}" ''; do
-        local -A record=() && eval "$rec"
-        [[ ! $(realpath -ms "${record[dst]}") -ef "$tgt" ]] || break
-    done
-
-    # Corresponding source file not found
-    [[ "$rec" ]] || {
-        bdm.__edit_file "$tgt"
-        return
-    }
-
-    # Corresponding source file found
-    case "${record[type]}" in
-    dir) bdm.__edit_dir "${record[src]}" ;;
-    link) if [[ -d "${record[src]}" ]]; then
-        bdm.__edit_dir "${record[src]}"
-    else
-        bdm.__edit_file "${record[src]}"
-    fi ;;
-    file) bdm.__edit_file "${record[source]}" ;;
-    template) bdm.__edit_file "${record[source]}" ;;
-    esac
-}
-
-bdm.collect() {
-    : # Iterate all files specified in dotfile.install, and collect non-existing ones (in source)
-}
-
-bdm.new() {
-    [[ -z $1 ]] && {
-        log.error "Please specify a name."
-        return 1
-    }
-
-    local old_dir=''
-    if utils.find_dotfile_dir "$1" old_dir; then
-        log.error "$1 already exists ($old_dir)"
-        return 1
-    fi
-
-    log.info "Creating package '$1'"
-    install_dir="${BDM_DOTFILE_DIRS[0]}"
-    if [[ ${#BDM_DOTFILE_DIRS[@]} -eq 0 ]]; then
-        log.error "No dotfile directory found. Please create one manually."
-    elif [[ ${#BDM_DOTFILE_DIRS[@]} -ge 1 ]]; then
-        if [[ -n "${new_options[target_dir]}" ]]; then
-            # test if the specified dir is one of the configured dirs ...
-            for dir in "${BDM_DOTFILE_DIRS[@]}"; do
-                local dir_found=false
-                if [[ "$dir" -ef "${new_options[target_dir]}" ]]; then
-                    dir_found=true
-                    install_dir="$dir"
-                fi
-            done
-            # ... if not, report erro and exit
-            if ! $dir_found; then
-                log.error "'${new_options[target_dir]}' invalid. " \
-                    "Please specify one of the following directory:"
-                for dir in "${BDM_DOTFILE_DIRS[@]}"; do echo "  $dir"; done
-                return 1
-            fi
-        else
-            # if target dir not specified, ask interactively
-            log.info "Select one of the following directories to put the new dotfile package:"
-            for i in $(seq "${#BDM_DOTFILE_DIRS[@]}"); do
-                echo "$i: ${BDM_DOTFILE_DIRS[$((i - 1))]}"
-            done
-            while true; do
-                echo -n "Please specify a number [1-${#BDM_DOTFILE_DIRS[@]}], (default 1, 'q' to quit): "
-                read -r ans
-                if [[ -z $ans ]]; then
-                    break
-                elif [[ $ans == 'q' ]]; then
-                    return 0
-                elif [[ -n ${BDM_DOTFILE_DIRS["$((ans - 1))"]} ]]; then
-                    install_dir=${BDM_DOTFILE_DIRS["$((ans - 1))"]}
-                    break
-                else
-                    log.warning "Please sepcify a valid number."
-                fi
-            done
-        fi
-    fi
-
-    mkdir -p "$install_dir/$1"
-    NON_ROOT="${new_options[usermode]}" \
-        DEBIAN="$([[ ${new_options[distros]} == :debian: ]] && echo true)" \
-        TERMUX="$([[ ${new_options[distros]} == :termux: ]] && echo true)" \
-        source "$BDM_LIBDIR/templates/gen_bootstrap.sh" >"$install_dir/$1/bootstrap.sh"
-
-    bdm.__edit_file "$install_dir/$1/bootstrap.sh"
 }
 
 # Read rc file and store results to file specified by $1
 # $1 (optional): file to store the results. Defaults to $BDM_RC_RESULT.
 bdm.__read_rc_file() {
-    local result_file="${1:-$BDM_RC_RESULT}"
     local bdm_rc='' global_cfgs_cmd=''
+    local -ra bdm_rc_paths=(
+        "$HOME/.bdmrc"
+        "$HOME/.bdm/.bdmrc"
+        "$LOCAL_CONFIG_DIR/bdmrc"
+        "$LOCAL_CONFIG_DIR/bdm/bdmrc"
+        "/etc/bdmrc"
+    )
+
+    # Result file to store rc processing
+    export BDM_RC_RESULT="${BDM_RUNTIME_DIR}/__bdm_rc_result"
+    local result_file="${1:-$BDM_RC_RESULT}"
     : >|"$result_file"
+    [[ "$__BDM_DEBUG" ]] || utils.trap_add "rm -rf -- ${result_file@Q}" EXIT
+
     for f in "${bdm_rc_paths[@]}"; do
         [[ -f "$f" ]] || continue
         bdm_rc="$f"
@@ -904,8 +223,8 @@ bdm.__read_rc_file() {
             log.error "Error reading rc file $f"
             return 1
         fi <<EOF
-source "$f" || exit 1
-for var in "\${!CONF__@}"; do declare -p "\${var}" >> "$result_file"; done
+source ${f@Q} || exit 1
+for var in "\${!CONF__@}"; do declare -p "\${var}" >> ${result_file@Q}; done
 EOF
     done
 
@@ -917,7 +236,7 @@ EOF
 
     # Export CONF__bdm__*
     global_cfgs_cmd="$( # shellcheck source=/dev/null
-        source "$BDM_RC_RESULT" || exit
+        source "$result_file" || exit
         for var in "${!CONF__@}"; do
             [[ ! $var =~ ^CONF__bdm__ ]] || {
                 cmd="$(declare -p "$var")"
@@ -926,7 +245,7 @@ EOF
             }
         done
     )" || {
-        log.error "Internal Error: Failed to parse vars file '$1'."
+        log.error "Internal Error: Failed to parse vars file '$result_file'."
         return 1
     }
     eval "$global_cfgs_cmd"
@@ -935,41 +254,64 @@ EOF
 # Help Messages ################################################################
 ################################################################################
 
-_HELP_MESSAGE="\
-[1mSYNOPSIS[0m
-    ${BASH_SOURCE[0]} [4mCOMMAND[0m [OPTIONS] [4m<name>|[t:]<tag>|all[0m...
-
-    ${BASH_SOURCE[0]} i -i t:all
-    ${BASH_SOURCE[0]} install vim git
-    ${BASH_SOURCE[0]} uninstall git
-    ${BASH_SOURCE[0]} search -t -d vim tmux
-    ${BASH_SOURCE[0]} list -f t:all
-    ${BASH_SOURCE[0]} new zsh
-
-[1mCOMMAND & OPTIONS[0m
-    i*, install:
-        -d <DEP_POLICY>, --depends <DEP_POLICY>
-        -s, --skip-depends
-        -c, --check-depends
-        -i, --install-depends
-        -u, --user-mode
-        -r, --root-mode
-
-    u*, uninstall
-        No options available
-
-    s*, search
-        -t, --tags
-        -d, --depends
-
-    l*, list
-        -f, --files
-
-    n*, new
-        -u, --usermode
-        -d <DISTRO>, --distro <DISTRO>
-        -t <DIR>, --target-dir <DIR>
-"
+bdm.__print_help() {
+    local -r B=$'\033[1m' N=$'\033[0m' U=$'\033[4m'
+    echo "${B}SYNOPSIS${N}"
+    echo "  ${__BDM_SOURCE} ${U}CMD1${N} [OPTIONS] ${U}<name>|[t:]<tag>|all${N} ..."
+    echo "    ${U}CMD1${N} = (un)install | update | list | new | prune"
+    echo
+    echo "  ${__BDM_SOURCE} ${U}CMD2${N} [OPTIONS] ${U}<file>${N} ..."
+    echo "    ${U}CMD2${N} = collect | info | edit"
+    echo
+    echo "${B}EXAMPLES${N}"
+    echo "  ${__BDM_SOURCE} install -i t:all"
+    echo "  ${__BDM_SOURCE} install vim git"
+    echo "  ${__BDM_SOURCE} uninstall git"
+    echo "  ${__BDM_SOURCE} list -f t:all"
+    echo "  ${__BDM_SOURCE} new zsh"
+    echo "  ..."
+    echo
+    echo "${B}CMD1 & OPTIONS${N}"
+    echo "  install:"
+    echo "    -d <DEP_POLICY>, --depends <DEP_POLICY>"
+    echo "       Specify how to handle dependencies."
+    echo "       <DEP_POLICY> = 'skip' | 'check' | 'install'"
+    echo
+    echo "    -s, --skip-depends"
+    echo "       Equivalent to -d skip"
+    echo
+    echo "    -c, --check-depends"
+    echo "       Equivalent to -d check"
+    echo
+    echo "    -i, --install-depends"
+    echo "       Equivalent to -d install"
+    echo
+    echo "    -u, --user-mode"
+    echo "    -r, --root-mode"
+    echo "    -y, --yes"
+    echo
+    echo "  uninstall | update"
+    echo "    No options available"
+    echo
+    echo "  prune"
+    echo "    -y, --yes"
+    echo
+    echo "  list"
+    echo "    -f, --files"
+    echo
+    echo "  new"
+    echo "    -u, --usermode"
+    echo "    -d <DISTRO>, --distro <DISTRO>"
+    echo "    -t <DIR>, --target-dir <DIR>"
+    echo
+    echo "${B}CMD2 & OPTIONS${N}"
+    echo "  info | edit"
+    echo "    No options available"
+    echo
+    echo "  collect"
+    echo "    -n, --name"
+    echo "      Name of the dotfile to collect to."
+}
 
 # Return 0 if sourced, otherwise run main function
 # shellcheck disable=SC2317
