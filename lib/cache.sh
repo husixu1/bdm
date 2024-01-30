@@ -564,12 +564,9 @@ cache.__prelude_df.dotfile_hash() {
 # $2: result array name
 cache.__prelude_df.dotfile_tags() {
     cache.__load_df "$1" || return 1
-    local df_name=''
-    df_name="$(basename "$1")"
-    local -a tags=()
-    mapfile -t tags < <(printf %s "${c_df_tags["$df_name"]}")
-    local -n __res_ref="$2"
-    __res_ref=("${tags[@]}")
+    local df_name='' && df_name="$(basename "$1")"
+    local -n __res_ref="$2" && __res_ref=()
+    mapfile -t __res_ref < <(printf %s "${c_df_tags["$df_name"]}")
 }
 
 # $1: Path to the dotfile directory
@@ -578,8 +575,7 @@ cache.__prelude_df.dotfile_tags() {
 # e.g. 'dep=([cmd]=X [check]=xxx [method]=xxx [install]=xxx)'
 cache.__prelude_df.dotfile_deps() {
     cache.__load_df "$1" || return 1
-    local df_name=''
-    df_name="$(basename "$1")"
+    local df_name='' && df_name="$(basename "$1")"
     cache.__df_get_baes64_records c_df_deps "$df_name" "$2"
 }
 
