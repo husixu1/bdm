@@ -471,9 +471,9 @@ cache.__save_df() {
 }
 
 cache.__load_all_dfs() {
-    local -a dotfiles=()
-
-    for repo in "${BDM_DOTFILE_DIRS[@]}"; do
+    local -a dotfiles=() repo_names=()
+    utils.get_repo_names repo_names
+    for repo in "${repo_names[@]}"; do
         [[ -d "$BDM_DOTFILE_ROOT/$repo" ]] || {
             log.warning "Dotfiles repo '$BDM_DOTFILE_ROOT/$repo' does not exist"
             continue

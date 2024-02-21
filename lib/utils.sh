@@ -75,25 +75,41 @@ utils.compare_directories() {
 }
 
 utils.gen_uuid() {
-    if [[ -f /proc/sys/kernel/random/uuid ]]; then
+    [[ ! -f /proc/sys/kernel/random/uuid ]] || {
         cat /proc/sys/kernel/random/uuid
-    else
-        C="89ab"
-        for ((N = 0; N < 16; ++N)); do
-            B="$((RANDOM % 256))"
-            case "$N" in
-            6) printf '4%x' "$((B % 16))" ;;
-            8) printf '%c%x' "${C:$RANDOM%${#C}:1}" "$((B % 16))" ;;
-            3 | 5 | 7 | 9)
-                printf '%02x-' "$B"
-                ;;
-            *)
-                printf '%02x' "$B"
-                ;;
-            esac
-        done
-        printf '\n'
-    fi
+        return
+    }
+    C="89ab"
+    for ((N = 0; N < 16; ++N)); do
+        B="$((RANDOM % 256))"
+        case "$N" in
+        6) printf '4%x' "$((B % 16))" ;;
+        8) printf '%c%x' "${C:$RANDOM%${#C}:1}" "$((B % 16))" ;;
+        3 | 5 | 7 | 9)
+            printf '%02x-' "$B"
+            ;;
+        *)
+            printf '%02x' "$B"
+            ;;
+        esac
+    done
+    printf '\n'
+}
+
+# shellcheck disable=SC2064 disable=SC2178
+utils.get_repo_names() {
+    local -n __res_ref="$1"
+    __res_ref=()
+
+    trap "$(shopt -p nullglob dotglob failglob); trap - RETURN" RETURN
+    shopt -s nullglob
+    shopt -u failglob dotglob
+    local -a dotfile_dirs=("$BDM_DOTFILE_ROOT"/*)
+
+    local dir=''
+    for dir in "${dotfile_dirs[@]}"; do
+        [[ -d "$dir" ]] && __res_ref+=("$(basename "$dir")")
+    done
 }
 
 # find the directory of the dotfile
@@ -101,12 +117,14 @@ utils.gen_uuid() {
 # $2: (optional) name of the result string
 # return: 1 if not found, 0 otherwise
 utils.find_dotfile_dir() {
-    local __df_dir=''
     [[ -z $2 ]] || local -n __res_path="$2"
-    for __df_dir in "${BDM_DOTFILE_DIRS[@]}"; do
-        [[ -d "$BDM_DOTFILE_ROOT/$__df_dir/$1" &&
-            -f "$BDM_DOTFILE_ROOT/$__df_dir/$1/bootstrap.sh" ]] || continue
-        [[ -z $2 ]] || __res_path="$BDM_DOTFILE_ROOT/$__df_dir/$1"
+    local -a repo_names=()
+    utils.get_repo_names repo_names
+    local repo_name=''
+    for repo_name in "${repo_names[@]}"; do
+        [[ -d "$BDM_DOTFILE_ROOT/$repo_name/$1" &&
+            -f "$BDM_DOTFILE_ROOT/$repo_name/$1/bootstrap.sh" ]] || continue
+        [[ -z $2 ]] || __res_path="$BDM_DOTFILE_ROOT/$repo_name/$1"
         return 0
     done
     return 1

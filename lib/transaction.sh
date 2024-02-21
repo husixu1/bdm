@@ -1,5 +1,5 @@
 #!/bin/bash
-# shellcheck disable=SC1091
+# shellcheck disable=SC1091 disable=SC2178
 # shellcheck source=bootstrap.sh
 # shellcheck source=utils.sh
 # shellcheck source=bpt.sh
@@ -1064,20 +1064,20 @@ transaction.__prelude.purge_leftovers() {
 
 ## Install-DB I/O functions ####################################################
 
-readonly -a __meta_entries=(
-    id              # id of the meta record (default to 'meta')
-    hash            # hash of the bootstrap.sh file
-    bdmver          # version of bdm used
-    time            # install time (seconds since epoch)
-    bootstrap_cache # cache file for bootstrap.sh
-    vars_file_cache # cache file for variables
-)
-
 # add the meta record to db
 # $1: db name
 # $2: associated array name
 # if the `id` entry is empty, will use 'meta' instead.
 transaction.db_add_meta_record() {
+    local -a __meta_entries=(
+        id              # id of the meta record (default to 'meta')
+        hash            # hash of the bootstrap.sh file
+        bdmver          # version of bdm used
+        time            # install time (seconds since epoch)
+        bootstrap_cache # cache file for bootstrap.sh
+        vars_file_cache # cache file for variables
+    )
+
     local record_cmd
     record_cmd="$(declare -p "$2")"
     eval "${record_cmd/ $2=/ record=}"
@@ -1115,22 +1115,6 @@ transaction.db_get_meta_record() {
     return 1
 }
 
-# Records are store in a plain text file, with each record entry per row
-# the first line of that file is the maximum record id
-
-readonly -a __install_entries=(
-    id         # a unique id to identify this record
-    type       # type of the installation (dir|link|file|template)
-    source     # source path (relative to dotfiles dir, asbolute for link)
-    src_cache  # soruce file/dir cache
-    target     # absolute resolved destination path
-    tgt_cache  # rendered template cache. "" if source == target
-    uid        # user id of the target file
-    gid        # group id of the target file
-    permission # file permissions (e.g. 755)
-    filter     # filter used when installing this entry
-)
-
 # Find install records with a filter (excluding the meta record)
 # $1: db name
 # $2: A filter function that accepts name of the associated array and returns 0/1
@@ -1161,7 +1145,22 @@ transaction.db_non_meta_records() {
 # $1: db name
 # $2: associated array name
 # If the `id` entry is empty, will generated a unique id instead.
+# Records are store in a plain text file, with each record entry per row
+# the first line of that file is the maximum record id.
 transaction.db_add_record() {
+    local -a __install_entries=(
+        id         # a unique id to identify this record
+        type       # type of the installation (dir|link|file|template)
+        source     # source path (relative to dotfiles dir, asbolute for link)
+        src_cache  # soruce file/dir cache
+        target     # absolute resolved destination path
+        tgt_cache  # rendered template cache. "" if source == target
+        uid        # user id of the target file
+        gid        # group id of the target file
+        permission # file permissions (e.g. 755)
+        filter     # filter used when installing this entry
+    )
+
     local record_cmd
     local -A "$2_copy=()" # Avoid name clash
     record_cmd="$(declare -p "$2")"
