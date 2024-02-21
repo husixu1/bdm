@@ -223,3 +223,43 @@ test_find_db_by_tgt_implicit_dirs() {
     assert_equals 2 "${#res[@]}"
     assert_equals $'pkg1\npkg2' "$(printf '%s\n' "${res[@]}" | sort)"
 }
+
+test_filter_valid_installed_dbs() {
+    db.load "$BDM_DB_DIR/pkg1.db" db
+    local -A record=([id]='2' [target]='/test/dir')
+    __fake_db_add_record db record
+    db.save "$BDM_DB_DIR/pkg1.db" db
+
+    local -A record=([id]='2' [target]='/test/dir2')
+    __fake_db_add_record db record
+    db.save "$BDM_DB_DIR/pkg2.db" db
+
+    local -a res=()
+    cache.filter_valid_installed_dbs res all
+    assert_equals 0 $?
+    assert_equals 2 "${#res[@]}"
+    assert_equals $'pkg1\npkg2' "$(printf '%s\n' "${res[@]}" | sort)"
+
+    local -a res=()
+    cache.filter_valid_installed_dbs res 'pkg1' 'pkg2' 'pkg3'
+    assert_equals 0 $?
+    assert_equals 2 "${#res[@]}"
+    assert_equals $'pkg1\npkg2' "$(printf '%s\n' "${res[@]}" | sort)"
+
+    # Remove pkg1
+    db.load "$BDM_DB_DIR/pkg1.db" db
+    db.purge db
+    db.save "$BDM_DB_DIR/pkg1.db" db
+    local -a res=()
+    cache.filter_valid_installed_dbs res 'pkg1' 'pkg2' 'pkg3'
+    assert_equals 0 $?
+    assert_equals 1 "${#res[@]}"
+    assert_equals pkg2 "${res[0]}"
+
+    # Remove pkg2
+    rm "$BDM_DB_DIR/pkg2.db"
+    local -a res=()
+    cache.filter_valid_installed_dbs res 'pkg1' 'pkg2' 'pkg3'
+    assert_equals 0 $?
+    assert_equals 0 "${#res[@]}"
+}

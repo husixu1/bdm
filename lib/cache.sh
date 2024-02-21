@@ -229,6 +229,31 @@ cache.__prelude_db.find_installed_dbs_by_tgts() {
     [[ "${#__res_ref[@]}" -gt 0 ]]
 }
 
+# Filter out invalid installed dbs
+# $1: result array name
+# ${@:1}: db names, or 'all' to specify all installed dbs
+cache.__prelude_db.filter_valid_installed_dbs() {
+    cache.__load_dbs
+    local -n __res_ref="$1" && shift
+    local -a dbs=("$@")
+    __res_ref=()
+    local db=''
+    for db in "${dbs[@]}"; do
+        [[ "$db" != "all" ]] || {
+            __res_ref=()
+            local dbb=''
+            for dbb in "${!c_db_uuid[@]}"; do
+                [[ "${c_db_tgts["$dbb"]}" ]] || continue
+                __res_ref+=("$dbb")
+            done
+            return
+        }
+        # If no file installed, then it's not valid
+        [[ "${c_db_uuid["$db"]}" && "${c_db_tgts["$db"]}" ]] || continue
+        __res_ref+=("$db")
+    done
+}
+
 cache.__prelude_wrapper_df() {
     local __PFX='__bdm_cache'
 
@@ -522,8 +547,8 @@ cache.__prelude_df.find_dotfiles_by_tags() {
 
 # $1: Result array
 # ${@:2}: list of dotfiles or tags. 'all' or 't:all' to specify all dotfiles.
-# print: list of valid dotfiles, one per line
-cache.filter_valid_dotfiles() {
+cache.__prelude_df.filter_valid_dotfiles() {
+    cache.__load_all_dfs
     local -n __res_ref="$1" && shift
     local -a items=("$@")
     [[ $# -eq 1 && ($1 == "all" || $1 == "t:all") ]] && {
