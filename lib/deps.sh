@@ -133,7 +133,8 @@ deps.check_depends() {
     utils.find_dotfile_dir "$1" dotfile_dir || return
     cache.dotfile_deps "$dotfile_dir" deps || return
     [[ ${deps[*]} ]] || return 0
-    pushd "$dotfile_dir" || exit 1 && trap 'popd || exit 1; trap - RETURN' RETURN
+    pushd "$dotfile_dir" >/dev/null || return 1
+    trap 'popd >/dev/null || return 1; trap - RETURN' RETURN
 
     # Check dependency files before installing
     local dep_def=''
