@@ -588,6 +588,17 @@ test_change_install_type_across_transaction_1() {
 
     # Reinstall Copy ----------------------------------------------------------
     transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/tgt" "$(id -u)" "$(id -g)" 644
+    assert_equals 0 $?
+    transaction.commit pkg
+    assert_equals 0 $?
+
+    assert "[[ -f '$tgt_dir/tgt' ]]"
+    assert "[[ ! -L '$tgt_dir/tgt' ]]"
+    assert_no_diff file1 "$tgt_dir/tgt"
+
+    # Reinstall Copy With different file --------------------------------------
+    transaction.start pkg
     transaction.install_copy pkg file2 "$tgt_dir/tgt" "$(id -u)" "$(id -g)" 666
     assert_equals 0 $?
     transaction.commit pkg

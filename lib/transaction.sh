@@ -333,7 +333,7 @@ transaction.link_correctly_installed() {
 # $2: tgt
 # $3: (optional) filter
 transaction.copy_correctly_installed() {
-    [[ (-f "$1" && -f "$2") || (-d "$1" && -d "$2") ]] && {
+    [[ ! -L "$2" && ((-f "$1" && -f "$2") || (-d "$1" && -d "$2")) ]] && {
         [[ -d "$2" ]] || {
             transaction.__filter_compare "$2" "$1" "$3"
             return $?
@@ -424,7 +424,8 @@ transaction.make_copy() {
 transaction.template_correctly_installed() {
     # If this check fails (due to cache missing or whatever),
     # we then render the src and compare it with tgt
-    [[ -f "$1" && -f "$2" ]] && transaction.__filter_compare "$1" "$2" "$3"
+    [[ ! -L "$2" && -f "$1" && -f "$2" ]] &&
+        transaction.__filter_compare "$1" "$2" "$3"
 }
 
 # $1: dotfile name
