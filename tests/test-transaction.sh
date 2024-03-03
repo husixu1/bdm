@@ -1,6 +1,5 @@
 #!/bin/bash
-# shellcheck disable=SC2317
-# shellcheck disable=SC2012
+# shellcheck disable=SC2317 disable=SC2012 disable=SC2178
 
 source prelude.sh
 
@@ -57,10 +56,9 @@ test_meta_records() {
     db.load "$BDM_DB_DIR/pkg.db" db
     assert_equals 1 "${#db[@]}"
 
-    local record_cmd=''
-    local -A record=()
-    transaction.db_get_meta_record db record_cmd
-    eval "${record_cmd}"
+    local record_def=''
+    transaction.db_get_meta_record db record_def
+    local -A record="$record_def"
 
     # Check vaildity of meta record
     assert_equals 'meta' "${record[id]}"
@@ -85,10 +83,9 @@ test_vars() {
     db.load "$BDM_DB_DIR/pkg.db" db
     assert_equals 1 "${#db[@]}"
 
-    local record_cmd=''
-    local -A record=()
-    transaction.db_get_meta_record db record_cmd
-    eval "${record_cmd}"
+    local record_def=''
+    transaction.db_get_meta_record db record_def
+    local -A record="$record_def"
 
     # Check existence of cached vars
     assert "[[ -n '${record[vars_file_cache]}' ]]"
@@ -112,10 +109,9 @@ test_vars_order() {
 
     local -A db=()
     db.load "$BDM_DB_DIR/pkg.db" db
-    local record_cmd=''
-    local -A record=()
-    transaction.db_get_meta_record db record_cmd
-    eval "${record_cmd}"
+    local record_def=''
+    transaction.db_get_meta_record db record_def
+    local -A record="$record_def"
     cp "$BDM_PERSIST_DIR/pkg/${record[vars_file_cache]}" old_vars_file
 
     # Re-order config files
@@ -132,10 +128,9 @@ DEF
 
     local -A db=()
     db.load "$BDM_DB_DIR/pkg.db" db
-    local record_cmd=''
-    local -A record=()
-    transaction.db_get_meta_record db record_cmd
-    eval "${record_cmd}"
+    local record_def=''
+    transaction.db_get_meta_record db record_def
+    local -A record="$record_def"
     cp "$BDM_PERSIST_DIR/pkg/${record[vars_file_cache]}" new_vars_file
     assert_no_diff old_vars_file new_vars_file
 
@@ -158,12 +153,11 @@ test_link_file() {
     db.load "$BDM_DB_DIR/pkg.db" db
     assert_equals 2 "${#db[@]}"
 
-    local -a record_cmds=()
-    transaction.db_non_meta_records db record_cmds
-    assert_equals 1 "${#record_cmds[@]}"
+    local -a record_defs=()
+    transaction.db_non_meta_records db record_defs
+    assert_equals 1 "${#record_defs[@]}"
 
-    local -A record=()
-    eval "${record_cmds[0]}"
+    local -A record="${record_defs[*]}"
     assert_equals 1 "${record[id]}"
     assert_equals "file1" "${record[source]}"
     assert_equals "$(realpath -s "$tgt_dir/link1")" "${record[target]}"
@@ -190,12 +184,11 @@ test_link_directory() {
     db.load "$BDM_DB_DIR/pkg.db" db
     assert_equals 2 "${#db[@]}"
 
-    local -a record_cmds=()
-    transaction.db_non_meta_records db record_cmds
-    assert_equals 1 "${#record_cmds[@]}"
+    local -a record_defs=()
+    transaction.db_non_meta_records db record_defs
+    assert_equals 1 "${#record_defs[@]}"
 
-    local -A record=()
-    eval "${record_cmds[0]}"
+    local -A record="${record_defs[*]}"
     assert_equals 1 "${record[id]}"
     assert_equals "dir1" "${record[source]}"
     assert_equals "$(realpath -s "$tgt_dir/link1")" "${record[target]}"
@@ -233,12 +226,11 @@ test_copy_file() {
     db.load "$BDM_DB_DIR/pkg.db" db
     assert_equals 3 "${#db[@]}"
 
-    local -a record_cmds=()
-    transaction.db_non_meta_records db record_cmds
-    assert_equals 2 "${#record_cmds[@]}"
+    local -a record_defs=()
+    transaction.db_non_meta_records db record_defs
+    assert_equals 2 "${#record_defs[@]}"
 
-    local -A record=()
-    eval "${record_cmds[0]}"
+    local -A record="${record_defs[0]}"
     assert_equals 1 "${record[id]}"
     assert_equals 'file1' "${record[source]}"
     assert_equals "$(realpath -s "$tgt_dir/file1_copy")" "${record[target]}"
@@ -284,12 +276,11 @@ test_copy_directory() {
     db.load "$BDM_DB_DIR/pkg.db" db
     assert_equals 3 "${#db[@]}"
 
-    local -a record_cmds=()
-    transaction.db_non_meta_records db record_cmds
-    assert_equals 2 "${#record_cmds[@]}"
+    local -a record_defs=()
+    transaction.db_non_meta_records db record_defs
+    assert_equals 2 "${#record_defs[@]}"
 
-    local -A record=()
-    eval "${record_cmds[0]}"
+    local -A record="${record_defs[0]}"
     assert_equals 1 "${record[id]}"
     assert_equals 'dir1' "${record[source]}"
     assert_equals "$(realpath -s "$tgt_dir/copy1")" "${record[target]}"
@@ -327,12 +318,11 @@ test_install_template() {
     db.load "$BDM_DB_DIR/pkg.db" db
     assert_equals 3 "${#db[@]}"
 
-    local -a record_cmds=()
-    transaction.db_non_meta_records db record_cmds
-    assert_equals 2 "${#record_cmds[@]}"
+    local -a record_defs=()
+    transaction.db_non_meta_records db record_defs
+    assert_equals 2 "${#record_defs[@]}"
 
-    local -A record=()
-    eval "${record_cmds[0]}"
+    local -A record="${record_defs[0]}"
     assert_equals 1 "${record[id]}"
     assert_equals 'tpl1' "${record[source]}"
     assert_equals "$(realpath -s "$tgt_dir/rendered1")" "${record[target]}"
@@ -421,9 +411,9 @@ test_install_link_twice_across_transaction() {
     db.load "$BDM_DB_DIR/pkg.db" db
     assert_equals 2 "${#db[@]}"
 
-    local -a record_cmds=()
-    transaction.db_non_meta_records db record_cmds
-    assert_equals 1 "${#record_cmds[@]}"
+    local -a record_defs=()
+    transaction.db_non_meta_records db record_defs
+    assert_equals 1 "${#record_defs[@]}"
 
     # change content and install again
     echo "some spice" >>file1
@@ -443,9 +433,9 @@ test_install_link_twice_across_transaction() {
     db.load "$BDM_DB_DIR/pkg.db" db
     assert_equals 2 "${#db[@]}"
 
-    local -a record_cmds=()
-    transaction.db_non_meta_records db record_cmds
-    assert_equals 1 "${#record_cmds[@]}"
+    local -a record_defs=()
+    transaction.db_non_meta_records db record_defs
+    assert_equals 1 "${#record_defs[@]}"
 
     # Check redundant files
     assert_equals 3 "$(ls "$BDM_PERSIST_DIR/pkg" | wc -l)"
@@ -494,12 +484,11 @@ test_install_file_thrice_across_transaction() {
     db.load "$BDM_DB_DIR/pkg.db" db
     assert_equals 2 "${#db[@]}"
 
-    local -a record_cmds=()
-    transaction.db_non_meta_records db record_cmds
-    assert_equals 1 "${#record_cmds[@]}"
+    local -a record_defs=()
+    transaction.db_non_meta_records db record_defs
+    assert_equals 1 "${#record_defs[@]}"
 
-    local -A record=()
-    eval "${record_cmds[0]}"
+    local -A record="${record_defs[*]}"
     assert_equals 1 "${record[id]}"
     assert_equals 'file1' "${record[source]}"
     assert_equals "$(realpath -s "$tgt_dir/file1_copy")" "${record[target]}"
@@ -564,12 +553,11 @@ test_install_template_thrice_across_transaction() {
     db.load "$BDM_DB_DIR/pkg.db" db
     assert_equals 2 "${#db[@]}"
 
-    local -a record_cmds=()
-    transaction.db_non_meta_records db record_cmds
-    assert_equals 1 "${#record_cmds[@]}"
+    local -a record_defs=()
+    transaction.db_non_meta_records db record_defs
+    assert_equals 1 "${#record_defs[@]}"
 
-    local -A record=()
-    eval "${record_cmds[0]}"
+    local -A record="${record_defs[*]}"
     assert_equals 1 "${record[id]}"
     assert_equals 'tpl1' "${record[source]}"
     assert_equals "$(realpath -s "$tgt_dir/rendered1")" "${record[target]}"
@@ -617,12 +605,11 @@ test_change_install_type_across_transaction_1() {
     local -A db=()
     db.load "$BDM_DB_DIR/pkg.db" db
     assert_equals 2 "${#db[@]}"
-    local -a record_cmds=()
-    transaction.db_non_meta_records db record_cmds
-    assert_equals 1 "${#record_cmds[@]}"
+    local -a record_defs=()
+    transaction.db_non_meta_records db record_defs
+    assert_equals 1 "${#record_defs[@]}"
 
-    local -A record=()
-    eval "${record_cmds[0]}"
+    local -A record="${record_defs[*]}"
     assert_equals 1 "${record[id]}"
     assert_equals 'file2' "${record[source]}"
     assert_equals "$(realpath -s "$tgt_dir/tgt")" "${record[target]}"
@@ -653,12 +640,11 @@ test_change_install_type_across_transaction_1() {
     local -A db=()
     db.load "$BDM_DB_DIR/pkg.db" db
     assert_equals 2 "${#db[@]}"
-    local -a record_cmds=()
-    transaction.db_non_meta_records db record_cmds
-    assert_equals 1 "${#record_cmds[@]}"
+    local -a record_defs=()
+    transaction.db_non_meta_records db record_defs
+    assert_equals 1 "${#record_defs[@]}"
 
-    local -A record=()
-    eval "${record_cmds[0]}"
+    local -A record="${record_defs[*]}"
     assert_equals 1 "${record[id]}"
     assert_equals 'tpl1' "${record[source]}"
     assert_equals "$(realpath -s "$tgt_dir/tgt")" "${record[target]}"
@@ -706,12 +692,11 @@ test_change_install_type_across_transaction_2() {
     local -A db=()
     db.load "$BDM_DB_DIR/pkg.db" db
     assert_equals 2 "${#db[@]}"
-    local -a record_cmds=()
-    transaction.db_non_meta_records db record_cmds
-    assert_equals 1 "${#record_cmds[@]}"
+    local -a record_defs=()
+    transaction.db_non_meta_records db record_defs
+    assert_equals 1 "${#record_defs[@]}"
 
-    local -A record=()
-    eval "${record_cmds[0]}"
+    local -A record="${record_defs[*]}"
     assert_equals 1 "${record[id]}"
     assert_equals 'dir1' "${record[source]}"
     assert_equals "$(realpath -s "$tgt_dir/tgt")" "${record[target]}"
@@ -743,12 +728,11 @@ test_change_install_type_across_transaction_2() {
     local -A db=()
     db.load "$BDM_DB_DIR/pkg.db" db
     assert_equals 2 "${#db[@]}"
-    local -a record_cmds=()
-    transaction.db_non_meta_records db record_cmds
-    assert_equals 1 "${#record_cmds[@]}"
+    local -a record_defs=()
+    transaction.db_non_meta_records db record_defs
+    assert_equals 1 "${#record_defs[@]}"
 
-    local -A record=()
-    eval "${record_cmds[0]}"
+    local -A record="${record_defs[*]}"
     assert_equals 1 "${record[id]}"
     assert_equals 'tpl1' "${record[source]}"
     assert_equals "$(realpath -s "$tgt_dir/tgt")" "${record[target]}"
@@ -796,12 +780,11 @@ test_install_resilience_to_foreign_remove() {
     local -A db=()
     db.load "$BDM_DB_DIR/pkg.db" db
     assert_equals 2 "${#db[@]}"
-    local -a record_cmds=()
-    transaction.db_non_meta_records db record_cmds
-    assert_equals 1 "${#record_cmds[@]}"
+    local -a record_defs=()
+    transaction.db_non_meta_records db record_defs
+    assert_equals 1 "${#record_defs[@]}"
 
-    local -A record=()
-    eval "${record_cmds[0]}"
+    local -A record="${record_defs[*]}"
     assert_equals 1 "${record[id]}"
     assert_equals "file1" "${record[source]}"
     assert_equals "$(realpath -s "$tgt_dir/link1")" "${record[target]}"
@@ -826,12 +809,11 @@ test_install_resilience_to_foreign_remove() {
     local -A db=()
     db.load "$BDM_DB_DIR/pkg.db" db
     assert_equals 2 "${#db[@]}"
-    local -a record_cmds=()
-    transaction.db_non_meta_records db record_cmds
-    assert_equals 1 "${#record_cmds[@]}"
+    local -a record_defs=()
+    transaction.db_non_meta_records db record_defs
+    assert_equals 1 "${#record_defs[@]}"
 
-    local -A record=()
-    eval "${record_cmds[0]}"
+    local -A record="${record_defs[*]}"
     assert_equals 1 "${record[id]}"
     assert_equals "file2" "${record[source]}"
     assert_equals "$(realpath -s "$tgt_dir/link1")" "${record[target]}"
@@ -877,12 +859,11 @@ test_install_resilience_to_foreign_modification() {
     __new_db="$(declare -p db)"
     assert_equals "$__old_db" "$__new_db"
 
-    local -a record_cmds=()
-    transaction.db_non_meta_records db record_cmds
-    assert_equals 1 "${#record_cmds[@]}"
+    local -a record_defs=()
+    transaction.db_non_meta_records db record_defs
+    assert_equals 1 "${#record_defs[@]}"
 
-    local -A record=()
-    eval "${record_cmds[0]}"
+    local -A record="${record_defs[*]}"
     assert_equals 1 "${record[id]}"
     assert_equals "file1" "${record[source]}"
     assert_equals "$(realpath -s "$tgt_dir/copy1")" "${record[target]}"
@@ -1548,11 +1529,10 @@ test_filter_changes() {
     # Test cached tgt file
     local -A db=()
     db.load "$BDM_DB_DIR/pkg.db" db
-    local record_cmd=''
-    local -A record=()
-    transaction.db_non_meta_records db record_cmds
-    assert_equals 1 "${#record_cmds[@]}"
-    eval "${record_cmds[0]}"
+    local record_def=''
+    transaction.db_non_meta_records db record_defs
+    assert_equals 1 "${#record_defs[@]}"
+    local -A record="${record_defs[*]}"
     assert_no_diff "$tgt_dir/file1_copy" "$BDM_PERSIST_DIR/pkg/${record[tgt_cache]}"
 
     # If filtered contents changed (with new filter), proceed with installation
@@ -1570,11 +1550,10 @@ test_filter_changes() {
     assert_fail "[[ -f '$BDM_PERSIST_DIR/pkg/${record[tgt_cache]}' ]]"
     local -A db=()
     db.load "$BDM_DB_DIR/pkg.db" db
-    local record_cmd=''
-    local -A record=()
-    transaction.db_non_meta_records db record_cmds
-    assert_equals 1 "${#record_cmds[@]}"
-    eval "${record_cmds[0]}"
+    local record_def=''
+    transaction.db_non_meta_records db record_defs
+    assert_equals 1 "${#record_defs[@]}"
+    local -A record="${record_defs[*]}"
     assert_no_diff "$tgt_dir/file1_copy" "$BDM_PERSIST_DIR/pkg/${record[tgt_cache]}"
 } 1>&"$_OUT" 2>&1
 
@@ -1674,11 +1653,10 @@ test_cached_failed_error() {
 
     local -A db=()
     db.load "$BDM_DB_DIR/pkg.db" db
-    local record_cmd=''
-    local -A record=()
-    transaction.db_non_meta_records db record_cmds
-    assert_equals 1 "${#record_cmds[@]}"
-    eval "${record_cmds[0]}"
+    local record_def=''
+    transaction.db_non_meta_records db record_defs
+    assert_equals 1 "${#record_defs[@]}"
+    local -A record="${record_defs[*]}"
     assert_no_diff file1 "$BDM_PERSIST_DIR/pkg/${record[tgt_cache]}"
     rm "$BDM_PERSIST_DIR/pkg/${record[tgt_cache]}"
 
@@ -1691,11 +1669,10 @@ test_cached_failed_error() {
 
     local -A db=()
     db.load "$BDM_DB_DIR/pkg.db" db
-    local record_cmd=''
-    local -A record=()
-    transaction.db_non_meta_records db record_cmds
-    assert_equals 1 "${#record_cmds[@]}"
-    eval "${record_cmds[0]}"
+    local record_def=''
+    transaction.db_non_meta_records db record_defs
+    assert_equals 1 "${#record_defs[@]}"
+    local -A record="${record_defs[*]}"
     assert_no_diff file1 "$BDM_PERSIST_DIR/pkg/${record[tgt_cache]}"
 
     # if record cannot be adeed, error should be raised

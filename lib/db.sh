@@ -35,32 +35,6 @@ db.save() {
     echo "__db_ref=${cmd#*"$2"=}" >|"$1"
 }
 
-# $1: db name
-db.all_keys() {
-    local -n __db_ref="$1"
-    [[ ${#__db_ref[@]} -ge 0 ]] || return
-    for key in "${!__db_ref[@]}"; do
-        echo "$key"
-    done
-}
-
-# $1: db name
-db.all_values() {
-    local -n __db_ref="$1"
-    [[ ${#__db_ref[@]} -ge 0 ]] || return
-    for value in "${__db_ref[@]}"; do
-        echo "$value"
-    done
-}
-
-# get record by key
-# $1: db name
-# $2: key
-db.get_record() {
-    local -n __db_ref="$1"
-    echo "${__db_ref["$2"]}"
-}
-
 # add one record to currently loaded db
 # $1: db name
 # $2: key

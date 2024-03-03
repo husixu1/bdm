@@ -14,14 +14,9 @@ teardown_suite() {
 
 __fake_db_add_record() {
     local record_cmd
-    local -A "$2_copy=()" # Avoid name clash
+    local -n __record_ref="$2"
     record_cmd="$(declare -p "$2")"
-    record_cmd="$2_copy=${record_cmd#*"$2"=}"
-    eval "${record_cmd}"
-    local -n __record_ref="$2_copy"
-    record_cmd="$(declare -p "$2_copy")"
-    record_cmd="record=${record_cmd#*"$2_copy"=}"
-    db.add_record "$1" "${__record_ref[id]}" "$record_cmd"
+    db.add_record "$1" "${__record_ref[id]}" "${record_cmd#*"$2"=}"
 }
 
 setup() {

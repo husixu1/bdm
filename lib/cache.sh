@@ -168,13 +168,12 @@ cache.__load_dbs() {
 
         # shellcheck disable=SC2034
         local -A tmp_db=()
-        local -a record_cmds=()
         db.load "$db_file" tmp_db
-        transaction.db_non_meta_records tmp_db record_cmds
-        local record_cmd=''
-        for record_cmd in "${record_cmds[@]}"; do
-            local -A record=()
-            eval "$record_cmd"
+        local -a record_defs=()
+        transaction.db_non_meta_records tmp_db record_defs
+        local record_def=''
+        for record_def in "${record_defs[@]}"; do
+            local -A record="$record_def"
             local tgt="${record[target]}"
 
             # Update tgt-related cache

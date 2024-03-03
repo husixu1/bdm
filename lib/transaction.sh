@@ -51,9 +51,9 @@ transaction.__prelude.start() {
         mkdir -p "$BDM_PERSIST_DIR/$txn_name"
     fi
 
-    local record_cmd
-    transaction.db_get_meta_record "$old_db" record_cmd
-    eval "${record_cmd}"
+    local record_def=''
+    transaction.db_get_meta_record "$old_db" record_def
+    local -A record="$record_def"
 
     # Location to temporarily store files to persist
     # In case of a rollback, the files in this directory will be discarded.
@@ -94,15 +94,16 @@ transaction.__prelude.start() {
 transaction.__prelude.commit() {
     # Clear old cache and associated persist files. We keep the old cache alive
     # before commit so that we can restore them in case any installation failed.
-    local -a record_cmds=()
-    transaction.db_non_meta_records "$old_db" record_cmds
-    for record_cmd in "${record_cmds[@]}"; do
-        local -A record=()
-        local del=''
-        eval "$record_cmd"
-        [[ "$del" != *.rec.* ]] || db.remove_record "$old_db" "${record[id]}"
-        [[ "$del" != *.src.* ]] || transaction.remove_cache "$txn_name" "${record[src_cache]}"
-        [[ "$del" != *.tgt.* ]] || transaction.remove_cache "$txn_name" "${record[tgt_cache]}"
+    local -a record_defs=()
+    transaction.db_non_meta_records "$old_db" record_defs
+    local record_def=''
+    for record_def in "${record_defs[@]}"; do
+        local -A record="$record_def"
+        case "${record[del]}" in
+        *'.rec.'*) db.remove_record "$old_db" "${record[id]}" ;;&
+        *'.src.'*) transaction.remove_cache "$txn_name" "${record[src_cache]}" ;;&
+        *'.tgt.'*) transaction.remove_cache "$txn_name" "${record[tgt_cache]}" ;;&
+        esac
     done
 
     # Commit persist files
@@ -119,8 +120,9 @@ transaction.__prelude.commit() {
     # Commit the vars cache (overwrites placeholder in persist files)
     local package_vars_file="$BDM_RUNTIME_DIR/vars/$txn_name"
     [[ ! -f "$package_vars_file" ]] || {
-        transaction.db_get_meta_record "$new_db" record_cmd
-        eval "$record_cmd"
+        local record_def=''
+        transaction.db_get_meta_record "$new_db" record_def
+        local -A record="$record_def"
         mv -- "$package_vars_file" \
             "$BDM_PERSIST_DIR/$txn_name/${record[vars_file_cache]}" ||
             transaction.__error_cache_failed "$package_vars_file"
@@ -132,30 +134,27 @@ transaction.__prelude.commit() {
 # Undo all changes in new_db and restore files from old_db
 # $1: dotfile directory
 transaction.__prelude.rollback() {
-    local -a record_cmds=()
-    transaction.db_non_meta_records "$new_db" record_cmds
+    local -a record_defs=()
+    transaction.db_non_meta_records "$new_db" record_defs
 
     # Remove newly installed targets
-    for record_cmd in "${record_cmds[@]}"; do
-        local -A record=()
-        eval "$record_cmd"
+    for record_def in "${record_defs[@]}"; do
+        local -A record="$record_def"
         local tgt="${record[target]}"
         # Targets in new_db are what we just installed, so safe to directly rm
         transaction.remove_tgt_file "$tgt" || return 1
     done
 
-    local -a record_cmds=()
-    transaction.db_non_meta_records "$old_db" record_cmds
+    local -a record_defs=()
+    transaction.db_non_meta_records "$old_db" record_defs
 
     # Restore old targets
-    for record_cmd in "${record_cmds[@]}"; do
-        local -A record=()
-        local del=''
-        eval "$record_cmd"
+    for record_def in "${record_defs[@]}"; do
+        local -A record="$record_def"
 
         # If an old target is not marked as remove in the installation,
         # it means that it is not touched. We skip these targets.
-        [[ -n $del ]] || continue
+        [[ "${record[del]}" ]] || continue
 
         # Read old target location and cache name
         local tgt="${record[target]}"
@@ -589,7 +588,7 @@ transaction.fingerprint_template() {
 # $6 (optional): conflict policy
 # shellcheck disable=SC2034
 transaction.__prelude.install_link() {
-    local src tgt uid gid perm old_records new_records uuid conflict
+    local src tgt uid gid perm uuid conflict
     src="$(realpath --relative-base=. "$2")"
     tgt="$(realpath -ms "$3")"
     uid="$(id -u "$4")" || { transaction.__error_uid_not_found "$4" && return 1; }
@@ -605,9 +604,10 @@ transaction.__prelude.install_link() {
         local -n rec="$1"
         [[ ${rec[target]} == "$tgt" ]]
     }
-    transaction.db_filter_records "$new_db" filter_tgt new_records
-    transaction.db_filter_records "$old_db" filter_tgt old_records
-    [[ -z "$new_records" ]] || {
+    local -a new_defs=() old_defs=()
+    transaction.db_filter_records "$new_db" filter_tgt new_defs
+    transaction.db_filter_records "$old_db" filter_tgt old_defs
+    [[ "${#new_defs[@]}" -eq 0 ]] || {
         transaction.__error_install_once "$tgt"
         return 1
     }
@@ -615,13 +615,11 @@ transaction.__prelude.install_link() {
     transaction.check_tgt_path "$txn_name" "$tgt" || return 1
 
     # Deal with existing (old) record and files
-    [[ -z "$old_records" ]] || {
-        local -a record_cmds=()
-        local -A record=()
-        mapfile -t record_cmds <<<"$old_records"
-        [[ "${#record_cmds[@]}" -le 1 ]] || transaction.__internal_error_dup_record "$tgt"
+    [[ "${#old_defs[@]}" -eq 0 ]] || {
+        [[ "${#old_defs[@]}" -eq 1 ]] ||
+            transaction.__internal_error_dup_record "$tgt"
 
-        eval "${record_cmds[0]}"
+        local -A record="${old_defs[*]}"
         local old_id="${record[id]}"
         local old_src="${record[source]}"
         local old_type="${record[type]}"
@@ -655,7 +653,7 @@ transaction.__prelude.install_link() {
             )
 
             transaction.db_add_record "$new_db" new_record
-            transaction.db_mark_record "$old_db" "$old_id" del=".rec.$delete"
+            transaction.db_mark_record "$old_db" "$old_id" ".rec.$delete"
             return 0
         }
 
@@ -663,7 +661,7 @@ transaction.__prelude.install_link() {
         transaction.remove_or_backup_managed_tgt_file "$txn_name" "$tgt" \
             "$old_type" "$old_src" "$old_tgt_cache" "$conflict" "$filter" ||
             return $?
-        transaction.db_mark_record "$old_db" "$old_id" del='.rec..src..tgt.'
+        transaction.db_mark_record "$old_db" "$old_id" '.rec..src..tgt.'
     }
 
     # Test whether correctly installed. If not, make it uninstalled.
@@ -712,7 +710,7 @@ transaction.__prelude.install_link() {
 # $8 (optional): filter
 # shellcheck disable=SC2034
 transaction.__prelude.install_copy() {
-    local src tgt uid gid perm old_records new_records uuid src_type conflict
+    local src tgt uid gid perm uuid src_type conflict
     src="$(realpath --relative-base=. "$2")"
     tgt="$(realpath -ms "$3")"
     uid="$(id -u "$4")" || { transaction.__error_uid_not_found "$4" && return 1; }
@@ -739,9 +737,11 @@ transaction.__prelude.install_copy() {
         local -n rec="$1"
         [[ ${rec[target]} == "$tgt" ]]
     }
-    transaction.db_filter_records "$new_db" filter_tgt new_records
-    transaction.db_filter_records "$old_db" filter_tgt old_records
-    [[ -z "$new_records" ]] || {
+
+    local -a new_defs=() old_defs=()
+    transaction.db_filter_records "$new_db" filter_tgt new_defs
+    transaction.db_filter_records "$old_db" filter_tgt old_defs
+    [[ "${#new_defs[@]}" -eq 0 ]] || {
         transaction.__error_install_once "$tgt"
         return 1
     }
@@ -749,13 +749,11 @@ transaction.__prelude.install_copy() {
     transaction.check_tgt_path "$txn_name" "$tgt" || return 1
 
     # Deal with existing (old) record and files
-    [[ -z "$old_records" ]] || {
-        local -a record_cmds=()
-        local -A record=()
-        mapfile -t record_cmds <<<"$old_records"
-        [[ "${#record_cmds[@]}" -le 1 ]] || transaction.__internal_error_dup_record "$tgt"
+    [[ "${#old_defs[@]}" -eq 0 ]] || {
+        [[ "${#old_defs[@]}" -eq 1 ]] ||
+            transaction.__internal_error_dup_record "$tgt"
 
-        eval "${record_cmds[0]}"
+        local -A record="${old_defs[*]}"
         local old_id="${record[id]}"
         local old_type="${record[type]}"
         local old_src="${record[source]}"
@@ -792,7 +790,7 @@ transaction.__prelude.install_copy() {
             )
             transaction.db_add_record "$new_db" new_record
             # Remove only the record later, don't touch the cache
-            transaction.db_mark_record "$old_db" "$old_id" del=".rec.$delete"
+            transaction.db_mark_record "$old_db" "$old_id" ".rec.$delete"
             return 0
         }
 
@@ -800,7 +798,7 @@ transaction.__prelude.install_copy() {
         transaction.remove_or_backup_managed_tgt_file "$txn_name" "$tgt" \
             "$old_type" "$old_src" "$old_tgt_cache" "$conflict" "$filter" ||
             return $?
-        transaction.db_mark_record "$old_db" "$old_id" del='.rec..src..tgt.'
+        transaction.db_mark_record "$old_db" "$old_id" '.rec..src..tgt.'
     }
 
     # Test whether correctly installed. If not, make it uninstalled.
@@ -849,7 +847,7 @@ transaction.__prelude.install_copy() {
 # $7: (optional) conflict policy
 # $7: (optional) filter
 transaction.__prelude.install_template() {
-    local src tgt uid gid perm old_records new_records conflict
+    local src tgt uid gid perm conflict
     src="$(realpath --relative-base=. "$2")"
     tgt="$(realpath -ms "$3")"
     uid="$(id -u "$4")" || { transaction.__error_uid_not_found "$4" && return 1; }
@@ -872,9 +870,11 @@ transaction.__prelude.install_template() {
         local -n rec="$1"
         [[ ${rec[target]} == "$tgt" ]]
     }
-    transaction.db_filter_records "$new_db" filter_tgt new_records
-    transaction.db_filter_records "$old_db" filter_tgt old_records
-    [[ -z "$new_records" ]] || {
+    local -a new_defs=() old_defs=()
+    transaction.db_filter_records "$new_db" filter_tgt new_defs
+    transaction.db_filter_records "$old_db" filter_tgt old_defs
+
+    [[ "${#new_defs[@]}" -eq 0 ]] || {
         transaction.__error_install_once "$tgt"
         return 1
     }
@@ -882,13 +882,10 @@ transaction.__prelude.install_template() {
     transaction.check_tgt_path "$txn_name" "$tgt" || return 1
 
     # Deal with existing (old) record and files
-    [[ -z "$old_records" ]] || {
-        local -a record_cmds=()
-        local -A record=()
-        mapfile -t record_cmds <<<"$old_records"
-        [[ "${#record_cmds[@]}" -le 1 ]] || transaction.__internal_error_dup_record "$tgt"
-
-        eval "${record_cmds[0]}"
+    [[ "${#old_defs[@]}" -eq 0 ]] || {
+        [[ "${#old_defs[@]}" -eq 1 ]] ||
+            transaction.__internal_error_dup_record "$tgt"
+        local -A record="${old_defs[*]}"
         local old_id="${record[id]}"
         local old_type="${record[type]}"
         local old_src="${record[source]}"
@@ -918,7 +915,7 @@ transaction.__prelude.install_template() {
     }
 
     # Deal with existing (old) record and files - part 2
-    [[ -z "$old_records" ]] || {
+    [[ "${#old_defs[@]}" -eq 0 ]] || {
         # If old record is correctly installed, simply move the records
         # Check whether dst is already correctly installed
         ! transaction.template_correctly_installed "$rendered_file" "$tgt" "$filter" || {
@@ -955,7 +952,7 @@ transaction.__prelude.install_template() {
                 [fingerprint]="$fingerprint"
             )
             transaction.db_add_record "$new_db" record
-            transaction.db_mark_record "$old_db" "$old_id" del=".rec.$delete"
+            transaction.db_mark_record "$old_db" "$old_id" ".rec.$delete"
             return 0
         }
 
@@ -963,7 +960,7 @@ transaction.__prelude.install_template() {
         transaction.remove_or_backup_managed_tgt_file "$txn_name" "$tgt" \
             "$old_type" "$old_src" "$old_tgt_cache" "$conflict" "$filter" ||
             return $?
-        transaction.db_mark_record "$old_db" "$old_id" del='.rec..src..tgt.'
+        transaction.db_mark_record "$old_db" "$old_id" '.rec..src..tgt.'
     }
 
     # Test whether correctly installed. If not, make it uninstalled.
@@ -1014,7 +1011,7 @@ transaction.__prelude.install_template() {
 # $1: target location
 # $2: (optional) filter
 transaction.__remove_old_target() {
-    local tgt old_records filter="$2"
+    local tgt filter="$2"
     tgt="$(realpath -ms "$1")"
 
     # shellcheck disable=SC2317
@@ -1022,21 +1019,20 @@ transaction.__remove_old_target() {
         local -n rec="$1"
         [[ ${rec[target]} == "$tgt" ]]
     }
-    transaction.db_filter_records "$old_db" filter_tgt old_records
+    local -a old_defs=()
+    transaction.db_filter_records "$old_db" filter_tgt old_defs
 
-    [[ -n "$old_records" ]] || {
+    [[ "${#old_defs[@]}" -gt 0 ]] || {
         # Remove target anyway (if old records not found)
         transaction.__warn_not_recorded "$tgt"
         transaction.remove_tgt_file "$tgt"
     }
 
     # Remove target if old records found
-    local -a record_cmds=()
-    local -A record=()
-    mapfile -t record_cmds <<<"$old_records"
-    [[ "${#record_cmds[@]}" -le 1 ]] || transaction.__internal_error_dup_record "$tgt"
-    eval "${record_cmds[0]}"
+    [[ "${#old_defs[@]}" -eq 1 ]] ||
+        transaction.__internal_error_dup_record "$tgt"
 
+    local -A record="${old_defs[*]}"
     log.info "Removing $tgt ..."
     transaction.remove_managed_tgt_file "$txn_name" \
         "${record[target]}" "${record[type]}" \
@@ -1049,13 +1045,13 @@ transaction.__remove_old_target() {
 # Remove all records left in old_db and also remove associated targets.
 # $1: dotfile directory
 transaction.__prelude.purge_leftovers() {
-    local -a record_cmds=()
-    local -A record=()
-    transaction.db_non_meta_records "$old_db" record_cmds
-    [[ -n "${#record_cmds[@]}" ]] || return 0
+    local -a record_defs=()
+    transaction.db_non_meta_records "$old_db" record_defs
+    [[ -n "${#record_defs[@]}" ]] || return 0
 
-    for record_cmd in "${record_cmds[@]}"; do
-        eval "$record_cmd"
+    local record_def=''
+    for record_def in "${record_defs[@]}"; do
+        local -A record="$record_def"
         # We use old filter on old target file here, since new filter is not
         # available in this context
         transaction.__remove_old_target "${record[target]}" "${record[filter]}"
@@ -1067,8 +1063,7 @@ transaction.__prelude.purge_leftovers() {
 
 # add the meta record to db
 # $1: db name
-# $2: associated array name
-# if the `id` entry is empty, will use 'meta' instead.
+# $2: dict name (key `id` must have value `meta`)
 transaction.db_add_meta_record() {
     local -a __meta_entries=(
         id              # id of the meta record (default to 'meta')
@@ -1078,40 +1073,38 @@ transaction.db_add_meta_record() {
         bootstrap_cache # cache file for bootstrap.sh
         vars_file_cache # cache file for variables
     )
+    local -n __record_ref="$2"
 
-    local record_cmd
-    record_cmd="$(declare -p "$2")"
-    eval "${record_cmd/ $2=/ record=}"
-
+    # Sanity check
     for key in "${__meta_entries[@]}"; do
-        [[ -v record["$key"] ]] || {
+        [[ -v __record_ref["$key"] ]] || {
             log.error "$key must exist in meta record"
             return 1
         }
     done
-
-    [[ ${record[id]} == meta ]] || {
+    [[ ${__record_ref[id]} == meta ]] || {
         log.error "id of the meta record must be 'meta'"
         return 1
     }
-    db.add_record "$1" "${record[id]}" "$(typeset -p record)"
+
+    # Add to db
+    local record_cmd=''
+    record_cmd="$(typeset -p "$2")"
+    db.add_record "$1" "${__record_ref[id]}" "${record_cmd/*"$2"=/}"
 }
 
 # $1: db name
-# $2: name of result string
+# $2: name of result string (format: `([key]=val ...)`)
 transaction.db_get_meta_record() {
     local -n __db_ref="$1"
     local -n __res_ref="$2"
     [[ "${#__db_ref[@]}" -ge 0 ]] || return
-    local -A record=()
-    for record_cmd in "${__db_ref[@]}"; do
-        [[ -n $record_cmd ]] || continue
-        record=()
-        eval "$record_cmd"
-        [[ "${record[id]}" != meta ]] || {
-            __res_ref="$record_cmd"
-            return 0
-        }
+    for record_def in "${__db_ref[@]}"; do
+        [[ -n $record_def ]] || continue
+        local -A record="$record_def"
+        [[ "${record[id]}" == meta ]] || continue
+        __res_ref="$record_def"
+        return 0
     done
     return 1
 }
@@ -1120,19 +1113,18 @@ transaction.db_get_meta_record() {
 # $1: db name
 # $2: A filter function that accepts name of the associated array and returns 0/1
 # $3: Name of the result array (will be emptied if non-empty, sorted by id)
+#     Each entry in the result array will have the format of `([key]=val ...)`
 transaction.db_filter_records() {
     local -n __db_ref="$1"
     local -n __res_ref="$3"
     __res_ref=()
     [[ "${#__db_ref[@]}" -ge 0 ]] || return
-    local -A record=()
     while IFS='' read -r id; do
-        local record_cmd="${__db_ref[$id]}"
-        [[ -n $record_cmd ]] || continue
-        record=()
-        eval "$record_cmd"
+        local record_def="${__db_ref[$id]}"
+        [[ "$record_def" ]] || continue
+        local -A record="$record_def"
         [[ "${record[id]}" != meta ]] || continue
-        ! "$2" record || __res_ref+=("$record_cmd")
+        ! "$2" record || __res_ref+=("$record_def")
     done < <(# Sort the keys
         for key in "${!__db_ref[@]}"; do printf '%s\n' "$key"; done | sort -n
     )
@@ -1164,12 +1156,21 @@ transaction.db_add_record() {
         permission # file permissions (e.g. 755)
         filter     # filter used when installing this entry
     )
+    local -n __db_ref="$1"
+    [[ "${__db_ref@a}" == A ]] || {
+        log.error "Internal Error: '$1'must be an associated array"
+        return 1
+    }
 
-    local record_cmd
-    local -A "$2_copy=()" # Avoid name clash
-    record_cmd="$(declare -p "$2")"
-    record_cmd="$2_copy=${record_cmd#*"$2"=}"
-    eval "${record_cmd}"
+    local -n __record_ref="$2"
+    [[ "${__record_ref@a}" == A ]] || {
+        log.error "Internal Error: '$2'must be an associated array"
+        return 1
+    }
+
+    local record_cmd=''
+    record_cmd="$(typeset -p "$2")"
+    local -A "$2_copy=${record_cmd#*"$2"=}"
 
     local -n __record_ref="$2_copy"
     for key in "${__install_entries[@]}"; do
@@ -1179,16 +1180,14 @@ transaction.db_add_record() {
         }
     done
 
-    [[ -n "${__record_ref[id]}" ]] || {
-        local max_id
-        max_id=$(db.all_keys "$1" | sort -n | tail -n 1)
-        max_id=${max_id:-0}
+    [[ "${__record_ref[id]}" ]] || {
+        max_id="$(printf '%s\n' "${!__db_ref[@]}" | sort -n | tail -n 1)"
+        max_id="${max_id:-0}"
         __record_ref[id]="$((max_id + 1))"
     }
 
-    record_cmd="$(declare -p "$2_copy")"
-    record_cmd="record=${record_cmd#*"$2_copy"=}"
-    db.add_record "$1" "${__record_ref[id]}" "$record_cmd"
+    record_cmd="$(typeset -p "$2_copy")"
+    db.add_record "$1" "${__record_ref[id]}" "${record_cmd#*"$2_copy"=}"
 }
 
 # Mark record for removal later
@@ -1197,8 +1196,11 @@ transaction.db_add_record() {
 # $3: mark command. e.g. `mark=1`
 transaction.db_mark_record() {
     local -n __db_ref="$1"
-    local record_cmd="${__db_ref["$2"]}"
-    db.add_record "$1" "$2" "$3; $record_cmd"
+    local record_def="${__db_ref["$2"]}"
+    local -A record="$record_def"
+    record[del]="$3"
+    record_def="$(typeset -p record)"
+    db.add_record "$1" "$2" "${record_def#*record=}"
 }
 
 transaction.__wrap_functions
