@@ -48,10 +48,9 @@ dotfile.__install() (
     # Rollback or commit, depending on installation result
     if $failed; then
         log.info "Rolling back ... "
-        transaction.rollback "$pkg_name" || {
+        transaction.rollback "$pkg_name" ||
             log.error "Rollback failed, '$pkg_name' might be left in an unclean state"
-            return 1
-        }
+        return 1
     else
         transaction.commit "$pkg_name" || {
             log.error "Failed to commit transaction '$pkg_name'"
@@ -69,13 +68,10 @@ dotfile.__install() (
 # shellcheck disable=SC2031
 dotfile.__uninstall() (
     export LOG_INDENT=4
+
     local pkg_root="$1"
     local pkg_name=''
     pkg_name="$(basename "$pkg_root")"
-
-    # Change to the dir containing bootstrap.sh to process relative paths
-    pushd "$pkg_root" >/dev/null 2>&1 || return 1
-    trap "popd >/dev/null || exit 1; unset LOG_INDENT; trap - RETURN" RETURN
 
     # Package_root might be missing, but that shouldn't affect unintsall
     transaction.start "$pkg_name"

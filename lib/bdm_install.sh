@@ -157,8 +157,8 @@ bdm.install() {
 bdm.uninstall() {
     # Filter a list of valid dotfiles to uninstall
     local -a dotfiles=()
-    cache.filter_valid_dotfiles dotfiles "$@"
-    [[ "${#dotfiles[@]}" -ne 0 ]] || {
+    cache.filter_valid_installed_dbs dotfiles "$@"
+    [[ "${#dotfiles[@]}" -gt 0 ]] || {
         log.warning "No dotfile to uninstall..."
         return 0
     }
@@ -167,11 +167,7 @@ bdm.uninstall() {
         log.info "Uninstalling $dotfile ..."
 
         # uninstall dotfiles
-        (
-            { utils.find_bootstrap_sh "$dotfile" bootstrap_path &&
-                source "$bootstrap_path" >/dev/null; } || exit
-            dotfile.__uninstall "$(dirname "$bootstrap_path")" || exit
-        ) || {
+        (dotfile.__uninstall "$dotfile") || {
             log.warning "Failed uninstalling $dotfile"
             return 1
         }
