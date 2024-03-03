@@ -45,6 +45,11 @@ test_parse_install() {
     local -a res=()
     __process() { res=("$@"); }
 
+    # Regular copy (abbreviated)
+    bootstrap.parse_install test 'C abc def' __process
+    assert_equals 0 $?
+    assert_equals "C abc def $(id -u) $(id -g)  0 " "${res[*]}"
+
     # Regular copy
     bootstrap.parse_install test 'C src=abc tgt=def' __process
     assert_equals 0 $?
@@ -81,6 +86,11 @@ test_parse_install() {
 test_parse_install_with_vars() {
     local -a res=()
     __process() { res=("$@"); }
+
+    # Regular copy (abbreviated)
+    bootstrap.parse_install test 'C {{var1}} def' __process
+    assert_equals 0 $?
+    assert_equals "C abc def $(id -u) $(id -g)  0 " "${res[*]}"
 
     # Regular copy
     bootstrap.parse_install test 'C src={{var1}} tgt=def' __process
@@ -126,6 +136,14 @@ test_parse_install_with_vars() {
 
 test_parse_install_invalid() {
     local stderr=''
+
+    # Invalid command
+    exec 3<> <(:)
+    bootstrap.parse_install test 'X def abc ghi' __process 2>&3
+    assert_not_equals 0 $?
+    read -r -t1 -u3 stderr
+    exec 3>&-
+    assert_matches '.*Unknown command.*' "$stderr"
 
     # Invalid command
     exec 3<> <(:)

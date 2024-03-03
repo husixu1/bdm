@@ -105,6 +105,8 @@ bootstrap.parse_install() {
         'filter='*) filter="${arg#filter=}" ;;
         'cond='*) cond="${arg#cond=}" && cond="${cond:-false}" ;;
         *)
+            [[ "$src" ]] || { src="$arg" && continue; }
+            [[ "$tgt" ]] || { tgt="$arg" && continue; }
             log.error "In: \`$full_cmd\`:"
             log.error "Unrecognized argument: '$arg'."
             return 1
