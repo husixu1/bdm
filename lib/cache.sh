@@ -167,7 +167,8 @@ cache.__load_dbs() {
         c_db_ctime["$db"]="$ctime"
 
         # shellcheck disable=SC2034
-        local -a tmp_db=() record_cmds=()
+        local -A tmp_db=()
+        local -a record_cmds=()
         db.load "$db_file" tmp_db
         transaction.db_non_meta_records tmp_db record_cmds
         local record_cmd=''

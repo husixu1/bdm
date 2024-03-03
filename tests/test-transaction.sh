@@ -53,7 +53,7 @@ test_meta_records() {
     assert_equals 0 $?
     assert "[[ -f $BDM_DB_DIR/pkg.db ]]"
 
-    local -a db=()
+    local -A db=()
     db.load "$BDM_DB_DIR/pkg.db" db
     assert_equals 1 "${#db[@]}"
 
@@ -81,7 +81,7 @@ test_vars() {
     transaction.commit pkg
     assert_equals 0 $?
 
-    local -a db=()
+    local -A db=()
     db.load "$BDM_DB_DIR/pkg.db" db
     assert_equals 1 "${#db[@]}"
 
@@ -110,7 +110,7 @@ test_vars() {
 test_vars_order() {
     test_vars
 
-    local -a db=()
+    local -A db=()
     db.load "$BDM_DB_DIR/pkg.db" db
     local record_cmd=''
     local -A record=()
@@ -130,7 +130,7 @@ DEF
     transaction.start pkg
     transaction.commit pkg
 
-    local -a db=()
+    local -A db=()
     db.load "$BDM_DB_DIR/pkg.db" db
     local record_cmd=''
     local -A record=()
@@ -154,7 +154,7 @@ test_link_file() {
     assert "[[ '$tgt_dir/link1' -ef file1 ]]"
 
     # record correctly added to db
-    local -a db=()
+    local -A db=()
     db.load "$BDM_DB_DIR/pkg.db" db
     assert_equals 2 "${#db[@]}"
 
@@ -186,7 +186,7 @@ test_link_directory() {
     transaction.commit pkg
 
     # record correctly added to db
-    local -a db=()
+    local -A db=()
     db.load "$BDM_DB_DIR/pkg.db" db
     assert_equals 2 "${#db[@]}"
 
@@ -229,7 +229,7 @@ test_copy_file() {
     assert_equals 755 "$(stat -c "%a" "$tgt_dir/file2_copy")"
 
     # record correctly added to db
-    local -a db=()
+    local -A db=()
     db.load "$BDM_DB_DIR/pkg.db" db
     assert_equals 3 "${#db[@]}"
 
@@ -280,7 +280,7 @@ test_copy_directory() {
     assert_equals 777 "$(stat -c "%a" "$tgt_dir/copy2")"
 
     # record correctly added to db
-    local -a db=()
+    local -A db=()
     db.load "$BDM_DB_DIR/pkg.db" db
     assert_equals 3 "${#db[@]}"
 
@@ -323,7 +323,7 @@ test_install_template() {
     assert_equals 755 "$(stat -c "%a" "$tgt_dir/rendered2")"
 
     # record correctly added to db
-    local -a db=()
+    local -A db=()
     db.load "$BDM_DB_DIR/pkg.db" db
     assert_equals 3 "${#db[@]}"
 
@@ -417,7 +417,7 @@ test_install_link_twice_across_transaction() {
     assert "[[ '$tgt_dir/file1_link' -ef file1 ]]"
 
     # record correctly added to db
-    local -a db=()
+    local -A db=()
     db.load "$BDM_DB_DIR/pkg.db" db
     assert_equals 2 "${#db[@]}"
 
@@ -439,7 +439,7 @@ test_install_link_twice_across_transaction() {
     assert "[[ '$tgt_dir/file1_link' -ef file1 ]]"
 
     # record correctly added to db
-    local -a db=()
+    local -A db=()
     db.load "$BDM_DB_DIR/pkg.db" db
     assert_equals 2 "${#db[@]}"
 
@@ -490,7 +490,7 @@ test_install_file_thrice_across_transaction() {
     assert_equals 755 "$(stat -c "%a" "$tgt_dir/file1_copy")"
 
     # db is not changed
-    local -a db=()
+    local -A db=()
     db.load "$BDM_DB_DIR/pkg.db" db
     assert_equals 2 "${#db[@]}"
 
@@ -560,7 +560,7 @@ test_install_template_thrice_across_transaction() {
     assert_equals 755 "$(stat -c "%a" "$tgt_dir/rendered1")"
 
     # db is not changed
-    local -a db=()
+    local -A db=()
     db.load "$BDM_DB_DIR/pkg.db" db
     assert_equals 2 "${#db[@]}"
 
@@ -614,7 +614,7 @@ test_change_install_type_across_transaction_1() {
     assert_equals 666 "$(stat -c "%a" "$tgt_dir/tgt")"
 
     # db is not changed
-    local -a db=()
+    local -A db=()
     db.load "$BDM_DB_DIR/pkg.db" db
     assert_equals 2 "${#db[@]}"
     local -a record_cmds=()
@@ -650,7 +650,7 @@ test_change_install_type_across_transaction_1() {
     assert_equals 777 "$(stat -c "%a" "$tgt_dir/tgt")"
 
     # db is not changed
-    local -a db=()
+    local -A db=()
     db.load "$BDM_DB_DIR/pkg.db" db
     assert_equals 2 "${#db[@]}"
     local -a record_cmds=()
@@ -703,7 +703,7 @@ test_change_install_type_across_transaction_2() {
     assert_equals 777 "$(stat -c "%a" "$tgt_dir/tgt")"
 
     # db is not changed
-    local -a db=()
+    local -A db=()
     db.load "$BDM_DB_DIR/pkg.db" db
     assert_equals 2 "${#db[@]}"
     local -a record_cmds=()
@@ -740,7 +740,7 @@ test_change_install_type_across_transaction_2() {
     assert_equals 777 "$(stat -c "%a" "$tgt_dir/tgt")"
 
     # db is not changed
-    local -a db=()
+    local -A db=()
     db.load "$BDM_DB_DIR/pkg.db" db
     assert_equals 2 "${#db[@]}"
     local -a record_cmds=()
@@ -793,7 +793,7 @@ test_install_resilience_to_foreign_remove() {
     assert "[[ '$tgt_dir/link1' -ef file1 ]]"
 
     # db is not affected by foreign changes
-    local -a db=()
+    local -A db=()
     db.load "$BDM_DB_DIR/pkg.db" db
     assert_equals 2 "${#db[@]}"
     local -a record_cmds=()
@@ -823,7 +823,7 @@ test_install_resilience_to_foreign_remove() {
     assert "[[ '$tgt_dir/link1' -ef file2 ]]"
 
     # db is not affected by foreign changes
-    local -a db=()
+    local -A db=()
     db.load "$BDM_DB_DIR/pkg.db" db
     assert_equals 2 "${#db[@]}"
     local -a record_cmds=()
@@ -850,7 +850,7 @@ test_install_resilience_to_foreign_modification() {
     assert "[[ -f '$tgt_dir/copy1' ]]"
     assert_no_diff file1 "$tgt_dir/copy1"
 
-    local -a db=()
+    local -A db=()
     db.load "$BDM_DB_DIR/pkg.db" db
     __old_db="$(declare -p db)"
 
@@ -872,7 +872,7 @@ test_install_resilience_to_foreign_modification() {
     assert_equals 0 $?
 
     # db should remain unchanged after rollback
-    local -a db=()
+    local -A db=()
     db.load "$BDM_DB_DIR/pkg.db" db
     __new_db="$(declare -p db)"
     assert_equals "$__old_db" "$__new_db"
@@ -956,7 +956,7 @@ test_install_resilience_to_db_removal() {
     assert_no_diff file2 "$tgt_dir/copy"
 
     # new records correctly added to db
-    local -a db=()
+    local -A db=()
     db.load "$BDM_DB_DIR/pkg.db" db
     assert_equals 3 "${#db[@]}"
 
@@ -980,7 +980,7 @@ test_purge() {
     assert "[[ -f '$tgt_dir/rendered1' ]]"
 
     # record correctly added to db
-    local -a db=()
+    local -A db=()
     db.load "$BDM_DB_DIR/pkg.db" db
     assert_equals 5 "${#db[@]}"
     assert_equals 7 "$(ls "$BDM_PERSIST_DIR/pkg" | wc -l)"
@@ -1003,7 +1003,7 @@ test_purge() {
     assert_fail "[[ -e '$tgt_dir/rendered1' ]]"
 
     # Record correctly added to db
-    local -a db=()
+    local -A db=()
     db.load "$BDM_DB_DIR/pkg.db" db
     assert_equals 2 "${#db[@]}"
 
@@ -1042,7 +1042,7 @@ test_purge_resilience_to_foreign_remove() {
     assert_equals 0 $?
 
     # record correctly removed
-    local -a db=()
+    local -A db=()
     db.load "$BDM_DB_DIR/pkg.db" db
     assert_equals 1 "${#db[@]}"
     assert_equals 2 "$(ls "$BDM_PERSIST_DIR/pkg" | wc -l)"
@@ -1078,6 +1078,7 @@ test_purge_resilience_to_foreign_change() {
     assert_equals "$old_content" "$(cat "$tgt_dir/copy1")"
 
     # record correctly removed
+    local -A db=()
     db.load "$BDM_DB_DIR/pkg.db" db
     assert_equals 1 "${#db[@]}"
 
@@ -1106,7 +1107,7 @@ test_purge_resilience_to_db_removal() {
     assert "[[ -f '$tgt_dir/copy1' ]]"
 
     # record correctly removed
-    local -a db=()
+    local -A db=()
     db.load "$BDM_DB_DIR/pkg.db" db
     assert_equals 1 "${#db[@]}"
 } 1>&"$_OUT"
@@ -1144,7 +1145,7 @@ test_rollback_installed_file() {
     original_file1_content="$(cat file1)"
     echo "Some spice" >>file1
 
-    local -a db=()
+    local -A db=()
     db.load "$BDM_DB_DIR/pkg.db" db
     local old_db_content="${db[*]}"
 
@@ -1169,7 +1170,7 @@ test_rollback_installed_file() {
     assert "[[ -f '$tgt_dir/copy1' ]]"
     assert_equals "$original_file1_content" "$(cat "$tgt_dir/copy1")"
 
-    local -a db=()
+    local -A db=()
     db.load "$BDM_DB_DIR/pkg.db" db
     local new_db_content="${db[*]}"
     assert_equals "$old_db_content" "$new_db_content"
@@ -1545,7 +1546,7 @@ test_filter_changes() {
     assert_no_diff file1 "$tgt_dir/file1_copy"
 
     # Test cached tgt file
-    local -a db=()
+    local -A db=()
     db.load "$BDM_DB_DIR/pkg.db" db
     local record_cmd=''
     local -A record=()
@@ -1567,7 +1568,7 @@ test_filter_changes() {
 
     # Make sure old tgt file is removed
     assert_fail "[[ -f '$BDM_PERSIST_DIR/pkg/${record[tgt_cache]}' ]]"
-    local -a db=()
+    local -A db=()
     db.load "$BDM_DB_DIR/pkg.db" db
     local record_cmd=''
     local -A record=()
@@ -1671,7 +1672,7 @@ test_cached_failed_error() {
     transaction.commit pkg
     assert_no_diff file1 "$tgt_dir/tgt1"
 
-    local -a db=()
+    local -A db=()
     db.load "$BDM_DB_DIR/pkg.db" db
     local record_cmd=''
     local -A record=()
@@ -1688,7 +1689,7 @@ test_cached_failed_error() {
     transaction.commit pkg
     assert_no_diff file1 "$tgt_dir/tgt1"
 
-    local -a db=()
+    local -A db=()
     db.load "$BDM_DB_DIR/pkg.db" db
     local record_cmd=''
     local -A record=()

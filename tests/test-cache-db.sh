@@ -25,13 +25,16 @@ __fake_db_add_record() {
 }
 
 setup() {
-    local -a db=()
+    local -A db=()
     local -A record=([id]='1' [target]='/test/1')
     __fake_db_add_record db record
     db.save "$BDM_DB_DIR/pkg1.db" db
+    # shellcheck disable=SC2034
+    declare -gA db=()
 }
 
 teardown() {
+    unset db
     rm -rf "${BDM_DB_DIR:?}"/*
 }
 

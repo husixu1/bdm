@@ -162,6 +162,24 @@ utils.trap_add() {
     done
 }
 
+# for debugging
+utils.get_stack() {
+    STACK=""
+    local i message="${1:-""}"
+    local stack_size=${#FUNCNAME[@]}
+    # to avoid noise we start with 1 to skip the get_stack function
+    for ((i = 1; i < stack_size; i++)); do
+        local func="${FUNCNAME[$i]}"
+        [[ "$func" ]] || func=MAIN
+        local linen="${BASH_LINENO[$((i - 1))]}"
+        local src="${BASH_SOURCE[$i]}"
+        [[ "$src" ]] || src=non_file_source
+
+        STACK+="   at: $func $src:$linen"$'\n'
+    done
+    echo -n "${message}${STACK}" >&2
+}
+
 # Logging ######################################################################
 ################################################################################
 # $1: prefix

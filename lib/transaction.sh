@@ -39,6 +39,7 @@ transaction.__wrap_functions() {
 
 # $1: dotfile directory
 transaction.__prelude.start() {
+    declare -gA "$old_db=()" "$new_db=()"
     db.load /dev/null "$new_db"
     if [[ -f $txn_db_file ]]; then
         db.load "$txn_db_file" "$old_db"
@@ -1118,20 +1119,23 @@ transaction.db_get_meta_record() {
 # Find install records with a filter (excluding the meta record)
 # $1: db name
 # $2: A filter function that accepts name of the associated array and returns 0/1
-# $3: Name of the result array (will be emptied if non-empty)
+# $3: Name of the result array (will be emptied if non-empty, sorted by id)
 transaction.db_filter_records() {
     local -n __db_ref="$1"
     local -n __res_ref="$3"
     __res_ref=()
     [[ "${#__db_ref[@]}" -ge 0 ]] || return
     local -A record=()
-    for record_cmd in "${__db_ref[@]}"; do
+    while IFS='' read -r id; do
+        local record_cmd="${__db_ref[$id]}"
         [[ -n $record_cmd ]] || continue
         record=()
         eval "$record_cmd"
         [[ "${record[id]}" != meta ]] || continue
         ! "$2" record || __res_ref+=("$record_cmd")
-    done
+    done < <(# Sort the keys
+        for key in "${!__db_ref[@]}"; do printf '%s\n' "$key"; done | sort -n
+    )
 }
 
 # Find install records with a filter (excluding the meta record)

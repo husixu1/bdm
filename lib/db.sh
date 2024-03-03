@@ -10,6 +10,11 @@ declare __DEFINED_DB_SH=1
 # $2: db name
 db.load() {
     local -n __db_ref="$2"
+    [[ "${__db_ref@a}" == A ]] || {
+        log.error "Internal Error: db name '$2' is not a dict"
+        utils.get_stack
+        return 1
+    }
     __db_ref=()
     # shellcheck source=/dev/null
     source "$1"
@@ -18,6 +23,12 @@ db.load() {
 # $1: db file
 # $2: db name
 db.save() {
+    local -n __db_ref="$2"
+    [[ "${__db_ref@a}" == A ]] || {
+        log.error "Internal Error: db name '$2' is not a dict"
+        utils.get_stack
+        return 1
+    }
     mkdir -p "$(dirname "$1")"
     local cmd
     cmd="$(declare -p "$2")"
