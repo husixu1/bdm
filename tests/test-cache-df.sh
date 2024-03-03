@@ -218,19 +218,18 @@ EOF
     assert_matches '.*Error parsing command.*' "$stderr"
 } 1>&"$_OUT"
 
+# shellcheck disable=SC2031
 test_dotfile_deps() {
     # Test1 deps
     local -a res=()
     cache.dotfile_deps "$BDM_DOTFILE_ROOT/test/test1" res
     assert_equals 2 "${#res[@]}"
 
-    local -A dep=()
-    eval "${res[0]}"
+    local -A dep="${res[0]}"
     assert_equals 'D' "${dep[cmd]}"
     assert_equals 'vim' "${dep[check]}"
 
-    local -A dep=()
-    eval "${res[1]}"
+    local -A dep="${res[1]}"
     assert_equals 'E' "${dep[cmd]}"
     assert_equals 'nvim' "${dep[check]}"
     assert_equals 'sys' "${dep[method]}"
@@ -276,8 +275,7 @@ test_dotfile_install_cmds() {
     cache.dotfile_install_cmds "$BDM_DOTFILE_ROOT/test/test1" res
     assert_equals 3 "${#res[@]}"
 
-    local -A cmd=()
-    eval "${res[0]}"
+    local -A cmd="${res[0]}"
     assert_equals 'C' "${cmd[cmd]}"
     assert_equals 'a' "${cmd[src]}"
     assert_equals 'e' "${cmd[tgt]}"

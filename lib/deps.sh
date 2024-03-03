@@ -111,8 +111,9 @@ deps.extract_dotfile_depends() {
     [[ "${#deps[@]}" -ne 0 ]] || return 0
 
     local -n __res_ref="$2"
-    for dep_cmd in "${deps[@]}"; do
-        local -A dep=() && eval "$dep_cmd"
+    local dep_def=''
+    for dep_def in "${deps[@]}"; do
+        local -A dep="$dep_def"
         [[ "${dep[cmd]}" != "D" ]] || __res_ref+=("${dep[check]}")
     done
 }
@@ -135,13 +136,14 @@ deps.check_depends() {
     pushd "$dotfile_dir" || exit 1 && trap 'popd || exit 1; trap - RETURN' RETURN
 
     # Check dependency files before installing
-    for dep_cmd in "${deps[@]}"; do
-        local -A dep=() && eval "$dep_cmd"
+    local dep_def=''
+    for dep_def in "${deps[@]}"; do
+        local -A dep="$dep_def"
         case "${dep[cmd]}" in
         'F') # Test whether file exists
-            [[ -e "${dep[check]}" ]] || __m_deps_ref+=("$dep_cmd") ;;
+            [[ -e "${dep[check]}" ]] || __m_deps_ref+=("$dep_def") ;;
         'V') # Item is virtual, skip checking, but list as install
-            ! "$count_virtual" || __m_deps_ref+=("$dep_cmd") ;;
+            ! "$count_virtual" || __m_deps_ref+=("$dep_def") ;;
         'N') ( # shellcheck disable=SC2030
             declare bootstrap_path=''
             { utils.find_bootstrap_sh "$1" bootstrap_path &&
@@ -151,26 +153,26 @@ deps.check_depends() {
                 exit 1
             }
             ${dep[check]} || exit
-        ) || __m_deps_ref+=("$dep_cmd") ;;
+        ) || __m_deps_ref+=("$dep_def") ;;
         'E') # Test whether file is an executable or executable exists in $PATH
             [[ -x "${dep[check]}" ]] ||
                 command -v "${dep[check]}" >/dev/null 2>&1 ||
-                __m_deps_ref+=("$dep_cmd") ;;
+                __m_deps_ref+=("$dep_def") ;;
         'D') : ;; # Dotfile dependency is already handled before checking.
         esac
     done
 
     [[ ${#__m_deps_ref[@]} -eq 0 ]] || {
         log.warning "$dotfile: Dependency missing:"
-        for dep_cmd in "${__m_deps_ref[@]}"; do log.warning "  $dep_cmd"; done
+        for dep_def in "${__m_deps_ref[@]}"; do log.warning "  $dep_def"; done
     }
 
     local able_to_meet_dependency=true
-    for dep_cmd in "${__m_deps_ref[@]}"; do
+    for dep_def in "${__m_deps_ref[@]}"; do
         # Check whether this dependency can be met
-        local -A dep=() && eval "$dep_cmd"
+        local -A dep="$dep_def"
         [[ ${dep[method]} ]] || {
-            log.error "$dotfile: Dependency '$dep_cmd': installation method not specified."
+            log.error "$dotfile: Dependency '$dep_def': installation method not specified."
             able_to_meet_dependency=false
         }
     done
@@ -185,10 +187,11 @@ deps.install_depends() {
     local dotfile=$1
     local -n __missing_deps_ref="$2"
 
-    for dep_cmd in "${__missing_deps_ref[@]}"; do
+    local dep_def=''
+    for dep_def in "${__missing_deps_ref[@]}"; do
         local cmd=''
         local -a install_cmd=()
-        local -A dep=() && eval "$dep_cmd"
+        local -A dep="$dep_def"
         read -ra install_cmd <<<"${dep[install]}"
         case "${dep[method]}" in
         func) ;;
@@ -211,7 +214,7 @@ deps.install_depends() {
             # Execute function to install dependency
             "${install_cmd[@]}" || exit
         ) || {
-            log.error "$dotfile: Failed to process dependency $dep_cmd. Aborting ..."
+            log.error "$dotfile: Failed to process dependency $dep_def. Aborting ..."
             return 1
         }
     done

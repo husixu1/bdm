@@ -232,10 +232,9 @@ cache.__prelude_db.find_installed_dbs_by_tgts() {
 cache.__prelude_db.filter_valid_installed_dbs() {
     cache.__load_dbs
     local -n __res_ref="$1" && shift
-    local -a dbs=("$@")
     __res_ref=()
     local db=''
-    for db in "${dbs[@]}"; do
+    for db in "$@"; do
         [[ "$db" != "all" ]] || {
             __res_ref=()
             local dbb=''
@@ -280,6 +279,7 @@ cache.__prelude_wrapper_df() {
     typeset -p "${__PFX}_t_df" &>/dev/null || declare -gA "${__PFX}_t_df=()"
     typeset -p "${__PFX}_df_d" &>/dev/null || declare -gA "${__PFX}_df_d=()"
     typeset -p "${__PFX}_df_v" &>/dev/null || declare -gA "${__PFX}_df_v=()"
+    typeset -p "${__PFX}_df_C" &>/dev/null || declare -gA "${__PFX}_df_C=()"
 
     # Map dotfile name to ctimes
     local -n c_df_ctime="${__PFX}_df_c"
@@ -290,12 +290,12 @@ cache.__prelude_wrapper_df() {
     # Map tags to '<dotfile-name-1>\n<dotfile-name-2>\n...'
     local -n c_tags_df="${__PFX}_t_df"
     # Map dotfile name to a list of base64 of
-    # 'dep=([cmd]=X [check]=xxx [method]=xxx [install]=xxx)', one per line
+    # '([cmd]=X [check]=xxx [method]=xxx [install]=xxx)', one per line
     local -n c_df_deps="${__PFX}_df_d"
     # Map dotfile name to '<var-1>\n<var-2>\n...'
     local -n c_df_vars="${__PFX}_df_v"
     # Map dotfile name to a list of base64 of
-    # 'cmd=([src]=X [tgt]=X [uid]=X [gid]=X [perm]=X [bak]=X [filter]=X)'
+    # '([src]=X [tgt]=X [uid]=X [gid]=X [perm]=X [bak]=X [filter]=X)'
     local -n c_df_cmds="${__PFX}_df_C"
     # Whether bdmrc has changed since last cache persist
     local -n c_bdmrc_changed="${__PFX}_br_c"
@@ -396,7 +396,7 @@ cache.__load_df() {
             dep[cmd]="$1" dep[check]="$2" dep[method]="$3" dep[install]="$4"
             local dep_cmd=''
             dep_cmd="$(typeset -p dep)"
-            deps+=("dep=${dep_cmd#*dep=}")
+            deps+=("${dep_cmd#*dep=}")
         }
         declare -a deps_vars=()
         ! typeset -Fp dotfile.deps &>/dev/null ||
@@ -415,7 +415,7 @@ cache.__load_df() {
             # Record install command
             local install_cmd=''
             install_cmd="$(typeset -p install)"
-            install_cmds+=("cmd=${install_cmd#*install=}")
+            install_cmds+=("${install_cmd#*install=}")
 
             # Read template variables
             [[ "${install[cmd]}" == T ]] || return 0
@@ -471,8 +471,8 @@ cache.__load_df() {
     for dep in "${deps[@]}"; do
         cache.__df_add_base64_record c_df_deps "$df_name" "$dep"
     done
-    for dep in "${install_cmds[@]}"; do
-        cache.__df_add_base64_record c_df_cmds "$df_name" "$dep"
+    for cmd in "${install_cmds[@]}"; do
+        cache.__df_add_base64_record c_df_cmds "$df_name" "$cmd"
     done
 
     # Add tags -> df map
@@ -595,7 +595,7 @@ cache.__prelude_df.dotfile_tags() {
 # $1: Path to the dotfile directory
 # $2: result array name
 # Result a list, each item is a dict definition named 'dep' ready to be evaluated,
-# e.g. 'dep=([cmd]=X [check]=xxx [method]=xxx [install]=xxx)'
+# e.g. '([cmd]=X [check]=xxx [method]=xxx [install]=xxx)'
 cache.__prelude_df.dotfile_deps() {
     cache.__load_df "$1" || return 1
     local df_name='' && df_name="$(basename "$1")"
@@ -605,7 +605,7 @@ cache.__prelude_df.dotfile_deps() {
 # $1: Path to the dotfile directory
 # $2: result array name
 # Result a list, each item is a dict definition named 'cmd' ready to be evaluated,
-# e.g. 'cmd=([src]=X [tgt]=X [uid]=X [gid]=X [perm]=X [bak]=X [filter]=X)'
+# e.g. '([src]=X [tgt]=X [uid]=X [gid]=X [perm]=X [bak]=X [filter]=X)'
 # All values are rendered. 'cond' is not stored since it is used and discarded/
 cache.__prelude_df.dotfile_install_cmds() {
     cache.__load_df "$1" || return 1
