@@ -195,11 +195,16 @@ cache.__load_dbs() {
 
 cache.__save_dbs() {
     local __PFX='__bdm_cache'
-    typeset -p \
+    : >|"$BDM_CACHE_DIR/db.cache"
+    local cmd=''
+    for name in \
         "${__PFX}_uuid_d" "${__PFX}_d_uuid" \
         "${__PFX}_uuid_t" "${__PFX}_t_uuid" \
         "${__PFX}_db_c" "${__PFX}_db_h" \
-        "${__PFX}_db_t" "${__PFX}_t_db" >|"$BDM_CACHE_DIR/db.cache"
+        "${__PFX}_db_t" "${__PFX}_t_db"; do
+        cmd="$(typeset -p "$name")"
+        echo "declare -gA $name=${cmd#*"$name"=}" >>"$BDM_CACHE_DIR/db.cache"
+    done
 }
 
 # $1: result array name
@@ -261,12 +266,16 @@ cache.__prelude_wrapper_df() {
         declare -g "${__PFX}_df_loaded=true"
     }
 
+    # Whether bdmrc has changed since last cache persist
+    declare -g "${__PFX}_br_c=true"
+    local -n c_bdmrc_changed="${__PFX}_br_c"
+
     # We assume that the contnet of "$BDM_RC_RESULT" doesn't change
     # during a single invocation of bdm.
-    declare -g "${__PFX}_br_c=true"
-    ! typeset -p "${__PFX}_br_h" &>/dev/null || {
-        local -n c_bdmrc_hash="${__PFX}_br_h"
+    ! "$c_bdmrc_changed" || {
+        typeset -p "${__PFX}_br_h" &>/dev/null || declare -g "${__PFX}_br_h=''"
         local new_hash=''
+        local -n c_bdmrc_hash="${__PFX}_br_h"
         new_hash="$(utils.hash_file "$BDM_RC_RESULT")"
         [[ $new_hash != "$c_bdmrc_hash" ]] || declare -g "${__PFX}_br_c=false"
         declare -g "${__PFX}_br_h=$new_hash"
@@ -297,8 +306,6 @@ cache.__prelude_wrapper_df() {
     # Map dotfile name to a list of base64 of
     # '([src]=X [tgt]=X [uid]=X [gid]=X [perm]=X [bak]=X [filter]=X)'
     local -n c_df_cmds="${__PFX}_df_C"
-    # Whether bdmrc has changed since last cache persist
-    local -n c_bdmrc_changed="${__PFX}_br_c"
     "$@"
 }
 
@@ -468,9 +475,15 @@ cache.__load_df() {
     c_df_tags["$df_name"]="${tags[*]}"
     c_df_vars["$df_name"]="${vars[*]}"
     IFS="$OIFS"
+
+    # shellcheck disable=SC2034
+    c_df_deps["$df_name"]=''
     for dep in "${deps[@]}"; do
         cache.__df_add_base64_record c_df_deps "$df_name" "$dep"
     done
+
+    # shellcheck disable=SC2034
+    c_df_cmds["$df_name"]=''
     for cmd in "${install_cmds[@]}"; do
         cache.__df_add_base64_record c_df_cmds "$df_name" "$cmd"
     done
@@ -486,39 +499,49 @@ cache.__load_df() {
 
 cache.__save_df() {
     local __PFX='__bdm_cache'
-    typeset -p \
+    : >|"$BDM_CACHE_DIR/dotfiles.cache"
+    local cmd=''
+    for name in \
         "${__PFX}_df_c" "${__PFX}_df_h" \
         "${__PFX}_df_t" "${__PFX}_t_df" \
         "${__PFX}_df_d" "${__PFX}_df_v" \
-        >|"$BDM_CACHE_DIR/dotfiles.cache"
+        "${__PFX}_df_C"; do
+        cmd="$(typeset -p "$name")"
+        echo "declare -gA $name=${cmd#*"$name"=}" >>"$BDM_CACHE_DIR/dotfiles.cache"
+    done
+    name="${__PFX}_br_h"
+    cmd="$(typeset -p "$name")"
+    echo "declare -g $name=${cmd#*"$name"=}" >>"$BDM_CACHE_DIR/dotfiles.cache"
 }
 
 cache.__load_all_dfs() {
+    # shellcheck disable=SC2064
+    trap "$(shopt -p nullglob dotglob failglob); trap - RETURN" RETURN
+    shopt -s nullglob dotglob
+    shopt -u failglob
+
     local -a dotfiles=() repo_names=()
     utils.get_repo_names repo_names
     for repo in "${repo_names[@]}"; do
-        [[ -d "$BDM_DOTFILE_ROOT/$repo" ]] || {
-            log.warning "Dotfiles repo '$BDM_DOTFILE_ROOT/$repo' does not exist"
-            continue
-        }
-        # shellcheck disable=SC2064
-        trap "$(shopt -p nullglob dotglob failglob); trap - RETURN" RETURN
-        shopt -s nullglob dotglob
-        shopt -u failglob
-        dotfiles+=("$BDM_DOTFILE_ROOT/$repo/"*)
+        dotfiles+=("$BDM_DOTFILE_ROOT/$repo/"*/bootstrap.sh)
     done
     local -A dotfiles_set=()
-    for dotfile in "${dotfiles[@]}"; do dotfiles_set["$dotfile"]=1; done
+    local dotfile=''
+    for dotfile in "${dotfiles[@]}"; do
+        dotfile="${dotfile%/bootstrap.sh}"
+        dotfile="${dotfile##*/}"
+        dotfiles_set["$dotfile"]=1
+    done
 
     # Remove deleted dotfiles cache
     for dotfile in "${!c_df_ctime[@]}"; do
-        [[ -n "${dotfiles_set["$dotfile"]}" ]] || cache.__remove_df "$dotfile"
+        [[ "${dotfiles_set["$dotfile"]}" ]] || cache.__remove_df "$dotfile"
     done
 
     # Load changed dotfile cache
     for dotfile in "${dotfiles[@]}"; do
-        [[ ! -f "${dotfile}/bootstrap.sh" ]] ||
-            cache.__load_df "$dotfile" || return 1
+        [[ ! -f "$dotfile" ]] ||
+            cache.__load_df "${dotfile%/bootstrap.sh}" || return 1
     done
 }
 

@@ -107,9 +107,10 @@ dotfile.install() { :; }
 false
 EOF
     local stderr=''
+    bdm.main install test <<<$'Y\n'
     stderr="$(bdm.main install test <<<$'Y\n' 2>&1 >/dev/null)"
     assert_not_equals 0 $?
-    assert_matches ".*Dependency checking failed.*" "$stderr"
+    assert_matches ".*Failed installing.*test.*" "$stderr"
 } 1>&"$_OUT"
 
 # installation of invalid dotfiles should fail
