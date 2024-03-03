@@ -319,7 +319,7 @@ bdm.__print_help() {
     echo "    ${U}CMD1${N} = (un)install | update | list | new | prune"
     echo
     echo "  ${__BDM_SOURCE} ${U}CMD2${N} [OPTIONS] ${U}<file>${N} ..."
-    echo "    ${U}CMD2${N} = collect | info | edit"
+    echo "    ${U}CMD2${N} = collect | info | edit | encrypt | decrypt"
     echo
     echo "${B}EXAMPLES${N}"
     echo "  ${__BDM_SOURCE} install -i t:all"
@@ -361,10 +361,21 @@ bdm.__print_help() {
     echo "    -y, --yes"
     echo
     echo "  list"
+    echo "    -i, --installed"
+    echo "      List only installed dotfiles."
     echo "    -f, --files"
+    echo "      List files of dotfiles."
+    echo "    -d, --diff"
+    echo "      List file differences, implies -f."
+    echo "    -m, --meta"
+    echo "      List meta information of dotfiles (tags, vars, deps)."
+    echo "    -t, --tree"
+    echo "      List depending in a tree structure."
+    echo "    -dc <cmd>, --diff-cmd <cmd>"
+    echo "      Specify the diff command to use."
     echo
     echo "${B}CMD2 & OPTIONS${N}"
-    echo "  info | edit"
+    echo "  info | edit | encrypt | decrypt"
     echo "    No options available"
     echo
     echo "  collect"
