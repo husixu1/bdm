@@ -71,6 +71,16 @@ test_new_dotfile() {
     assert_equals 0 $?
     assert_matches ".*/test/test/bootstrap.sh.*" "$stdout"
     assert "[[ -f '$src_dir/bootstrap.sh' ]]"
+    assert_no_diff ../templates/bootstrap.sh "$src_dir/bootstrap.sh"
+} 1>&"$_OUT"
+
+test_new_dotfile_short() {
+    local EDITOR=echo stdout=''
+    stdout="$(bdm.main new --short test <<<$'1\n')"
+    assert_equals 0 $?
+    assert_matches ".*/test/test/bootstrap.sh.*" "$stdout"
+    assert "[[ -f '$src_dir/bootstrap.sh' ]]"
+    assert_no_diff ../templates/bootstrap_short.sh "$src_dir/bootstrap.sh"
 } 1>&"$_OUT"
 
 test_new_dotfile_with_options() {

@@ -1,5 +1,4 @@
 #!/bin/bash
-# shellcheck disable=SC2016
 
 dotfile.tags() {
     : # T - Tag
@@ -27,12 +26,12 @@ dotfile.deps() {
     # e.g.
     # D bash
     # E vim
-    # E check=nvim method=aur install=neovim-qt cond="{{if {{DISTRO}} == 'arch': 'true'}}"
-    # E check=nvim method=aur install=neovim cond="{{if {{DISTRO}} != 'arch': 'true'}}"
+    # E check=nvim method=aur install=neovim-qt cond={{if {{DISTRO}} == 'arch': 'true'}}
+    # E check=nvim method=aur install=neovim cond={{if {{DISTRO}} != 'arch': 'true'}}
     # F check=/usr/bin/git install=git
     # N check=check_pyenv method=func install=install_pyenv
-    # V method=func install=func
-    # V method=aur install=act
+    # V virtaul1 method=func install=func
+    # V virtual2 method=aur install=act
 }
 
 # shellcheck disable=all

@@ -90,7 +90,7 @@ bdm.__import_libraries() {
     done
 
     # export templates
-    for tpl in BOOTSTRAP; do
+    for tpl in BOOTSTRAP BOOTSTRAP_SHORT; do
         [[ -v lmap["TPL_${tpl}_S"] && -v lmap["TPL_${tpl}_E"] ]] || {
             echo "ARCHIVE TPL_$tpl not found" >&2
             return 1
@@ -291,16 +291,19 @@ bdm.__print_help() {
     echo "  uninstall | update"
     echo "    No options available"
     echo
+    echo "  new"
+    echo "    -s, --short"
+    echo "      Use short template"
+    echo "    -r <REPO>, --repo <REPO>"
+    echo "      Specify the repository to create the dotfile in."
+    echo "    -n <NAME>, --name <NAME>"
+    echo "      Specify the name of the dotfile."
+    echo
     echo "  prune"
     echo "    -y, --yes"
     echo
     echo "  list"
     echo "    -f, --files"
-    echo
-    echo "  new"
-    echo "    -u, --usermode"
-    echo "    -d <DISTRO>, --distro <DISTRO>"
-    echo "    -t <DIR>, --target-dir <DIR>"
     echo
     echo "${B}CMD2 & OPTIONS${N}"
     echo "  info | edit"

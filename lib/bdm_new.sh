@@ -19,16 +19,13 @@ bdm.__edit_dir() {
 
 # $1: Name of new options directory
 # ${@:2}: new options
+# shellcheck disable=SC2154
 bdm.__new_parse_args() {
     local -n __options_ref="$1" && shift
 
-    __options_ref=(
-        [name]=''
-        [repo_name]=''
-    )
-
     while [[ $# -gt 0 ]]; do
         case "$1" in
+        '-s' | '--short') __options_ref[template]='bootstrap_short' ;;
         '-n' | '--name') shift && __options_ref[name]="$1" ;;
         '-r' | '--repo-name') shift && __options_ref[repo_name]="$1" ;;
         *)
@@ -47,7 +44,11 @@ bdm.__new_parse_args() {
 # $1: package name
 # ${@:2}: new options
 bdm.new() {
-    local -A new_options=()
+    local -A new_options=(
+        [name]=''
+        [repo_name]=''
+        [template]='bootstrap' # Use short template
+    )
     bdm.__new_parse_args new_options "$@"
     local df_name="${new_options[name]}"
 
@@ -117,7 +118,7 @@ bdm.new() {
 
     repo_name="${repo_name:-"${repo_names[0]}"}"
     { mkdir -p "$ROOT/$repo_name/$df_name" &&
-        cp "$BDM_LIBDIR/templates/bootstrap" \
+        cp "$BDM_LIBDIR/templates/${new_options[template]}" \
             "$ROOT/$repo_name/$df_name/bootstrap.sh"; } || {
         log.error "Failed to create '$ROOT/$repo_name/$df_name/bootstrap.sh'."
         return 1
@@ -128,6 +129,7 @@ bdm.new() {
 
 # $1: Name of new options directory
 # ${@:2}: new options
+# shellcheck disable=SC2178
 bdm.__collect_parse_args() {
     local -n __options_ref="$1" __files_ref="$2" && shift 2
 
