@@ -2,6 +2,7 @@
 
 # shellcheck source=utils.sh
 # shellcheck source=cache.sh
+# shellcheck disable=SC2178
 
 # $1: Name of list options directory
 # $2: Name of list dotfiles array
@@ -81,7 +82,7 @@ bdm.install() {
 
     echo "dotfiles to install: ${dotfiles[*]}"
     "${install_options[yes]}" || {
-        read -r ans -p "Proceed? [Y/n]: "
+        read -r -p "Proceed? [Y/n]: " ans
         [[ $ans != n ]] || return 0
     }
 
@@ -190,7 +191,53 @@ bdm.update() {
     bdm.install --yes --skip-depends "${dotfiles[@]}"
 }
 
-bdm.rename() {
-    local from="$1" to="$2"
-    : # TODO
+# $1: Name of list options directory
+bdm.__prune_parse_options() {
+    local -n __options_ref="$1" && shift
+    while [[ $# -gt 0 ]]; do
+        case $1 in
+        -y | --yes) __options_ref['yes']=true ;;
+        -*) log.error "Option $1 unrecognized" && return 1 ;;
+        esac
+        shift
+    done
+}
+
+# shellcheck disable=SC2064 disable=SC2034
+bdm.prune() {
+    local -A prune_options=(
+        [yes]=false
+    )
+    bdm.__prune_parse_options prune_options "$@" || return
+
+    # Iterate all cache, find all deleted and not installed dotfiles
+    trap "$(shopt -p nullglob dotglob failglob); trap - RETURN" RETURN
+    shopt -s nullglob dotglob
+    shopt -u failglob
+    local -a dbs=("$BDM_DB_DIR"/*)
+
+    for db in "${dbs[@]}"; do
+        local db_name="${db##*/}"
+        db_name="${db_name%.db}"
+
+        # If nothing left in new_db, remove all cache and return
+        local -A tmp_db=()
+        db.load "$db" tmp_db
+        local -a record_cmds=()
+        transaction.db_non_meta_records tmp_db record_cmds
+
+        # Check if dotfile exists or db has remaining entries
+        { ! utils.find_dotfile_dir "$db_name" &&
+            [[ "${#record_cmds[@]}" -eq 0 ]]; } || continue
+
+        log.warning "Pruning '$db_name' ..."
+        # Interactive prune. --yes to skip confirmation
+        "${prune_options[yes]}" || {
+            read -r -p "Proceed? [y/N]: " ans
+            [[ $ans == y ]] || continue
+        }
+
+        rm -rf -- "${BDM_PERSIST_DIR:?}/${db_name:?}"
+        rm -f -- "${db:?}"
+    done
 }
