@@ -5,17 +5,9 @@
 # $1: Name of list options directory
 # $2: Name of list dotfiles array
 # ${@:3}: Options and dotfiles to list
+# shellcheck disable=SC2154
 bdm.__list_parse_args() {
     local -n __options_ref="$1" __dotfiles_ref="$2" && shift 2
-
-    # list packages
-    __options_ref=(
-        [files]=false     # list files
-        [diff]=false      # list file diffs
-        [meta]=false      # list metas, such as deps, tags, etc
-        [installed]=false # list only install dotfiles
-        [diff_cmd]=diff   # diff command
-    )
 
     while [[ $# -gt 0 ]]; do
         case "$1" in
@@ -70,16 +62,24 @@ bdm.__list_meta() {
     }
 }
 
+bdm.__list_deps() {
+    :
+}
+
 # List newly added files for dotfile specified by $1, and return a list of
 # similar files among files specified by bootstrap.sh and it's corresponding
 # db that records the installed files.
 # $1: Dotfile directory
 # $2: Install db name
-# $3: Result array name, stores similar db records among bootstrap.sh and db.
-# $4: Result array name, stores similar install cmds among bootstrap.sh and db.
-bdm.__list_new_files() {
+# $3: Result array name, stores new files to print to stdout
+# $4: Result array name, stores similar db records among bootstrap.sh and db.
+# $5: Result array name, stores similar install cmds among bootstrap.sh and db.
+# shellcheck disable=SC2178
+bdm.__check_new_files() {
     local df_dir="$1" db="$2"
-    local -n __similar_recs_ref="$3" __similar_cmds_ref="$4"
+    local -n __res_ref="$3" __similar_recs_ref="$4" __similar_cmds_ref="$5"
+    local -r G=$'\033[92m' Y=$'\033[93m' N=$'\033[0m'
+    __res_ref=()
 
     # Show newly added files
     local entry=''
@@ -91,14 +91,15 @@ bdm.__list_new_files() {
         # shellcheck disable=SC2317
         bdm.__list_filter_similar() {
             local -n rec="$1"
-            local type_match=true
+            local type_match=true rel_src=''
             case "${rec[type]}" in
             template) [[ ${cmd[cmd]} == T ]] ;;
             link) [[ ${cmd[cmd]} == L ]] ;;
             file) [[ ${cmd[cmd]} == C && -f "${cmd[src]}" ]] ;;
             dir) [[ ${cmd[cmd]} == C && -d "${cmd[src]}" ]] ;;
             esac || type_match=false
-            $type_match && [[ "${rec[source]}" == "${cmd[src]}" &&
+            rel_src="$(realpath -ms --relative-base=. "${cmd[src]}")"
+            $type_match && [[ "${rec[source]}" == "$rel_src" &&
                 "${rec[target]}" == "$(realpath -ms "${cmd[tgt]}")" ]]
         }
         local -a defs=()
@@ -113,25 +114,25 @@ bdm.__list_new_files() {
         done
         [[ "${#defs[@]}" -eq 0 ]] || continue
 
-        local status="!?"
-        echo "  [$status] ${cmd[cmd]}: ${cmd[src]}${cmd[src]:+ --> }${cmd[tgt]}"
+        __res_ref+=("  ${G}[!?]${N} ${cmd[cmd]}: ${cmd[src]}${cmd[src]:+ --> }${cmd[tgt]}")
     done
 }
 
-# $1: Name of list options directory
+# $1: Dotfile name
 # $2: Simlar records array name
 # $3: Simlar commands array name
-# $4: Dotfile name
-bdm.__list_common_files() {
+# $4: Result array name, stores a list of
+#   ([state]="..." # Common files to print to stdout
+#    [src_changed]=<true|false> [src]=... [src_cache]=...
+#    [tgt_changed]=<true|false> [tgt]=... [tgt_cache]=...)
+# shellcheck disable=SC2178
+bdm.__check_common_files() {
     # shellcheck disable=SC2178
-    local -n __options_ref="$1" __similar_recs_ref="$2" __similar_cmds_ref="$3"
-    local df_name="$4"
+    local df_name="$1"
+    local -n __similar_recs_ref="$2" __similar_cmds_ref="$3"
+    local -n __res_ref="$4"
     local -r G=$'\033[92m' Y=$'\033[93m' N=$'\033[0m'
-
-    # Test whether diff exists
-    local has_diff=false
-    ! command -v diff >/dev/null 2>&1 || has_diff=true
-    $has_diff || "'diff' not found, not showing file diffs"
+    __res_ref=()
 
     local -a install_cmds=()
     cache.dotfile_install_cmds "$df_dir" install_cmds
@@ -147,43 +148,110 @@ bdm.__list_common_files() {
         [[ -e "$tgt" ]] || { status="${status:0:1}?" && C="$Y"; }
 
         # Always use the newest filter to check cache
+        local -A state=(
+            [state]='' [attr_changed]=false [filter]="${cmd[filter]:-cat}"
+            [src]="$src" [src_changed]=false [src_cache]="${record[src_cache]}"
+            [tgt]="$tgt" [tgt_changed]=false [tgt_cache]="${record[tgt_cache]}"
+            [type]="${record[type]}"
+        )
+
         [[ ! -e "$src" ]] || {
             transaction.check_cache \
                 "$df_name" "$src" "${record[src_cache]}" "${cmd[filter]}"
-        } || { status="*${status:1:1}" && C="$Y"; }
-
+        } || { status="*${status:1:1}" && C="$Y" && state[src_changed]=true; }
         [[ ! -e "$tgt" ]] || {
             transaction.check_cache \
                 "$df_name" "$tgt" "${record[tgt_cache]}" "${cmd[filter]}" &&
                 { [[ "${record[type]}" != link ]] ||
                     transaction.link_correctly_installed "$src" "$tgt"; }
-        } || { status="${status:0:1}*" && C="$Y"; }
+        } || { status="${status:0:1}*" && C="$Y" && state[tgt_changed]=true; }
+        state[state]="  ${C}[$status]${N} ${cmd[cmd]}: $src${src:+ --> }$tgt"
 
-        echo "  ${C}[$status]${N} ${cmd[cmd]}: $src${src:+ --> }$tgt"
+        local state_cmd=''
+        state_cmd="$(typeset -p state)"
+        __res_ref+=("${state_cmd#*state=}")
+    done
+}
+
+# $1: List options array name
+# $2: Common files array name
+# shellcheck disable=SC2178
+bdm.__list_common_files() {
+    local -n __options_ref="$1" __common_files_ref="$2"
+
+    # Test whether diff exists
+    local has_diff=false
+    ! command -v diff >/dev/null 2>&1 || has_diff=true
+    $has_diff || "'diff' not found, not showing file diffs"
+
+    bdm.__show_diff() {
+        local diff_cmd="$1" left="$BDM_PERSIST_DIR/$df_name/$2" right="$3"
+        local filter="$4" loader="cat"
+        [[ ! -f "$left" || ! -f "$right" ]] || {
+            [[ -r "$right" ]] || loader="sudo cat"
+            $diff_cmd <(eval "$filter" <"$left") \
+                <(eval "${state[filter]}" < <($loader "$right"))
+        }
+        [[ -f "$left" && -f "$right" ]] || {
+            [[ $diff_cmd != diff ]] || diff_cmd="diff -qr"
+            $diff_cmd "$left" "$right"
+        }
+    }
+
+    local entry=''
+    for entry in "${__common_files_ref[@]}"; do
+        local -A state="$entry"
+        echo "${state[state]}"
+
         # Show file diff details
         { "${__options_ref[diff]}" && $has_diff; } || continue
         local diff_cmd="${__options_ref[diff_cmd]:-diff}"
-        [[ ! -f "$src" || ! -f "$tgt" ]] || diff_cmd="diff -r"
-        [[ "$type" == link ]] || {
-            $diff_cmd "$BDM_PERSIST_DIR/$df_name/${record[src_cache]}" "$src"
-            $diff_cmd "$BDM_PERSIST_DIR/$df_name/${record[tgt_cache]}" "$tgt"
+
+        local src="${state[src]}" tgt="${state[tgt]}"
+        local src_changed="${state[src_changed]}" tgt_changed="${state[tgt_changed]}"
+        local src_cache="${state[src_cache]}" tgt_cache="${state[tgt_cache]}"
+
+        # Show source diff
+        ! "$src_changed" || {
+            echo "${Y}Diff (cached vs new) src:${N} $src"
+            bdm.__show_diff "$diff_cmd" "$src_cache" "$src" "${state[filter]:-cat}"
+        }
+        # For linked target, only show src changes
+        [[ "${state[type]}" != link ]] || continue
+        ! "$tgt_changed" || {
+            echo "${Y}Diff (cached vs new) tgt:${N} $tgt"
+            bdm.__show_diff "$diff_cmd" "$tgt_cache" "$tgt" "${state[filter]:-cat}"
         }
     done
 }
 
+# For package, status shows [bootstrap_status package_status]
+# For files, status shows [src_status tgt_status]
+# Status icons: ! - new, * - updated, ? - missing, ✔ - good, ✗ - (to be) removed
 # shellcheck disable=SC2064 disable=SC2178
 bdm.list() {
-    local -A list_options=()
-    local -a dotfiles=()
+    local -A list_options=(
+        [files]=false     # list files
+        [diff]=false      # list file diffs
+        [meta]=false      # list metas, such as deps, tags, etc
+        [installed]=false # list only install dotfiles
+        [diff_cmd]='diff' # diff command
+    )
+
+    local -a dotfiles=() dbs=()
+    local -r R=$'\033[91m' G=$'\033[92m' Y=$'\033[93m' N=$'\033[0m'
     bdm.__list_parse_args list_options dotfiles "$@" || return
 
-    local -r R=$'\033[91m' G=$'\033[92m' Y=$'\033[93m' N=$'\033[0m'
-
     # dotfiles to list
-    local -A dotfiles_set=()
     [[ "${#dotfiles[@]}" -gt 0 ]] || dotfiles=(all)
+    dbs=("${dotfiles[@]}")
+
+    # Filter out invalid dotfiles
+    local -A dotfiles_set=()
     cache.filter_valid_dotfiles dotfiles "${dotfiles[@]}"
+    cache.filter_valid_installed_dbs dbs "${dbs[@]}"
     for dotfile in "${dotfiles[@]}"; do dotfiles_set["$dotfile"]=1; done
+    for dotfile in "${dbs[@]}"; do dotfiles_set["$dotfile"]=1; done
 
     # list all entries of installed dotfiles
     trap "$(shopt -p nullglob dotglob failglob); trap - RETURN" RETURN
@@ -196,10 +264,8 @@ bdm.list() {
         local -A tmp_db=()
         db.load "$db_file" tmp_db
         [[ "${#tmp_db[@]}" -gt 0 ]] || continue
-        [[ -z "${dotfiles_set["$df_name"]}" ]] || unset "dotfiles_set[$df_name]"
-
-        # Status are pairs of [src dst] installation status
-        # ! - new, * - updated, ? - missing, ✔ - good, ✗ - (to be) removed
+        [[ "${dotfiles_set["$df_name"]}" ]] || continue
+        unset "dotfiles_set[$df_name]"
 
         # Check if bootstrap.sh is missing or changed, and show its status
         local record_def='' bootstrap_file='' bootstrap_sh_status='?' df_dir=''
@@ -211,24 +277,23 @@ bdm.list() {
             [[ "${record[hash]}" == "$(utils.hash_file "$bootstrap_file")" ]] ||
                 bootstrap_sh_status="*"
         }
-        echo -e "\033[1m[$bootstrap_sh_status] $df_name\033[0m"
-        "${list_options[files]}" || continue
 
+        # shellcheck disable=SC2034
+        # Find new files and common files
+        local -a new_files=() comm_states=()
         [[ -z "$bootstrap_file" ]] || {
             df_dir="$(dirname "$bootstrap_file")"
-            # List details: deps, tags, etc
-            ! "${list_options[meta]}" || bdm.__list_meta "$df_dir"
             # shellcheck disable=SC2034
             local -a similar_recs=() similar_cmds=()
             # List newly added files, and diff common files
             pushd "$df_dir" >/dev/null || return 1
-            bdm.__list_new_files "$df_dir" tmp_db similar_recs similar_cmds
-            bdm.__list_common_files list_options similar_recs similar_cmds "$df_name"
+            bdm.__check_new_files "$df_dir" tmp_db new_files similar_recs similar_cmds
+            bdm.__check_common_files "$df_name" similar_recs similar_cmds comm_states
             popd >/dev/null || return 1
         }
 
-        # List leftovers (to be removed)
-        local -a remaining_defs=()
+        # Find leftovers (to be removed)
+        local -a remaining_defs=() del_files=()
         transaction.db_non_meta_records tmp_db remaining_defs
         for def in "${remaining_defs[@]}"; do
             local -A record="$def"
@@ -236,17 +301,42 @@ bdm.list() {
             # For remaining files, we still need to calculate status for target
             [[ -e "${record[target]}" ]] || status="??"
             local src="${record[src]}" tgt="${record[target]}"
-            echo "  ${R}[$status]${N} ${type^^}: $src${src:+ --> }$tgt"
+            del_files+=("  ${R}[$status]${N} ${type^^}: $src${src:+ --> }$tgt")
         done
+
+        # Show dotfile status
+        local pkg_status="✔"
+        [[ "${#new_files[@]}" -eq 0 ]] || pkg_status="!"
+        local entry=''
+        for entry in "${common_states[@]}"; do
+            local -A state="$entry"
+            { ! "${state[src_changed]}" && ! "${state[tgt_changed]}"; } ||
+                { pkg_status="*" && break; }
+        done
+        [[ "${#del_files[@]}" -eq 0 || $pkg_status != "✔" ]] || pkg_status="✗"
+        echo -e "\033[1m[${bootstrap_sh_status}${pkg_status}] $df_name\033[0m"
+        "${list_options[files]}" || continue
+
+        # Show file status
+        local entry=''
+        [[ -z "$bootstrap_file" ]] || {
+            # List details: deps, tags, etc
+            ! "${list_options[meta]}" || bdm.__list_meta "$df_dir"
+            for entry in "${new_files[@]}"; do echo "$entry"; done
+            pushd "$df_dir" >/dev/null || return 1
+            bdm.__list_common_files list_options comm_states
+            popd >/dev/null || return 1
+        }
+        for entry in "${del_files[@]}"; do echo "$entry"; done
     done
 
     # Show not yet installed dotfiles
     ! "${list_options[installed]}" || return 0
     for df_name in "${!dotfiles_set[@]}"; do
-        local bootstrap_sh_status="!" df_dir='' bootstrap_file=''
+        local bootstrap_sh_status="!!" df_dir='' bootstrap_file=''
         local -a install_cmds=()
         utils.find_bootstrap_sh "$df_name" bootstrap_file || continue
-        echo -e "\033[1m[$bootstrap_sh_status] $dotfile\033[0m"
+        echo -e "\033[1m[$bootstrap_sh_status] $df_name\033[0m"
         "${list_options[files]}" || continue
 
         df_dir="$(dirname "$bootstrap_file")"
