@@ -90,7 +90,7 @@ bootstrap.parse_install() {
     local cmd="${cmd_args[0]}" src='' tgt=''
     local uid='' gid='' perm='' bak='' cond='' filter=''
     [[ $cmd =~ ^(L|C|T)$ ]] || {
-        log.error "Unknown command '$cmd' in '$full_cmd' in dotfile.install()"
+        log.error "$df_name: Unknown command '$cmd' in '$full_cmd' in dotfile.install()"
         return 1
     }
 
@@ -152,7 +152,7 @@ bootstrap.parse_tag() {
     bootstrap.__render_cmd "$df_name" "$full_cmd" cmd_args || return 1
     local cmd="${cmd_args[0]}"
     [[ $cmd == T ]] || {
-        log.error "Unknown command '$cmd' in '$full_cmd' in dotfile.tags()"
+        log.error "$df_name: Unknown command '$cmd' in '$full_cmd' in dotfile.tags()"
         return 1
     }
 
@@ -172,7 +172,7 @@ bootstrap.parse_dep() {
     bootstrap.__render_cmd "$df_name" "$full_cmd" cmd_args || return 1
     local cmd="${cmd_args[0]}" check='' method='' install='' cond=''
     [[ $cmd =~ ^(D|E|F|N|V)$ ]] || {
-        log.error "Unknown command '$cmd' in '$full_cmd' in dotfile.deps()"
+        log.error "$df_name: Unknown command '$cmd' in '$full_cmd' in dotfile.deps()"
         return 1
     }
 
