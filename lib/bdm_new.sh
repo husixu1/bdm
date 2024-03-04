@@ -183,7 +183,7 @@ bdm.collect() {
 
         # Copy the files
         log.info "Collecting '$file' to '$df_dir/$tgt_name'"
-        cp -r -f -- "$file" "$df_dir/$tgt_name" || {
+        cp -n -r -f -- "$file" "$df_dir/$tgt_name" || {
             log.error "Failed to copy '$file' to '$df_dir/$tgt_name'."
             return 1
         }
