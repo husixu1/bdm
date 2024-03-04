@@ -650,7 +650,7 @@ transaction.__prelude.install_link() {
                 [id]='' [type]="link" [source]="$src" [target]="$tgt"
                 [uid]="${record[uid]}" [gid]="${record[gid]}"
                 [src_cache]="$uuid" [tgt_cache]="$uuid" [permission]=""
-                [filter]="${record[filter]}"
+                [filter]="$filter"
             )
 
             transaction.db_add_record "$new_db" new_record
@@ -787,7 +787,7 @@ transaction.__prelude.install_copy() {
                 [id]='' [type]="$src_type" [source]="$src" [target]="$tgt"
                 [uid]="${record[uid]}" [gid]="${record[gid]}"
                 [src_cache]="$uuid" [tgt_cache]="$uuid"
-                [permission]="$perm" [filter]="${record[filter]}"
+                [permission]="$perm" [filter]="$filter"
             )
             transaction.db_add_record "$new_db" new_record
             # Remove only the record later, don't touch the cache
@@ -949,7 +949,7 @@ transaction.__prelude.install_template() {
                 [id]="" [type]="template" [source]="$src" [target]="$tgt"
                 [uid]="${record[uid]}" [gid]="${record[gid]}"
                 [src_cache]="$src_uuid" [tgt_cache]="$tgt_uuid"
-                [permission]="$perm" [filter]="${record[filter]}"
+                [permission]="$perm" [filter]="$filter"
                 [fingerprint]="$fingerprint"
             )
             transaction.db_add_record "$new_db" record

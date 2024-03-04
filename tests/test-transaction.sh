@@ -1546,6 +1546,26 @@ test_filter_changes() {
     local -A record="${record_defs[*]}"
     assert_no_diff "$tgt_dir/file1_copy" "$BDM_PERSIST_DIR/pkg/${record[tgt_cache]}"
 
+    # Only change the filter
+    transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/file1_copy" "$(id -u)" "$(id -g)" '' '' 'head -n 2'
+    assert_equals 0 $?
+    transaction.commit pkg
+    assert_equals 0 $?
+    transaction.purge_leftovers pkg
+    assert_equals 0 $?
+
+    # Test cached tgt file
+    local -A db=()
+    db.load "$BDM_DB_DIR/pkg.db" db
+    local record_def=''
+    transaction.db_non_meta_records db record_defs
+    assert_equals 1 "${#record_defs[@]}"
+    local -A record="${record_defs[*]}"
+    assert_no_diff "$tgt_dir/file1_copy" "$BDM_PERSIST_DIR/pkg/${record[tgt_cache]}"
+    # DB always store the latest filter, even if the file is not changed
+    assert_equals 'head -n 2' "${record[filter]}"
+
     # If filtered contents changed (with new filter), proceed with installation
     echo "New line" >>"file1"
     transaction.start pkg
@@ -1566,6 +1586,7 @@ test_filter_changes() {
     assert_equals 1 "${#record_defs[@]}"
     local -A record="${record_defs[*]}"
     assert_no_diff "$tgt_dir/file1_copy" "$BDM_PERSIST_DIR/pkg/${record[tgt_cache]}"
+    assert_equals 'head -n 2' "${record[filter]}"
 } 1>&"$_OUT" 2>&1
 
 test_filter_directory() {

@@ -146,7 +146,7 @@ bdm.__list_common_files() {
         [[ -e "$src" ]] || { status="?${status:1:1}" && C="$Y"; }
         [[ -e "$tgt" ]] || { status="${status:0:1}?" && C="$Y"; }
 
-        # Diff sources use new filter, tgt use cached old filter
+        # Always use the newest filter to check cache
         [[ ! -e "$src" ]] || {
             transaction.check_cache \
                 "$df_name" "$src" "${record[src_cache]}" "${cmd[filter]}"
@@ -154,7 +154,7 @@ bdm.__list_common_files() {
 
         [[ ! -e "$tgt" ]] || {
             transaction.check_cache \
-                "$df_name" "$tgt" "${record[tgt_cache]}" "${record[filter]}" &&
+                "$df_name" "$tgt" "${record[tgt_cache]}" "${cmd[filter]}" &&
                 { [[ "${record[type]}" != link ]] ||
                     transaction.link_correctly_installed "$src" "$tgt"; }
         } || { status="${status:0:1}*" && C="$Y"; }
