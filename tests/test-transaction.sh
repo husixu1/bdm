@@ -50,11 +50,18 @@ test_meta_records() {
     transaction.start pkg
     transaction.commit pkg
     assert_equals 0 $?
+    assert_fail "[[ -f $BDM_DB_DIR/pkg.db ]]"
+
+    transaction.start pkg
+    # install a file, otherwise meta record won't be created
+    transaction.install_copy pkg file1 "$tgt_dir/file1_copy" "$(id -u)" "$(id -g)"
+    transaction.commit pkg
+    assert_equals 0 $?
     assert "[[ -f $BDM_DB_DIR/pkg.db ]]"
 
     local -A db=()
     db.load "$BDM_DB_DIR/pkg.db" db
-    assert_equals 1 "${#db[@]}"
+    assert_equals 2 "${#db[@]}"
 
     local record_def=''
     transaction.db_get_meta_record db record_def
@@ -75,13 +82,16 @@ test_meta_records() {
 }
 
 test_vars() {
+    # install a file, otherwise meta record won't be created
     transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/file1_copy" "$(id -u)" "$(id -g)"
     transaction.commit pkg
     assert_equals 0 $?
+    assert "[[ -f $BDM_DB_DIR/pkg.db ]]"
 
     local -A db=()
     db.load "$BDM_DB_DIR/pkg.db" db
-    assert_equals 1 "${#db[@]}"
+    assert_equals 2 "${#db[@]}"
 
     local record_def=''
     transaction.db_get_meta_record db record_def
@@ -124,6 +134,7 @@ DEF
 
     bdm.__read_rc_file
     transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/file1_copy" "$(id -u)" "$(id -g)"
     transaction.commit pkg
 
     local -A db=()
@@ -1034,10 +1045,8 @@ test_purge_resilience_to_foreign_remove() {
     assert_equals 0 $?
 
     # record correctly removed
-    local -A db=()
-    db.load "$BDM_DB_DIR/pkg.db" db
-    assert_equals 1 "${#db[@]}"
-    assert_equals 2 "$(ls "$BDM_PERSIST_DIR/pkg" | wc -l)"
+    assert_fail "[[ -f $BDM_DB_DIR/pkg.db ]]"
+    assert_fail "[[ -d $BDM_PERSIST_DIR/pkg ]]"
 } 1>&"$_OUT" 2>&1
 
 # if file is changed by user, subsequent removal by bdm should only remove
@@ -1069,13 +1078,9 @@ test_purge_resilience_to_foreign_change() {
     assert_matches '.*modified externally.*' "$stderr"
     assert_equals "$old_content" "$(cat "$tgt_dir/copy1")"
 
-    # record correctly removed
-    local -A db=()
-    db.load "$BDM_DB_DIR/pkg.db" db
-    assert_equals 1 "${#db[@]}"
-
-    # Cache correctly removed
-    assert_equals 2 "$(ls "$BDM_PERSIST_DIR/pkg" | wc -l)"
+    # db and persist correctly removed
+    assert_fail "[[ -f $BDM_DB_DIR/pkg.db ]]"
+    assert_fail "[[ -d $BDM_PERSIST_DIR/pkg ]]"
 } 1>&"$_OUT"
 
 # if db accidentally removed, removal should not be affected in the next round
@@ -1098,10 +1103,8 @@ test_purge_resilience_to_db_removal() {
     # file removed
     assert "[[ -f '$tgt_dir/copy1' ]]"
 
-    # record correctly removed
-    local -A db=()
-    db.load "$BDM_DB_DIR/pkg.db" db
-    assert_equals 1 "${#db[@]}"
+    # db remain removed
+    assert_fail "[[ -f $BDM_DB_DIR/pkg.db ]]"
 } 1>&"$_OUT"
 
 test_rollback_to_empty_state() {

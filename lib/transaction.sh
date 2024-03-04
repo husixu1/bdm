@@ -106,6 +106,16 @@ transaction.__prelude.commit() {
         esac
     done
 
+    # If no records left in the new db, we remove the db and persist dir
+    local -a record_defs=()
+    transaction.db_non_meta_records "$new_db" record_defs
+    [[ "${#record_defs[@]}" -ne 0 ]] || {
+        rm -f -- "${txn_db_file:?}"
+        rm -rf -- "${BDM_PERSIST_DIR:?}/${txn_name:?}"
+        rm -rf -- "${BDM_RUNTIME_DIR:?}/persist/${txn_name:?}"
+        return 0
+    }
+
     # Commit persist files
     # shellcheck disable=SC2064
     trap "$(shopt -p nullglob dotglob failglob); trap - RETURN" RETURN
@@ -115,7 +125,7 @@ transaction.__prelude.commit() {
     [[ "${#files[@]}" -eq 0 ]] ||
         mv -t "$BDM_PERSIST_DIR/$txn_name" -- "${files[@]}" ||
         transaction.__error_cache_failed "${files[*]}"
-    rm -rf "$BDM_RUNTIME_DIR/persist/$txn_name"
+    rm -rf -- "${BDM_RUNTIME_DIR:?}/persist/${txn_name:?}"
 
     # Commit the vars cache (overwrites placeholder in persist files)
     local package_vars_file="$BDM_RUNTIME_DIR/vars/$txn_name"

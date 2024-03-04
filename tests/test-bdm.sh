@@ -633,15 +633,17 @@ test_prune() {
 
     # Uninstall
     bdm.main uninstall test <<<$'Y\n'
-    assert "[[ -f '$BDM_DB_DIR/test.db' ]]"
-    assert "[[ -d '$BDM_PERSIST_DIR/test' ]]"
+    assert_fail "[[ -f '$BDM_DB_DIR/test.db' ]]"
+    assert_fail "[[ -d '$BDM_PERSIST_DIR/test' ]]"
 
-    # Manually delete source directory
+    # Manually delete source directory, add fake cache
     sudo rm -rf "$src_dir"
+    mkdir -p "$BDM_PERSIST_DIR/test"
+    : >|"$BDM_PERSIST_DIR/test/aaa"
 
     # Prune empty removed dotfile should remove the database and persist
     bdm.main prune --yes
     assert_equals 0 $?
     assert_fail "[[ -f '$BDM_DB_DIR/test.db' ]]"
-    assert_fail "[[ -d '$BDM_PERSIST_DIR/test' ]]"
+    assert "[[ -f '$BDM_PERSIST_DIR/test/aaa' ]]"
 } 1>&"$_OUT"
