@@ -161,6 +161,14 @@ EOF
     assert_equals 0 $?
     assert_equals 1 "${#res[@]}"
 
+    # Make exe1 a directory
+    rm "$root_dir/test1/exe1"
+    mkdir "$root_dir/test1/exe1"
+    local -a res=()
+    deps.check_depends test1 res
+    assert_equals 0 $?
+    assert_equals 1 "${#res[@]}"
+
     # Make file1 missing
     rm "$root_dir/test1/file1"
     local -a res=()

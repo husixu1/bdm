@@ -156,7 +156,7 @@ deps.check_depends() {
             ${dep[check]} || exit
         ) || __m_deps_ref+=("$dep_def") ;;
         'E') # Test whether file is an executable or executable exists in $PATH
-            [[ -x "${dep[check]}" ]] ||
+            [[ -f "${dep[check]}" && -x "${dep[check]}" ]] ||
                 command -v "${dep[check]}" >/dev/null 2>&1 ||
                 __m_deps_ref+=("$dep_def") ;;
         'D') : ;; # Dotfile dependency is already handled before checking.
