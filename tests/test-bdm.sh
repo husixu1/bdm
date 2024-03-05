@@ -507,7 +507,6 @@ test_list_meta() {
     # list dotfiles
     output="$(bdm.main list --meta test)"
     assert_equals 0 $?
-    echo "$output"
 
     # if nothing is installed, should output nothing
     assert_matches '.*test.*' "$output"
@@ -528,7 +527,6 @@ test_list_meta_installed() {
     # list dotfiles
     output="$(bdm.main list --meta test)"
     assert_equals 0 $?
-    echo "$output"
 
     # if nothing is installed, should output nothing
     assert_matches '.*test.*' "$output"
@@ -538,6 +536,34 @@ test_list_meta_installed() {
     assert_matches '.*dep_func1.*' "$output"
     assert_matches 'vars:.*a.*b.*' "$output"
 } 1>&"$_OUT" 2>&1
+
+test_list_dep_tree() {
+    mkdir -p "$HOME/.config/bdm/test/test"{1,2,3}
+    cat >|"$HOME/.config/bdm/test/test1/bootstrap.sh" <<EOF
+#!/bin/bash
+dotfile.deps() {
+    D test2
+    D test3
+}
+dotfile.install() { :; }
+EOF
+    cat >|"$HOME/.config/bdm/test/test2/bootstrap.sh" <<EOF
+#!/bin/bash
+dotfile.deps() {
+    D test3
+}
+dotfile.install() { :; }
+EOF
+    cat >|"$HOME/.config/bdm/test/test3/bootstrap.sh" <<EOF
+#!/bin/bash
+dotfile.install() { :; }
+EOF
+
+    # list dotfiles
+    output="$(bdm.main list --tree test1)"
+    assert_equals 0 $?
+    assert_matches 'tree:.*test1.*test2.*test3.*test3.*' "$output"
+} 1>&"$_OUT"
 
 test_info() {
     __init_test_dotfile

@@ -23,6 +23,7 @@ bdm.__list_parse_args() {
             __options_ref[files]=true
             __options_ref[meta]=true
             ;;
+        -t | --tree) __options_ref[tree]=true ;;
         -dc | --diff-cmd) shift && __options_ref[diff_cmd]="$1" ;;
         -*)
             log.error "Option $1 unrecognized"
@@ -57,13 +58,52 @@ bdm.__list_meta() {
         for dep_def in "${deps[@]}"; do
             local -A dep="$dep_def"
             echo -n "    ${dep[cmd]} ${dep[check]} "
-            echo "${G}install=${N}${dep[install]} ${G}method=${N}${dep[method]}"
+            [[ -z "${dep[install]}" ]] || echo -n "${G}install=${N}${dep[install]} "
+            [[ -z "${dep[method]}" ]] || echo -n "${G}method=${N}${dep[method]}"
+            echo
         done
     }
 }
 
+# List dependency tree
+# $1: Dotfile name
 bdm.__list_deps() {
-    :
+    local name="$1"
+    local -r G=$'\033[90m' Y=$'\033[93m' N=$'\033[0m'
+    echo "  tree:"
+
+    bdm.__print_deps() {
+        local name="$1" pfx="$2" dep='' lpfx='' i=0
+        local -n __unique_set_ref="$3"
+        [[ "${pfx:(-2)}" != "│ " ]] || lpfx="${pfx:0:(-2)}├ "
+        [[ "${pfx:(-2)}" != "  " ]] || lpfx="${pfx:0:(-2)}└ "
+        printf '%s' "${G}${lpfx}${N}${name}"
+        [[ -z ${__unique_set_ref[$name]} ]] || {
+            printf "%s\n" " ${Y}(dependency loop detected)${N}"
+            return
+        }
+        printf '\n'
+        __unique_set_ref["$name"]=1
+
+        local -a depends=()
+        deps.extract_dotfile_depends "$name" depends || return
+        for ((i = 0; i < "${#depends[@]}"; ++i)); do
+            dep="${depends[$i]}"
+            [[ $i -ge $((${#depends[@]} - 1)) ]] || pfx+="│ "
+            [[ $i -ne $((${#depends[@]} - 1)) ]] || pfx+="  "
+            bdm.__print_deps "$dep" "$pfx" "$3"
+            pfx="${pfx:0:(-2)}"
+        done
+        unset "__unique_set_ref[$name]"
+    }
+
+    local name=''
+    for name in "$@"; do
+        # shellcheck disable=SC2034
+        local -A unique_set=()
+        bdm.__print_deps "$name" '' unique_set
+    done | nl -w 9 -s '    ' | cut -c10-
+    unset -f bdm.__print_deps
 }
 
 # List newly added files for dotfile specified by $1, and return a list of
@@ -234,6 +274,7 @@ bdm.list() {
         [files]=false     # list files
         [diff]=false      # list file diffs
         [meta]=false      # list metas, such as deps, tags, etc
+        [tree]=false      # list deps tree
         [installed]=false # list only install dotfiles
         [diff_cmd]='diff' # diff command
     )
@@ -315,18 +356,21 @@ bdm.list() {
         done
         [[ "${#del_files[@]}" -eq 0 || $pkg_status != "✔" ]] || pkg_status="✗"
         echo -e "\033[1m[${bootstrap_sh_status}${pkg_status}] $df_name\033[0m"
-        "${list_options[files]}" || continue
 
         # Show file status
         local entry=''
         [[ -z "$bootstrap_file" ]] || {
             # List details: deps, tags, etc
             ! "${list_options[meta]}" || bdm.__list_meta "$df_dir"
-            for entry in "${new_files[@]}"; do echo "$entry"; done
-            pushd "$df_dir" >/dev/null || return 1
-            bdm.__list_common_files list_options comm_states
-            popd >/dev/null || return 1
+            ! "${list_options[tree]}" || bdm.__list_deps "$df_name"
+            ! "${list_options[files]}" || {
+                for entry in "${new_files[@]}"; do echo "$entry"; done
+                pushd "$df_dir" >/dev/null || return 1
+                bdm.__list_common_files list_options comm_states
+                popd >/dev/null || return 1
+            }
         }
+        "${list_options[files]}" || continue
         for entry in "${del_files[@]}"; do echo "$entry"; done
     done
 
@@ -337,15 +381,16 @@ bdm.list() {
         local -a install_cmds=()
         utils.find_bootstrap_sh "$df_name" bootstrap_file || continue
         echo -e "\033[1m[$bootstrap_sh_status] $df_name\033[0m"
-        "${list_options[files]}" || continue
 
         df_dir="$(dirname "$bootstrap_file")"
-        cache.dotfile_install_cmds "$df_dir" install_cmds || continue
 
         # List details: deps, tags, etc
         ! "${list_options[meta]}" || bdm.__list_meta "$df_dir"
+        ! "${list_options[tree]}" || bdm.__list_deps "$df_name"
 
         # Show newly added files
+        "${list_options[files]}" || continue
+        cache.dotfile_install_cmds "$df_dir" install_cmds || continue
         for entry in "${install_cmds[@]}"; do
             local -A cmd="$entry"
             local status="!?"
