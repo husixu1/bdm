@@ -4,11 +4,6 @@
 
 # BDM configs #################################################################
 
-# If set to true, will use usermode by default, and use pkgsrc to manage
-# userland packages.
-# Can be overridden with command-line arguments.
-CONF__bdm__usermode=false
-
 # Set how to handle dependencies required by dotfiles.
 # Possible values:
 #   * skip: skip dependency checking. Install dotfiles only.

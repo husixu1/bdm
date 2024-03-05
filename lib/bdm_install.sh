@@ -16,8 +16,6 @@ bdm.__install_parse_options() {
         -s | --skip-depends) __options_ref['depends']='skip' ;;
         -c | --check-depends) __options_ref['depends']='check' ;;
         -i | --install-depends) __options_ref['depends']='install' ;;
-        -u | --user-mode) __options_ref['usermode']=true ;;
-        -r | --root-mode) __options_ref['usermode']=false ;;
         -y | --yes) __options_ref['yes']=true ;;
         -*)
             log.error "Option $1 unrecognized"
@@ -32,22 +30,12 @@ bdm.__install_parse_options() {
         log.error "-d | --depends must be followed by one of skip|check|install"
         return 1
     }
-
-    [[ ' false true ' == *" ${__options_ref[usermode]} "* ]] || {
-        log.error "-u | --usermode must be followed by either 'true' or 'false'"
-        return 1
-    }
-
-    # TODO: eliminate this hack
-    export ISROOT=true
-    ! ${__options_ref[usermode]} || export ISROOT=false
 }
 
 # 'bdm.' namesapce avoids function name overwrites
 bdm.install() {
     local -A install_options=(
         [depends]="${CONF__bdm__depends:-check}"
-        [usermode]="${CONF__bdm__usermode:-false}"
         [yes]=false # skip confirmation
     )
     local -a dotfiles=()

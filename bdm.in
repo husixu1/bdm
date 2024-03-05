@@ -286,8 +286,6 @@ bdm.__print_help() {
     echo "    -i, --install-depends"
     echo "       Equivalent to -d install"
     echo
-    echo "    -u, --user-mode"
-    echo "    -r, --root-mode"
     echo "    -y, --yes"
     echo
     echo "  uninstall | update"
