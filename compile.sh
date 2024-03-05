@@ -22,7 +22,7 @@ done
 {
     cat "$TEMP_DIR/bdm.tmp"
     # Import files and remove shebang from imported file
-    for lib in lib/*.sh; do
+    for lib in lib/*.sh lib/bpt/bpt.sh; do
         uppsercase_name="$(basename "$lib")"
         uppsercase_name="${uppsercase_name%.sh}"
         uppsercase_name="${uppsercase_name^^}"
