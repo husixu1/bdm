@@ -585,10 +585,16 @@ test_edit() {
     local stdout=''
     stdout=$(bdm.main edit "$tgt_dir/normal-file")
     assert_equals 0 $?
-    assert "[[ '$tgt_dir/normal-file' -ef '$stdout' ]]"
+    assert_equals "$tgt_dir/normal-file" "$stdout"
+
+    __init_test_dotfile
+
+    # For dotfile name, edit bootstrap.sh
+    stdout=$(bdm.main edit test)
+    assert_equals 0 $?
+    assert_equals "$src_dir/bootstrap.sh" "$stdout"
 
     # For managed file, edit source file
-    __init_test_dotfile
     bdm.main install --install-depends test <<<$'Y\n'
 
     stdout=$(bdm.main edit "$tgt_dir/dir1/link1")

@@ -208,16 +208,22 @@ bdm.collect() {
 # shellcheck disable=SC2034 disable=SC2178 disable=SC2317
 bdm.edit() {
     local tgt="$1"
-    [[ "$tgt" ]] || { log.error "Please specify a file to edit" && return 1; }
-    tgt="$(realpath -ms "$tgt")"
+    [[ "$tgt" ]] || { log.error "Please specify a file/package" && return 1; }
 
+    # Try to edit bootstrap.sh, if specified tgt is a dotfile name
     local -a dotfiles=()
-    local -A dotfiles_set=()
-    cache.filter_valid_dotfiles dotfiles "$@"
-    for dotfile in "${dotfiles[@]}"; do dotfiles_set["$dotfile"]=1; done
+    cache.filter_valid_dotfiles dotfiles "$tgt"
+    [[ ${#dotfiles[@]} -eq 0 ]] || {
+        local bootstrap_file=''
+        ! utils.find_bootstrap_sh "$tgt" bootstrap_file || {
+            bdm.__edit_file "$bootstrap_file"
+            return
+        }
+    }
 
     # Find db of the installed file
     local -a dbs=()
+    tgt="$(realpath -ms "$tgt")"
     cache.find_installed_dbs_by_tgts dbs "$tgt"
     [[ "${#dbs[@]}" -gt 0 ]] || {
         bdm.__edit_file "$tgt"
@@ -227,7 +233,6 @@ bdm.edit() {
         log.error "Multiple dotfiles own '$tgt' (${dbs[*]})"
         return 1
     }
-
     local db_file="$BDM_DB_DIR/${dbs[0]}.db" df_name="${dbs[0]}" df_dir=''
     utils.find_dotfile_dir "$df_name" df_dir || {
         bdm.__edit_file "$tgt"
