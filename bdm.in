@@ -139,6 +139,7 @@ bdm.__init_directories() {
 
     # Termux Support ###########################################################
     # Fake a `sudo' command, since termux does not have a sudo command
+    # shellcheck disable=SC2317
     [[ $DISTRO == "termux" ]] && {
         sudo() {
             while [[ $1 =~ ^- ]]; do shift; done
@@ -218,7 +219,6 @@ bdm.__read_rc_file() {
     for f in "${bdm_rc_paths[@]}"; do
         [[ -f "$f" ]] || continue
         bdm_rc="$f"
-        # read_ini --prefix CONF --booleans 0 "$config"
         if ! env -i "$(realpath /proc/$$/exe)" -; then
             log.error "Error reading rc file $f"
             return 1

@@ -102,6 +102,7 @@ deps.list_and_sort_dependencies() {
 # Extract dotfile (D) dependencies from dotfiles' bootstrap file
 # $1: Name of the dotfile
 # $2: Name of result array
+# shellcheck disable=SC2178
 deps.extract_dotfile_depends() {
     # avoid variable contamination of parent shell
     local -a deps=()
