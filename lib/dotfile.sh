@@ -75,8 +75,8 @@ dotfile.__uninstall() (
 
     # Package_root might be missing, but that shouldn't affect unintsall
     transaction.start "$pkg_name"
-    transaction.purge_leftovers "$pkg_name"
     transaction.commit "$pkg_root"
+    transaction.purge_leftovers "$pkg_name"
 
     unset LOG_INDENT
 )

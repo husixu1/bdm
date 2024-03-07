@@ -59,7 +59,13 @@ transaction.__prelude.start() {
     # In case of a rollback, the files in this directory will be discarded.
     local temp_persist_dir="$BDM_RUNTIME_DIR/persist/$txn_name"
     rm -rf "${temp_persist_dir:?}"
-    mkdir -p "$BDM_RUNTIME_DIR/persist/$txn_name"
+    mkdir -p "${temp_persist_dir:?}"
+
+    # Location to temporarily store files to remove
+    # In case of a rollback, the files in this directory will be restored.
+    local temp_remove_dir="$BDM_RUNTIME_DIR/remove/$txn_name"
+    rm -rf "${temp_remove_dir:?}"
+    mkdir -p "${temp_remove_dir:?}"
 
     # Get old bootstrap file cache uuid (or generate a new one)
     local bootstrap_uuid="${record[bootstrap_cache]}"
@@ -113,6 +119,7 @@ transaction.__prelude.commit() {
         rm -f -- "${txn_db_file:?}"
         rm -rf -- "${BDM_PERSIST_DIR:?}/${txn_name:?}"
         rm -rf -- "${BDM_RUNTIME_DIR:?}/persist/${txn_name:?}"
+        rm -rf -- "${BDM_RUNTIME_DIR:?}/remove/${txn_name:?}"
         return 0
     }
 
@@ -126,6 +133,7 @@ transaction.__prelude.commit() {
         mv -t "$BDM_PERSIST_DIR/$txn_name" -- "${files[@]}" ||
         transaction.__error_cache_failed "${files[*]}"
     rm -rf -- "${BDM_RUNTIME_DIR:?}/persist/${txn_name:?}"
+    rm -rf -- "${BDM_RUNTIME_DIR:?}/remove/${txn_name:?}"
 
     # Commit the vars cache (overwrites placeholder in persist files)
     local package_vars_file="$BDM_RUNTIME_DIR/vars/$txn_name"
@@ -144,15 +152,28 @@ transaction.__prelude.commit() {
 # Undo all changes in new_db and restore files from old_db
 # $1: dotfile directory
 transaction.__prelude.rollback() {
-    local -a record_defs=()
+    local -a record_defs=() ret=0
     transaction.db_non_meta_records "$new_db" record_defs
 
     # Remove newly installed targets
     for record_def in "${record_defs[@]}"; do
         local -A record="$record_def"
-        local tgt="${record[target]}"
+        local tgt="${record[target]}" res=''
+
         # Targets in new_db are what we just installed, so safe to directly rm
-        transaction.remove_tgt_file "$tgt" || return 1
+        transaction.remove_tgt_file "$tgt" || { res=Failed && ret=1; }
+        log.warning "Remove installed target '$tgt' ... ${res:-OK}"
+
+        # Restore old targets if possible
+        [[ ! -e "$BDM_RUNTIME_DIR/remove/$txn_name/$tgt" ]] || {
+            res=''
+            mkdir -p -- "$(dirname "$tgt")" || { res=Failed && ret=1; }
+            [[ -n $res ]] ||
+                mv -- "$BDM_RUNTIME_DIR/remove/$txn_name/$tgt" "$tgt" ||
+                sudo mv -- "$BDM_RUNTIME_DIR/remove/$txn_name/$tgt" "$tgt" ||
+                { res=Failed && ret=1; }
+            log.warning "Restore removed target '$tgt' ... ${res:-OK}"
+        }
     done
 
     local -a record_defs=()
@@ -181,19 +202,21 @@ transaction.__prelude.rollback() {
         transaction.create_target_dir "${record[uid]}" "$(dirname "$tgt")"
         if [[ "${record[type]}" == link ]]; then
             transaction.make_link "${record[uid]}" \
-                "${record[source]}" "$tgt" || res=Failed
+                "${record[source]}" "$tgt" || { res=Failed && ret=1; }
         else
             transaction.make_copy "${record[uid]}" \
-                "$BDM_PERSIST_DIR/$txn_name/$tgt_cache" "$tgt" || res=Failed
+                "$BDM_PERSIST_DIR/$txn_name/$tgt_cache" "$tgt" ||
+                { res=Failed && ret=1; }
             [[ -n $res ]] ||
                 transaction.set_permission "$tgt" "${record[permission]}"
         fi
         [[ -n $res ]] ||
             transaction.set_ownership "$tgt" "${record[uid]}" "${record[gid]}"
-        log.warning "Rolling back target '$tgt' ... ${res:+OK}"
+        log.warning "Rollback old target '$tgt' ... ${res:-OK}"
     done
     db.purge "$old_db"
     db.purge "$new_db"
+    return "$ret"
 }
 
 ## Private util functions ######################################################
@@ -466,12 +489,9 @@ transaction.template_correctly_installed() {
 # $4: old_src (for symlinks)
 # $5: old_tgt_cache
 # $6: (optional) filter command
-transaction.remove_managed_tgt_file() {
+transaction.__check_management_status() {
     local txn_name="$1" tgt="$2" old_type="$3" old_src="$4" old_tgt_cache="$5"
     local filter="$6"
-
-    # If already removed externally, just return
-    [[ -e "$tgt" ]] || return 0
 
     # Check if old target is modified externally
     [[ (-L "$tgt" && "$old_type" == link &&
@@ -482,8 +502,6 @@ transaction.remove_managed_tgt_file() {
         transaction.__warn_modified_externally "$tgt"
         return 1
     }
-
-    transaction.remove_tgt_file "$tgt"
 }
 
 # $1: tgt (to remove)
@@ -491,7 +509,9 @@ transaction.remove_tgt_file() {
     local tgt="$1" ret=0
     # Remove old target (still managed by bdm)
     if [[ "$(stat -c %u "$tgt")" == "$(id -u)" ]]; then
-        rm -rf "${tgt:?}" || ret=$?
+        rm -rf "${tgt:?}" &>/dev/null || ret=$?
+        [[ $ret -eq 0 || ! -d "$tgt" ]] ||
+            { ret=0 && sudo rm -rf "${tgt:?}"; } || ret=$?
         rmdir --ignore-fail-on-non-empty "$(dirname "$tgt")"
         return "$ret"
     else
@@ -501,12 +521,79 @@ transaction.remove_tgt_file() {
     fi
 }
 
+# $1: dotfile name
+# $2: tgt (to remove)
+transaction.trash_tgt_file() {
+    local txn_name="$1" tgt="$2" trash_dir='' ret=0
+    trash_dir="${BDM_RUNTIME_DIR}/remove/${txn_name}/$(dirname "$tgt")"
+    mkdir -p "$trash_dir" || {
+        transaction.__error_create_dir "$trash_dir"
+        return 1
+    }
+    if [[ "$(stat -c %u "$tgt")" == "$(id -u)" ]]; then
+        mv -t "$trash_dir/" -- "$tgt" &>/dev/null || ret=$?
+        [[ $ret -eq 0 || ! -d "$tgt" ]] ||
+            { ret=0 && sudo mv -t "$trash_dir/" -- "$tgt"; } || ret=$?
+        return "$ret"
+    else
+        sudo mv -t "$trash_dir/" -- "$tgt" || ret=$?
+        return "$ret"
+    fi
+}
+
+# $0: discard function (shifted)
+# $1: dotfile name
+# $2: tgt (to remove)
+# $3: old_type
+# $4: old_src (for symlinks)
+# $5: old_tgt_cache
+# $6: (optional) filter command
+transaction.__discard_managed_tgt_file() {
+    local discard_fn="$1" && shift
+    local tgt="$2"
+    # If already removed externally, just return
+    [[ -e "$tgt" ]] || return 0
+    transaction.__check_management_status "$@" || return 1
+    "$discard_fn"
+}
+
+# $1: dotfile name
+# $2: tgt (to remove)
+# $3: old_type
+# $4: old_src (for symlinks)
+# $5: old_tgt_cache
+# $6: (optional) filter command
+# shellcheck disable=SC2317
+transaction.remove_managed_tgt_file() {
+    local tgt="$2" ret=0
+    transaction.__discard() { transaction.remove_tgt_file "$tgt"; }
+    transaction.__discard_managed_tgt_file transaction.__discard "$@" || ret=$?
+    unset -f transaction.__discard
+    return "$ret"
+}
+
+# $1: dotfile name
+# $2: tgt (to remove)
+# $3: old_type
+# $4: old_src (for symlinks)
+# $5: old_tgt_cache
+# $6: (optional) filter command
+# shellcheck disable=SC2317
+transaction.trash_managed_tgt_file() {
+    local txn_name="$1" tgt="$2" ret=0
+    transaction.__discard() { transaction.trash_tgt_file "$txn_name" "$tgt"; }
+    transaction.__discard_managed_tgt_file transaction.__discard "$@" || return $?
+    unset -f transaction.__discard
+    return "$ret"
+}
+
 # utility function for backing up the target
-# $1: target to backup
-# $2: total backup count to keep
+# $1: dotfile name
+# $2: target to backup
+# $3: total backup count to keep
 transaction.backup_tgt_file() {
-    local tgt="$1" count="$2"
-    [[ "$2" -gt 0 ]] || {
+    local txn_name="$1" tgt="$2" count="$3"
+    [[ "$count" -gt 0 ]] || {
         log.error "Backup count must be greater than 0"
         return 1
     }
@@ -540,22 +627,26 @@ transaction.backup_tgt_file() {
 
     # Backup target
     log.info "Backup $tgt --> .../$(basename "$tgt").bdm_bak.$slot ..."
-    local cmd='mv'
-    [[ "$(stat -c %u "$tgt")" == "$(id -u)" ]] || cmd='sudo mv'
-    $cmd -- "$tgt" "$tgt.bdm_bak.$slot"
+    local cmd='cp -a'
+    [[ "$(stat -c %u "$tgt")" == "$(id -u)" ]] || cmd='sudo cp -a'
+    $cmd -- "$tgt" "$tgt.bdm_bak.$slot" || return
+    transaction.trash_tgt_file "$txn_name" "$tgt"
 }
 
-# $1: tgt (to remove)
-# $2: conflict policy (-N: force, +N: keep N backups)
-transaction.remove_or_backup_tgt_file() {
-    local tgt="$1" conflict="$2"
+# $0: discard function (shifted)
+# $1: dotfile name
+# $2: tgt (to remove)
+# $3: conflict policy (-N: force, +N: keep N backups)
+transaction.__discard_or_backup_tgt_file() {
+    local discard_fn="$1" && shift
+    local txn_name="$1" tgt="$2" conflict="$3"
     if [[ $conflict -lt 0 ]]; then
-        transaction.remove_tgt_file "$tgt" || {
+        "$discard_fn" || {
             transaction.__error_remove_old_tgt "$tgt"
             return 1
         }
     elif [[ $conflict -gt 0 ]]; then
-        transaction.backup_tgt_file "$tgt" "$conflict" || {
+        transaction.backup_tgt_file "$txn_name" "$tgt" "$conflict" || {
             transaction.__error_backup_old_tgt "$tgt"
             return 1
         }
@@ -563,6 +654,30 @@ transaction.remove_or_backup_tgt_file() {
         log.error "Internal Error: Wrong conflict policy."
         exit 1
     fi
+}
+
+# $1: dotfile name
+# $2: tgt (to remove)
+# $3: conflict policy (-N: force, +N: keep N backups)
+# shellcheck disable=SC2317
+transaction.remove_or_backup_tgt_file() {
+    local txn_name="$1" tgt="$2" ret=0
+    transaction.__discard() { transaction.remove_tgt_file "$tgt"; }
+    transaction.__discard_or_backup_tgt_file transaction.__discard "$@" || ret=$?
+    unset -f transaction.__discard
+    return "$ret"
+}
+
+# $1: dotfile name
+# $2: tgt (to remove)
+# $3: conflict policy (-N: force, +N: keep N backups)
+# shellcheck disable=SC2317
+transaction.trash_or_backup_tgt_file() {
+    local txn_name="$1" tgt="$2" ret=0
+    transaction.__discard() { transaction.trash_tgt_file "$txn_name" "$tgt"; }
+    transaction.__discard_or_backup_tgt_file transaction.__discard "$@" || ret=$?
+    unset -f transaction.__discard
+    return "$ret"
 }
 
 # Deal with old target file given conflict policy
@@ -577,11 +692,11 @@ transaction.remove_or_backup_managed_tgt_file() {
     local txn_name="$1" tgt="$2" old_type="$3" old_src="$4" old_tgt_cache="$5"
     local conflict="${6:-0}" filter="$7"
     [[ $conflict -eq 0 ]] || {
-        transaction.remove_or_backup_tgt_file "$tgt" "$conflict"
+        transaction.remove_or_backup_tgt_file "$txn_name" "$tgt" "$conflict"
         return $?
     }
-    transaction.remove_managed_tgt_file "$txn_name" \
-        "$tgt" "$old_type" "$old_src" "$old_tgt_cache" "$filter" || {
+    transaction.remove_managed_tgt_file "$txn_name" "$tgt" \
+        "$old_type" "$old_src" "$old_tgt_cache" "$filter" || {
         transaction.__error_remove_old_tgt "$tgt"
         return 1
     }
@@ -703,7 +818,7 @@ transaction.__prelude.install_link() {
             transaction.__error_tgt_not_managed "$tgt"
             return 1
         }
-        transaction.remove_or_backup_tgt_file "$tgt" "$conflict" || return 1
+        transaction.trash_or_backup_tgt_file "$txn_name" "$tgt" "$conflict" || return 1
     }
 
     # Here, tgt is guaranteed to be either correctly installed or uninstalled
@@ -841,7 +956,7 @@ transaction.__prelude.install_copy() {
             transaction.__error_tgt_not_managed "$tgt"
             return 1
         }
-        transaction.remove_or_backup_tgt_file "$tgt" "$conflict" || return 1
+        transaction.trash_or_backup_tgt_file "$txn_name" "$tgt" "$conflict" || return 1
     }
 
     # Here, tgt is guaranteed to be either correctly installed or uninstalled
@@ -1005,7 +1120,7 @@ transaction.__prelude.install_template() {
             transaction.__error_tgt_not_managed "$tgt"
             return 1
         }
-        transaction.remove_or_backup_tgt_file "$tgt" "$conflict" || return 1
+        transaction.trash_or_backup_tgt_file "$txn_name" "$tgt" "$conflict" || return 1
     }
 
     # Here, tgt is guaranteed to be either correctly installed or uninstalled

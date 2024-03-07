@@ -1178,7 +1178,7 @@ test_rollback_installed_link() {
     transaction.commit pkg
     assert_equals 0 $?
 
-    # Change file1 content
+    # Link correctly installed
     assert "[[ -L '$tgt_dir/tgt1' && '$tgt_dir/tgt1' -ef file1 ]]"
 
     # Second pass install
@@ -1355,6 +1355,26 @@ test_forced_install_over_changed_file() {
     assert "[[ -L '$tgt_dir/tgt1' && file1 -ef '$tgt_dir/tgt1' ]]"
 } 1>&"$_OUT" 2>&1
 
+test_forced_install_rollback() {
+    echo "some cat" >>"$tgt_dir/tgt1"
+    echo "some dog" >>"$tgt_dir/tgt2"
+
+    transaction.start pkg
+    # This one should be forced overwritten
+    transaction.install_copy pkg file1 "$tgt_dir/tgt1" "$(id -u)" "$(id -g)" 644 -1
+    assert_equals 0 $?
+    # This one should fail
+    transaction.install_copy pkg file2 "$tgt_dir/tgt2" "$(id -u)" "$(id -g)" 644
+    assert_not_equals 0 $?
+    # Rollback
+    transaction.rollback pkg
+    assert_equals 0 $?
+
+    # Rollback should restore the original file
+    assert "[[ -f '$tgt_dir/tgt1' ]]"
+    assert_equals "some cat" "$(cat "$tgt_dir/tgt1")"
+}
+
 test_backup_not_managed_file() {
     # Create file in advance
     echo "some random text" >|"$tgt_dir/tgt1"
@@ -1442,6 +1462,30 @@ test_backup_changed_file() {
     assert "[[ -f '$tgt_dir/tgt1.bdm_bak.2' ]]"
     assert_no_diff <(echo "some paprika") "$tgt_dir/tgt1.bdm_bak.2"
 } 1>&"$_OUT" 2>&1
+
+test_backup_rollback() {
+    echo "some cat" >>"$tgt_dir/tgt1"
+    echo "some dog" >>"$tgt_dir/tgt2"
+
+    transaction.start pkg
+
+    # This one should be forced overwritten
+    transaction.install_copy pkg file1 "$tgt_dir/tgt1" "$(id -u)" "$(id -g)" 644 2
+    assert_equals 0 $?
+    # This one should fail
+    transaction.install_copy pkg file2 "$tgt_dir/tgt2" "$(id -u)" "$(id -g)" 644
+    assert_not_equals 0 $?
+    # Rollback
+    transaction.rollback pkg
+    assert_equals 0 $?
+
+    # Rollback should restore the original file
+    assert "[[ -f '$tgt_dir/tgt1' ]]"
+    assert_equals "some cat" "$(cat "$tgt_dir/tgt1")"
+
+    # Backup should be preserved
+    assert "[[ -f '$tgt_dir/tgt1.bdm_bak.1' ]]"
+}
 
 test_copy_file_with_filter() {
     transaction.start pkg
@@ -1742,8 +1786,6 @@ test_remove_old_tgt_error() {
     transaction.install_copy pkg file1 "$tgt_dir/tgt1" "$(id -u)" "$(id -g)" 755 -1 2>&3
     assert_not_equals 0 $?
 
-    read -r -t1 -u3 stderr # First line reports rm failure
-    assert_matches '.*cannot remove.*' "$stderr"
     read -r -t1 -u3 stderr # Second line raise the expected error
     assert_matches '.*Cannot remove old target.*tgt1.*' "$stderr"
     exec 3>&-
@@ -1766,7 +1808,7 @@ test_backup_old_tgt_error() {
     assert_not_equals 0 $?
 
     read -r -t1 -u3 stderr # First line reports cp failure
-    assert_matches '.*cannot move.*' "$stderr"
+    assert_matches '.*cp:.*Permission denied' "$stderr"
     read -r -t1 -u3 stderr
     assert_matches '.*Cannot backup old target.*tgt1.*' "$stderr"
     exec 3>&-
