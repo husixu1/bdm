@@ -35,18 +35,84 @@ bdm.__list_parse_args() {
     done
 }
 
+# $1: dotfile name
+# $2: dotfile directory
+# $3: database dict name
+# $4: Result dict name, will store [varname]=<n|d|c> (native, deleted, changed)
+bdm.__find_changed_vars() {
+    local df_name="$1" df_dir="$2" record_def=''
+    local -n __res_ref="$4"
+    __res_ref=()
+
+    transaction.db_get_meta_record "$3" record_def
+    declare -A meta_record="$record_def"
+    local vars_cache="$BDM_PERSIST_DIR/$df_name/${meta_record[vars_file_cache]}"
+    local -a change_list=()
+
+    # Use CONF__bdm__ prefix to prevent naming conflict in subshell
+    local -a CONF__bdm__vars=()
+    cache.dotfile_vars "$df_dir" CONF__bdm__vars
+    mapfile -t change_list < <(#
+        # Native variables (such as $HOME, $LOCAL_CONFIG_DIR)
+        for CONF__bdm__var in "${CONF__bdm__vars[@]}"; do
+            [[ ! -v "$CONF__bdm__var" ]] || echo "n:$CONF__bdm__var"
+        done
+    )
+    for var in "${change_list[@]}"; do __res_ref["${var:2}"]="${var:0:1}"; done
+
+    local -n CONF__bdm__changes="$4"
+    [[ ! -f "$vars_cache" ]] || mapfile -t change_list < <(#
+        # Native variables (such as $HOME, $LOCAL_CONFIG_DIR)
+        for CONF__bdm__var in "${CONF__bdm__vars[@]}"; do
+            [[ ! -v "$CONF__bdm__var" ]] || echo "n:$CONF__bdm__var"
+        done
+
+        # shellcheck source=/dev/null
+        source "$BDM_RC_RESULT" || exit
+        source "$vars_cache" || exit
+        for CONF__bdm__var in "${CONF__bdm__vars[@]}"; do
+            declare CONF__bdm__curvar="CONF__${df_name}__${CONF__bdm__var}"
+            # Required but not specified (in bdmrc) variables
+            [[ -v "CONF__bdm__changes[$CONF__bdm__var]" ||
+                -v "$CONF__bdm__curvar" ]] || {
+                echo "d:$CONF__bdm__var"
+                continue
+            }
+            # Required and specified, but changed/newly-added variables
+            [[ ! -v "$CONF__bdm__curvar" ]] ||
+                [[ -v "$CONF__bdm__var" &&
+                    "${!CONF__bdm__var}" == "${!CONF__bdm__curvar}" ]] ||
+                echo "c:$CONF__bdm__var"
+        done
+    )
+    for var in "${change_list[@]}"; do __res_ref["${var:2}"]="${var:0:1}"; done
+}
+
 # $1: Dotfile directory
+# $2: (optional) Array name of changed vars
 bdm.__list_meta() {
     local df_dir="$1"
+    local -A __empty_changed_vars=()
+    local -n __changed_vars_ref="${2:-__empty_changed_vars}"
     local -a deps=() tags=() vars=()
-    local -r G=$'\033[90m' N=$'\033[0m'
+    local -r R=$'\033[91m' Y=$'\033[93m' N=$'\033[0m' D=$'\033[90m'
 
     cache.dotfile_tags "$df_dir" tags
     cache.dotfile_deps "$df_dir" deps
     cache.dotfile_vars "$df_dir" vars
     [[ "${#vars[@]}" -eq 0 ]] || {
         echo "  vars:"
-        echo "    ${vars[*]}"
+        echo -n "   "
+        for var in "${vars[@]}"; do
+            local C=''
+            case "${__changed_vars_ref["$var"]}" in
+            n) C="$D" ;;
+            d) C="$R" ;;
+            c) C="$Y" ;;
+            esac
+            echo -n " ${C}${var}${N}"
+        done
+        echo
     }
     [[ "${#tags[@]}" -eq 0 ]] || {
         echo "  tags:"
@@ -58,8 +124,8 @@ bdm.__list_meta() {
         for dep_def in "${deps[@]}"; do
             local -A dep="$dep_def"
             echo -n "    ${dep[cmd]} ${dep[check]} "
-            [[ -z "${dep[install]}" ]] || echo -n "${G}install=${N}${dep[install]} "
-            [[ -z "${dep[method]}" ]] || echo -n "${G}method=${N}${dep[method]}"
+            [[ -z "${dep[install]}" ]] || echo -n "${D}install=${N}${dep[install]} "
+            [[ -z "${dep[method]}" ]] || echo -n "${D}method=${N}${dep[method]}"
             echo
         done
     }
@@ -163,6 +229,7 @@ bdm.__check_new_files() {
 # $3: Simlar commands array name
 # $4: Result array name, stores a list of
 #   ([state]="..." # Common files to print to stdout
+#    [attr_changed]=<true|false> # Metadata (owner, permission, etc) changed
 #    [src_changed]=<true|false> [src]=... [src_cache]=...
 #    [tgt_changed]=<true|false> [tgt]=... [tgt_cache]=...)
 # shellcheck disable=SC2178
@@ -219,6 +286,7 @@ bdm.__check_common_files() {
         }
         state[state]="  ${C}[$status]${N} ${cmd[cmd]}: $src${src:+ --> }$tgt"
         [[ -z "$uid" && -z "$gid" && -z "$perm" ]] || {
+            state[attr_changed]=true
             state[state]+=$'\n'"    "
             state[state]+="${Y}ATTR:${N}"
             state[state]+="${uid:+" ${D}uid=${N}$uid"}"
@@ -333,7 +401,6 @@ bdm.list() {
 
         # Check if bootstrap.sh is missing or changed, and show its status
         local record_def='' bootstrap_file='' bootstrap_sh_status='?' df_dir=''
-        db.load "$db_file" tmp_db
         transaction.db_get_meta_record tmp_db record_def
         local -A record="$record_def"
         ! utils.find_bootstrap_sh "$df_name" bootstrap_file || {
@@ -345,6 +412,7 @@ bdm.list() {
         # shellcheck disable=SC2034
         # Find new files and common files
         local -a new_files=() comm_states=()
+        local -A changed_vars=()
         [[ -z "$bootstrap_file" ]] || {
             df_dir="$(dirname "$bootstrap_file")"
             # shellcheck disable=SC2034
@@ -354,6 +422,8 @@ bdm.list() {
             bdm.__check_new_files "$df_dir" tmp_db new_files similar_recs similar_cmds
             bdm.__check_common_files "$df_name" similar_recs similar_cmds comm_states
             popd >/dev/null || return 1
+            # Also check for vars files changes
+            bdm.__find_changed_vars "$df_name" "$df_dir" tmp_db changed_vars
         }
 
         # Find leftovers (to be removed)
@@ -369,22 +439,27 @@ bdm.list() {
         done
 
         # Show dotfile status
-        local pkg_status="✔"
-        [[ "${#new_files[@]}" -eq 0 ]] || pkg_status="!"
+        local pkg_status="✔" C="$G"
+        local -A changes=()
+        [[ "$bootstrap_sh_status" == "✔" ]] || C="$Y"
+        [[ "${#new_files[@]}" -eq 0 ]] || { pkg_status="!" && C="$Y"; }
         local entry=''
-        for entry in "${common_states[@]}"; do
+        for entry in "${comm_states[@]}"; do
             local -A state="$entry"
+            ! "${state[attr_changed]}" || { C="$Y" && changes['attr']=1; }
             { ! "${state[src_changed]}" && ! "${state[tgt_changed]}"; } ||
-                { pkg_status="*" && break; }
+                { pkg_status="*" && C="$Y" && break; }
         done
+        [[ ! "${changed_vars[*]}" =~ [^n[:space:]]+ ]] || { C="$Y" && changes['vars']=1; }
         [[ "${#del_files[@]}" -eq 0 || $pkg_status != "✔" ]] || pkg_status="✗"
-        echo -e "\033[1m[${bootstrap_sh_status}${pkg_status}] $df_name\033[0m"
+        echo -ne "\033[1m${C}[${bootstrap_sh_status}${pkg_status}]${N} "
+        echo -e "$df_name ${C}${changes[*]:+(}${!changes[*]}${changes[*]:+)}${N}\033[0m"
 
         # Show file status
         local entry=''
         [[ -z "$bootstrap_file" ]] || {
             # List details: deps, tags, etc
-            ! "${list_options[meta]}" || bdm.__list_meta "$df_dir"
+            ! "${list_options[meta]}" || bdm.__list_meta "$df_dir" changed_vars
             ! "${list_options[tree]}" || bdm.__list_deps "$df_name"
             ! "${list_options[files]}" || {
                 for entry in "${new_files[@]}"; do echo "$entry"; done
@@ -403,7 +478,7 @@ bdm.list() {
         local bootstrap_sh_status="!!" df_dir='' bootstrap_file=''
         local -a install_cmds=()
         utils.find_bootstrap_sh "$df_name" bootstrap_file || continue
-        echo -e "\033[1m[$bootstrap_sh_status] $df_name\033[0m"
+        echo -e "\033[1m[$bootstrap_sh_status] $df_name${N}"
 
         df_dir="$(dirname "$bootstrap_file")"
 
