@@ -171,7 +171,7 @@ bdm.__check_common_files() {
     local df_name="$1"
     local -n __similar_recs_ref="$2" __similar_cmds_ref="$3"
     local -n __res_ref="$4"
-    local -r G=$'\033[92m' Y=$'\033[93m' N=$'\033[0m'
+    local -r G=$'\033[92m' Y=$'\033[93m' N=$'\033[0m' D=$'\033[90m'
     __res_ref=()
 
     local -a install_cmds=()
@@ -205,7 +205,30 @@ bdm.__check_common_files() {
                 { [[ "${record[type]}" != link ]] ||
                     transaction.link_correctly_installed "$src" "$tgt"; }
         } || { status="${status:0:1}*" && C="$Y" && state[tgt_changed]=true; }
+
+        # Check metadatas (permission, owner, group, etc)
+        local uid='' gid='' perm='' cperm=''
+        [[ ! -e "$tgt" ]] || {
+            transaction.check_ownership "$tgt" \
+                "$(id -u "${cmd[uid]}")" "$(id -u "${cmd[gid]}")" ||
+                { uid=$(stat -c %u "$tgt") && gid=$(stat -c %g "$tgt") && C="$Y"; }
+            [[ ! -f "$tgt" ]] || cperm="${cmd[perm]:-${CONF__bdm__file_copy_default_perm:-644}}"
+            [[ ! -d "$tgt" ]] || cperm="${cmd[perm]:-${CONF__bdm__dir_copy_default_perm:-755}}"
+            transaction.check_permission "$tgt" "$cperm" ||
+                { perm=$(stat -c %a "$tgt") && C="$Y"; }
+        }
         state[state]="  ${C}[$status]${N} ${cmd[cmd]}: $src${src:+ --> }$tgt"
+        [[ -z "$uid" && -z "$gid" && -z "$perm" ]] || {
+            state[state]+=$'\n'"    "
+            state[state]+="${Y}ATTR:${N}"
+            state[state]+="${uid:+" ${D}uid=${N}$uid"}"
+            state[state]+="${gid:+" ${D}gid=${N}$gid"}"
+            state[state]+="${perm:+" ${D}perm=${N}$perm"}"
+            state[state]+=", should be:"
+            state[state]+="${uid:+" ${D}uid=${N}$(id -u "${cmd[uid]}")"}"
+            state[state]+="${gid:+" ${D}gid=${N}$(id -g "${cmd[gid]}")"}"
+            state[state]+="${perm:+" ${D}perm=${N}$cperm"}"
+        }
 
         local state_cmd=''
         state_cmd="$(typeset -p state)"

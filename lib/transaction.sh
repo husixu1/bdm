@@ -356,24 +356,42 @@ transaction.copy_correctly_installed() {
     }
 }
 
+# $1: target to check ownership
+# $2: uid (must be numeric)
+# $3: gid (must be numeric)
+transaction.check_ownership() {
+    [[ -e "$1" ]] || return 1
+    [[ ! -L "$1" ]] || return 0
+    [[ $(stat -c %u:%g "$1") == "$2:$3" ]]
+}
+
 # $1: target to set ownership
-# $2: uid
-# $3: gid
+# $2: uid (must be numeric)
+# $3: gid (must be numeric)
 transaction.set_ownership() {
-    [[ $(stat -c %u:%g "$1") == "$2:$3" ]] || {
-        local cmd='chown'
-        [[ $(stat -c %u "$1") == "$(id -u)" ]] || cmd='sudo chown'
-        $cmd "$2:$3" -- "$1" || {
+    transaction.check_ownership "$1" "$2" "$3" || {
+        [[ -e "$1" ]] || return 1
+        # chown can only be run by sudo regardless of the ownership
+        sudo chown "$2:$3" -- "$1" || {
             transaction.__error_set_owner "$tgt" "$2:$3"
             return 1
         }
     }
 }
 
+# $1: target to check permission
+# $2: permission
+transaction.check_permission() {
+    [[ -e "$1" ]] || return 1
+    [[ ! -L "$1" ]] || return 0
+    [[ $(stat -c %a "$1") == "$2" ]]
+}
+
 # $1: target to set permission
 # $2: permission
 transaction.set_permission() {
-    [[ $(stat -c %a "$1") == "$2" ]] || {
+    transaction.check_permission "$1" "$2" || {
+        [[ -e "$1" ]] || return 1
         local cmd='chmod'
         [[ $(stat -c %u "$1") == "$(id -u)" ]] || cmd='sudo chmod'
         $cmd "$2" -- "$1" || {
@@ -793,13 +811,14 @@ transaction.__prelude.install_copy() {
             # No need to add new one since src cache == tgt cache
             transaction.check_cache "$txn_name" "$tgt" "$old_tgt_cache" "$filter" || delete+='.tgt.'
 
-            # Update tgt permission
-            transaction.set_permission "$tgt" "$perm"
+            # Update tgt ownership and permission
+            transaction.set_ownership "$tgt" "$uid" "$gid" || return 1
+            transaction.set_permission "$tgt" "$perm" || return 1
 
             # Update new record
             local -A new_record=(
                 [id]='' [type]="$src_type" [source]="$src" [target]="$tgt"
-                [uid]="${record[uid]}" [gid]="${record[gid]}"
+                [uid]="$uid" [gid]="$gid"
                 [src_cache]="$uuid" [tgt_cache]="$uuid"
                 [permission]="$perm" [filter]="$filter"
             )
@@ -956,12 +975,13 @@ transaction.__prelude.install_template() {
             }
 
             # Update tgt permission
-            transaction.set_permission "$tgt" "$perm"
+            transaction.set_ownership "$tgt" "$uid" "$gid" || return 1
+            transaction.set_permission "$tgt" "$perm" || return 1
 
             # Update new record
             local -A record=(
                 [id]="" [type]="template" [source]="$src" [target]="$tgt"
-                [uid]="${record[uid]}" [gid]="${record[gid]}"
+                [uid]="$uid" [gid]="$gid"
                 [src_cache]="$src_uuid" [tgt_cache]="$tgt_uuid"
                 [permission]="$perm" [filter]="$filter"
                 [fingerprint]="$fingerprint"
