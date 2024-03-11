@@ -178,7 +178,7 @@ EOF
 test_dotfile_hash() {
     local hash=''
     cache.dotfile_hash "$BDM_DOTFILE_ROOT/test/test1" hash
-    assert_equals "$(utils.hash_file "$BDM_DOTFILE_ROOT/test/test1/bootstrap.sh")" "$hash"
+    assert_equals "$(utils.hash_file "$BDM_DOTFILE_ROOT/test/test1/bootstrap.sh")$(utils.hash_file /dev/null)" "$hash"
 } 1>&"$_OUT"
 
 test_dotfile_tags() {

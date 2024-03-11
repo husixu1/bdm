@@ -12,7 +12,8 @@ bootstrap.generate_vars() {
     local c_name="${df_name//[^a-zA-Z0-9_]/_}" # Canonical df_name
     local vars_file="$BDM_RUNTIME_DIR/vars/$df_name"
     [[ ! -f $vars_file ]] || return 0
-    mkdir -p "$(dirname "$vars_file")" || exit 1
+    mkdir -p "$(dirname "$vars_file")" || return 1
+    : >"$vars_file" || return 1
     (
         # shellcheck source=/dev/null
         source "$BDM_RC_RESULT" || exit

@@ -1900,6 +1900,7 @@ test_set_perm_error() {
 
 test_set_owner_error() {
     fake chown false
+    fake sudo false
 
     local stderr=''
     exec 3<> <(:)

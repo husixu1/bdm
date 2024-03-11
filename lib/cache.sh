@@ -360,7 +360,9 @@ cache.__load_df() {
     local bootstrap_path="$df_dir/bootstrap.sh"
     df_name="$(basename "$df_dir")"
     new_ctime="$(utils.get_ctime_ms "$bootstrap_path")"
+    bootstrap.generate_vars "$df_name" || return 1
     new_hash="$(utils.hash_file "$bootstrap_path")"
+    new_hash+="$(utils.hash_file "$BDM_RUNTIME_DIR/vars/$df_name")"
 
     local bootstrap_changed=true
     [[ $new_ctime != "${c_df_ctime["$df_name"]}" ]] ||
@@ -368,7 +370,7 @@ cache.__load_df() {
         bootstrap_changed=false
 
     # Dotfile is unchanged if neither bdmrc result and bootstrap is changed.
-    $c_bdmrc_changed || $bootstrap_changed || return 0
+    $bootstrap_changed || return 0
 
     # Overwrite existing values
     cache.__remove_df "$df_name"
@@ -428,7 +430,6 @@ cache.__load_df() {
             [[ "${install[cmd]}" == T ]] || return 0
             local -a tpl_vars=()
             pushd "$df_dir" &>/dev/null || exit
-            bootstrap.generate_vars "$df_name" || exit
             local output=''
             output="$( # shellcheck source=/dev/null
                 source "$BDM_RUNTIME_DIR/vars/$df_name" &>/dev/null
