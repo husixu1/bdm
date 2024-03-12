@@ -5,6 +5,13 @@
 source prelude.sh
 
 setup_suite() {
+    :
+}
+teardown_suite() {
+    :
+}
+
+setup() {
     __test.update_bdmrc <<'EOF'
     CONF__test__var1=abc
     CONF__test__var2='$(cat)'
@@ -13,8 +20,29 @@ setup_suite() {
 EOF
 }
 
-teardown_suite() {
+teardown() {
     __test.update_bdmrc <<<""
+}
+
+# shellcheck disable=SC2016 disable=SC2154
+test_generate_vars() {
+    __test.update_bdmrc <<'EOF'
+    CONF__aa_bb_cc__var1=abc
+    CONF__aa_bb_cc__var2=123
+    CONF__aa_bb_cc__var3='$(cat)'
+EOF
+    local vars_file="$BDM_RUNTIME_DIR/vars/aa-bb.cc"
+    bootstrap.generate_vars "aa-bb.cc"
+
+    assert_equals 0 $?
+    assert "[[ -f '$vars_file' ]]"
+
+    ( # shellcheck source=/dev/null
+        source "$vars_file"
+        assert_equals 'abc' "$var1"
+        assert_equals '123' "$var2"
+        assert_equals '$(cat)' "$var3"
+    )
 }
 
 test_collect_command_vars() {

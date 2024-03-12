@@ -61,6 +61,7 @@ bdm.__find_changed_vars() {
     for var in "${change_list[@]}"; do __res_ref["${var:2}"]="${var:0:1}"; done
 
     local -n CONF__bdm__changes="$4"
+    local c_name="${df_name//[^a-zA-Z0-9_]/_}" # Canonical df_name
     [[ ! -f "$vars_cache" ]] || mapfile -t change_list < <(#
         # Native variables (such as $HOME, $LOCAL_CONFIG_DIR)
         for CONF__bdm__var in "${CONF__bdm__vars[@]}"; do
@@ -71,7 +72,7 @@ bdm.__find_changed_vars() {
         source "$BDM_RC_RESULT" || exit
         source "$vars_cache" || exit
         for CONF__bdm__var in "${CONF__bdm__vars[@]}"; do
-            declare CONF__bdm__curvar="CONF__${df_name}__${CONF__bdm__var}"
+            declare CONF__bdm__curvar="CONF__${c_name}__${CONF__bdm__var}"
             # Required but not specified (in bdmrc) variables
             [[ -v "CONF__bdm__changes[$CONF__bdm__var]" ||
                 -v "$CONF__bdm__curvar" ]] || {

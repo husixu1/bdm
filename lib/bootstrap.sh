@@ -9,16 +9,17 @@
 # thus repeated invokation is equivalent to the first invokation.
 bootstrap.generate_vars() {
     local df_name="$1"
-    local vars_file="$BDM_RUNTIME_DIR/vars/$1"
+    local c_name="${df_name//[^a-zA-Z0-9_]/_}" # Canonical df_name
+    local vars_file="$BDM_RUNTIME_DIR/vars/$df_name"
     [[ ! -f $vars_file ]] || return 0
     mkdir -p "$(dirname "$vars_file")" || exit 1
     (
         # shellcheck source=/dev/null
         source "$BDM_RC_RESULT" || exit
         for var in "${!CONF__@}"; do
-            [[ ! $var =~ ^CONF__${df_name}__ ]] || {
+            [[ ! $var =~ ^CONF__${c_name}__ ]] || {
                 cmd="$(declare -p "$var")"
-                echo "${var#"CONF__${df_name}__"}=${cmd#*"$var"=}" >>"$vars_file"
+                echo "${var#"CONF__${c_name}__"}=${cmd#*"$var"=}" >>"$vars_file"
             }
         done
     ) || {
@@ -42,7 +43,7 @@ bootstrap.__render_cmd() {
 
     # Generate required variables and render each argument
     bootstrap.generate_vars "$df_name" || return 1
-    cmd="$( # Call bpt
+    cmd="$( # shellcheck source=/dev/null
         source "$BDM_RUNTIME_DIR/vars/$df_name" &>/dev/null
         bpt.main generate-eval < <(printf %s "$cmd")
     )" || {
@@ -65,7 +66,7 @@ bootstrap.collect_cmd_vars() {
     __res_ref=()
     bootstrap.generate_vars "$df_name" || return 1
     local output=''
-    output="$( # Call bpt
+    output="$( # shellcheck source=/dev/null
         source "$BDM_RUNTIME_DIR/vars/$df_name" &>/dev/null
         bpt.main collect-vars < <(printf %s "$cmd")
         __ret=$? && echo / && exit "$__ret"
