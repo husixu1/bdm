@@ -255,22 +255,16 @@ transaction.__warn_filter_applied_on_dir() { log.warning "Filter ($1) cannot be 
 # $3: (optional) filter
 transaction.__filter_compare() {
     local filter="${3:-cat}" hash_1='' hash_2=''
-    local loader="cat"
-    [[ -r "$1" ]] || loader="sudo cat"
-    hash_1="$(utils.hash_file <(
-        output="$(eval "$filter" < <($loader "$1"))" || {
-            log.error "Filter '$filter' on '$1' failed, using 'cat' instead"
-            $loader "$1" && exit
-        } && printf '%s' "$output"
-    ))"
-    local loader="cat"
-    [[ -r "$2" ]] || loader="sudo cat"
-    hash_2="$(utils.hash_file <(
-        output="$(eval "$filter" < <($loader "$2"))" || {
-            log.error "Filter '$filter' on '$2' failed, using 'cat' instead"
-            $loader "$2" && exit
-        } && printf '%s' "$output"
-    ))"
+    local loader="cat" && [[ -r "$1" ]] || loader="sudo cat"
+    hash_1="$(set -o pipefail && $loader "$1" | eval "$filter" | utils.hash_file -)" || {
+        log.error "Filter '$filter' on '$1' failed, using 'cat' instead"
+        hash_1="$(set -o pipefail && $loader "$1" | utils.hash_file -)"
+    }
+    local loader="cat" && [[ -r "$2" ]] || loader="sudo cat"
+    hash_2="$(set -o pipefail && $loader "$2" | eval "$filter" | utils.hash_file -)" || {
+        log.error "Filter '$filter' on '$2' failed, using 'cat' instead"
+        hash_2="$(set -o pipefail && $loader "$2" | utils.hash_file -)"
+    }
     [[ "$hash_1" == "$hash_2" ]]
 }
 
