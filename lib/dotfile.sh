@@ -68,15 +68,17 @@ dotfile.__install() (
 # shellcheck disable=SC2031
 dotfile.__uninstall() (
     export LOG_INDENT=4
-
-    local pkg_root="$1"
-    local pkg_name=''
+    local pkg_root="$1" pkg_name=''
     pkg_name="$(basename "$pkg_root")"
 
     # Package_root might be missing, but that shouldn't affect unintsall
     transaction.start "$pkg_name"
-    transaction.commit "$pkg_root"
-    transaction.purge_leftovers "$pkg_name"
+    if transaction.uninstall "$pkg_name"; then
+        transaction.commit "$pkg_name"
+        transaction.purge_leftovers "$pkg_name"
+    else
+        transaction.rollback "$pkg_name"
+    fi
 
     unset LOG_INDENT
 )

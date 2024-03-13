@@ -967,6 +967,74 @@ test_install_resilience_to_db_removal() {
     assert_equals 4 "$(ls "$BDM_PERSIST_DIR/pkg" | wc -l)"
 } 1>&"$_OUT" 2>&1
 
+test_uninstall() {
+    transaction.start pkg
+    transaction.install_link pkg file1 "$tgt_dir/link1" "$(id -u)" "$(id -g)"
+    transaction.install_copy pkg file2 "$tgt_dir/file2" "$(id -u)" "$(id -g)" 755
+    transaction.install_copy pkg dir1 "$tgt_dir/dir1" "$(id -u)" "$(id -g)" 755
+    transaction.install_template pkg tpl1 "$tgt_dir/rendered1" "$(id -u)" "$(id -g)" 755
+    transaction.commit pkg
+    assert_equals 0 $?
+
+    # Targets installed
+    assert "[[ '$tgt_dir/link1' -ef file1 ]]"
+    assert_no_diff file2 "$tgt_dir/file2"
+    assert "[[ -d '$tgt_dir/dir1' ]]"
+    assert "[[ -f '$tgt_dir/rendered1' ]]"
+
+    # Uninstall everything
+    transaction.start pkg
+    transaction.uninstall pkg
+    assert_equals 0 $?
+
+    # Targets removed
+    assert_fail "[[ -e '$tgt_dir/link1' ]]"
+    assert_fail "[[ -e '$tgt_dir/file2' ]]"
+    assert_fail "[[ -e '$tgt_dir/dir1' ]]"
+    assert_fail "[[ -e '$tgt_dir/rendered1' ]]"
+
+    # Commit uninstallation
+    transaction.commit pkg
+    assert_equals 0 $?
+
+    # Persist files and db removed
+    assert_fail "[[ -f $BDM_DB_DIR/pkg.db ]]"
+    assert_fail "[[ -d $BDM_PERSIST_DIR/pkg ]]"
+}
+
+test_uninstall_rollback() {
+    transaction.start pkg
+    transaction.install_link pkg file1 "$tgt_dir/link1" "$(id -u)" "$(id -g)"
+    transaction.install_copy pkg file2 "$tgt_dir/file2" "$(id -u)" "$(id -g)" 755
+    transaction.install_copy pkg dir1 "$tgt_dir/dir1" "$(id -u)" "$(id -g)" 755
+    transaction.install_template pkg tpl1 "$tgt_dir/rendered1" "$(id -u)" "$(id -g)" 755
+    transaction.commit pkg
+    assert_equals 0 $?
+
+    # Targets installed
+    assert "[[ '$tgt_dir/link1' -ef file1 ]]"
+    assert_no_diff file2 "$tgt_dir/file2"
+    assert "[[ -d '$tgt_dir/dir1' ]]"
+    assert "[[ -f '$tgt_dir/rendered1' ]]"
+
+    echo "some spice" >>"$tgt_dir/rendered1"
+
+    # Uninstall everything
+    transaction.start pkg
+    transaction.uninstall pkg
+    assert_not_equals 0 $?
+
+    # Rollback uninstallation
+    transaction.rollback pkg
+    assert_equals 0 $?
+
+    # Targets remains installed
+    assert "[[ '$tgt_dir/link1' -ef file1 ]]"
+    assert_no_diff file2 "$tgt_dir/file2"
+    assert "[[ -d '$tgt_dir/dir1' ]]"
+    assert "[[ -f '$tgt_dir/rendered1' ]]"
+}
+
 test_purge() {
     transaction.start pkg
     transaction.install_link pkg file1 "$tgt_dir/link1" "$(id -u)" "$(id -g)"

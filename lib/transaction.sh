@@ -85,10 +85,10 @@ transaction.__prelude.start() {
     mkdir -p "$BDM_RUNTIME_DIR/vars"
     bootstrap.generate_vars "$txn_name" || return 1
 
-    # Log metadata
+    # Record metadata
     # shellcheck disable=SC2034
     local -A meta_record=(
-        [id]='meta' [hash]="$(utils.hash_file "bootstrap.sh")"
+        [id]='meta' [hash]="$(utils.hash_file "bootstrap.sh" 2>/dev/null)"
         [bdmver]="$BDM_VERSION" [time]="$(date +%s)"
         [bootstrap_cache]="$bootstrap_uuid" [vars_file_cache]="$vars_file_uuid"
     )
@@ -495,7 +495,7 @@ transaction.__check_management_status() {
 
     # Check if old target is modified externally
     [[ (-L "$tgt" && "$old_type" == link &&
-        "$old_src" == "$(realpath -m --relative-base=. "$(realpath -m "$tgt")")") ]] ||
+        "$(realpath -m "$tgt" == "$BDM_DOTFILE_ROOT/"*"/$txn_name/$old_src")") ]] ||
         { [[ (-f "$tgt" && ("$old_type" == file || "$old_type" == template)) ||
             (-d "$tgt" && "$old_type" == dir) ]] &&
             transaction.check_cache "$txn_name" "$tgt" "$old_tgt_cache" "$filter"; } || {
@@ -1155,6 +1155,28 @@ transaction.__prelude.install_template() {
     )
     transaction.db_add_record "$new_db" record
     log.info "Tmpl $src --> $tgt ... OK"
+}
+
+# $1: dotfile directory
+transaction.__prelude.uninstall() {
+    local -a record_defs=()
+    transaction.db_non_meta_records "$old_db" record_defs
+    [[ "${#record_defs[@]}" -gt 0 ]] || return 0
+
+    local record_def=''
+    for record_def in "${record_defs[@]}"; do
+        local -A record="$record_def"
+        local src="${record[source]}" tgt="${record[target]}"
+        local src_cache="${record[src_cache]}" tgt_cache="${record[tgt_cache]}"
+        local type="${record[type]}" filter="${record[filter]}"
+
+        # Trash target
+        transaction.remove_managed_tgt_file "$txn_name" \
+            "$tgt" "$type" "$src" "$tgt_cache" "$filter" || return 1
+
+        # Mark old record to be removed later
+        transaction.db_mark_record "$old_db" "${record[id]}" '.rec..src..tgt.'
+    done
 }
 
 # Remove target and related cache immediately
