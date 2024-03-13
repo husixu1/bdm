@@ -1082,6 +1082,30 @@ test_purge() {
     assert_equals 3 "$(ls "$BDM_PERSIST_DIR/pkg" | wc -l)"
 } 1>&"$_OUT"
 
+test_purge_preserve_new_files() {
+    # Install directory
+    transaction.start pkg
+    transaction.install_link pkg dir1 "$tgt_dir/dir1" "$(id -u)" "$(id -g)"
+    transaction.commit pkg
+    assert_equals 0 $?
+
+    assert "[[ -d '$tgt_dir/dir1' ]]"
+    assert "[[ '$tgt_dir/dir1' -ef dir1 ]]"
+    assert_fail "[[ -f '$tgt_dir/dir1/file1' ]]"
+
+    # Install file inside the directory, and remove the directory itself
+    transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/dir1/file1" "$(id -u)" "$(id -g)" 755
+    transaction.commit pkg
+    assert_equals 0 $?
+
+    transaction.purge_leftovers pkg
+    assert_equals 0 $?
+
+    assert "[[ -f '$tgt_dir/dir1/file1' ]]"
+    assert_no_diff file1 "$tgt_dir/dir1/file1"
+}
+
 # If file is removed by user, subsequent removal by bdm should still work
 test_purge_resilience_to_foreign_remove() {
     transaction.start pkg

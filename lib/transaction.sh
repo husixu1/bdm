@@ -1179,41 +1179,6 @@ transaction.__prelude.uninstall() {
     done
 }
 
-# Remove target and related cache immediately
-# $1: target location
-# $2: (optional) filter
-transaction.__remove_old_target() {
-    local tgt filter="$2"
-    tgt="$(realpath -ms "$1")"
-
-    # shellcheck disable=SC2317
-    filter_tgt() {
-        local -n rec="$1"
-        [[ ${rec[target]} == "$tgt" ]]
-    }
-    local -a old_defs=()
-    transaction.db_filter_records "$old_db" filter_tgt old_defs
-
-    [[ "${#old_defs[@]}" -gt 0 ]] || {
-        # Remove target anyway (if old records not found)
-        transaction.__warn_not_recorded "$tgt"
-        transaction.remove_tgt_file "$tgt"
-    }
-
-    # Remove target if old records found
-    [[ "${#old_defs[@]}" -eq 1 ]] ||
-        transaction.__internal_error_dup_record "$tgt"
-
-    local -A record="${old_defs[*]}"
-    log.info "Removing $tgt ..."
-    transaction.remove_managed_tgt_file "$txn_name" \
-        "${record[target]}" "${record[type]}" \
-        "${record[source]}" "${record[tgt_cache]}" "$filter"
-    db.remove_record "$old_db" "${record[id]}"
-    transaction.remove_cache "$txn_name" "${record[src_cache]}"
-    transaction.remove_cache "$txn_name" "${record[tgt_cache]}"
-}
-
 # Remove all records left in old_db and also remove associated targets.
 # $1: dotfile directory
 transaction.__prelude.purge_leftovers() {
@@ -1226,7 +1191,35 @@ transaction.__prelude.purge_leftovers() {
         local -A record="$record_def"
         # We use old filter on old target file here, since new filter is not
         # available in this context
-        transaction.__remove_old_target "${record[target]}" "${record[filter]}"
+        # transaction.__remove_old_target "${record[target]}" "${record[filter]}"
+
+        local tgt filter="${record[filter]}"
+        tgt="$(realpath -ms "${record[target]}")"
+
+        # If old record is a (link to) dir and matchs any prefix in new_db,
+        # we should not remove it, since newlly installed files can reside in
+        # subdirectories of old dirs (to remove).
+        # TODO: test this scenario
+        [[ ! -d "$tgt" ]] || {
+            # shellcheck disable=SC2317
+            transaction.__filter_tgt() {
+                local -n rec="$1"
+                [[ ${rec[target]} == "$tgt"* ]]
+            }
+            local -a new_defs=()
+            transaction.db_filter_records "$new_db" transaction.__filter_tgt new_defs
+            unset -f transaction.__filter_tgt
+            [[ "${#new_defs[@]}" -eq 0 ]] || continue
+        }
+
+        local -A record="${old_defs[*]}"
+        log.info "Removing $tgt ..."
+        transaction.remove_managed_tgt_file "$txn_name" \
+            "${record[target]}" "${record[type]}" \
+            "${record[source]}" "${record[tgt_cache]}" "$filter"
+        db.remove_record "$old_db" "${record[id]}"
+        transaction.remove_cache "$txn_name" "${record[src_cache]}"
+        transaction.remove_cache "$txn_name" "${record[tgt_cache]}"
     done
     db.purge "$old_db"
 }
