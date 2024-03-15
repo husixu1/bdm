@@ -11,7 +11,7 @@ declare __DEFINED_DB_SH=1
 db.load() {
     local -n __db_ref="$2"
     [[ "${__db_ref@a}" == A ]] || {
-        log.error "Internal Error: db name '$2' is not a dict"
+        log.err "Internal Error: db name '$2' is not a dict"
         utils.get_stack
         return 1
     }
@@ -25,7 +25,7 @@ db.load() {
 db.save() {
     local -n __db_ref="$2"
     [[ "${__db_ref@a}" == A ]] || {
-        log.error "Internal Error: db name '$2' is not a dict"
+        log.err "Internal Error: db name '$2' is not a dict"
         utils.get_stack
         return 1
     }

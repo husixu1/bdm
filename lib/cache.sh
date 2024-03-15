@@ -436,7 +436,7 @@ cache.__load_df() {
                 bpt.main collect-vars <"$df_dir/${install[src]}"
                 __ret=$? && echo / && exit "$__ret"
             )" || {
-                log.error "Error collecting vars from '$df_dir/${install[src]}'"
+                log.err "Error collecting vars from '$df_dir/${install[src]}'"
                 exit 1
             }
             mapfile -t tpl_vars < <(printf %s "${output%/}")

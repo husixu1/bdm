@@ -42,7 +42,7 @@ deps.dependency_loop_detection() {
                 loop+="$(printf '%b' "${depend}\033[0m -> ")"
             done
             loop+="$(printf '%b' "\033[1m\033[31m${cur_dotfile}\033[0m")"
-            log.error "Dependency loop detected: $loop"
+            log.err "Dependency loop detected: $loop"
             unset loop
             return 1
         }
@@ -52,7 +52,7 @@ deps.dependency_loop_detection() {
             local chain
             chain=$(printf "%s -> " "${deps_stack[@]}")
             chain+="$cur_dotfile"
-            log.error "Dependency chain: $chain," \
+            log.err "Dependency chain: $chain," \
                 "but 'bootstrap.sh' script for '$cur_dotfile' does not exist."
             return 1
         }
@@ -151,7 +151,7 @@ deps.check_depends() {
             { utils.find_bootstrap_sh "$1" bootstrap_path &&
                 source "$bootstrap_path" >/dev/null; } || exit
             typeset -fp "${dep[check]}" >/dev/null 2>&1 || {
-                log.error "Function '${dep[check]}' not defined."
+                log.err "Function '${dep[check]}' not defined."
                 exit 1
             }
             ${dep[check]} || exit
@@ -165,8 +165,8 @@ deps.check_depends() {
     done
 
     [[ ${#__m_deps_ref[@]} -eq 0 ]] || {
-        log.warning "$dotfile: Dependency missing:"
-        for dep_def in "${__m_deps_ref[@]}"; do log.warning "  $dep_def"; done
+        log.wrn "$dotfile: Dependency missing:"
+        for dep_def in "${__m_deps_ref[@]}"; do log.wrn "  $dep_def"; done
     }
 
     local able_to_meet_dependency=true
@@ -174,7 +174,7 @@ deps.check_depends() {
         # Check whether this dependency can be met
         local -A dep="$dep_def"
         [[ ${dep[method]} ]] || {
-            log.error "$dotfile: Dependency '$dep_def': installation method not specified."
+            log.err "$dotfile: Dependency '$dep_def': installation method not specified."
             able_to_meet_dependency=false
         }
     done
@@ -211,12 +211,12 @@ deps.install_depends() {
                     source "$bootstrap_path" >/dev/null 2>&1; } || exit
             # Check function existence
             typeset -fp "${install_cmd[0]}" >/dev/null 2>&1 ||
-                { log.error "$dotfile: Function '${install_cmd[0]}' not defined" &&
+                { log.err "$dotfile: Function '${install_cmd[0]}' not defined" &&
                     exit 1; }
             # Execute function to install dependency
             "${install_cmd[@]}" || exit
         ) || {
-            log.error "$dotfile: Failed to process dependency $dep_def. Aborting ..."
+            log.err "$dotfile: Failed to process dependency $dep_def. Aborting ..."
             return 1
         }
     done

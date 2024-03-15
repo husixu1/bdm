@@ -24,7 +24,7 @@ bootstrap.generate_vars() {
             }
         done
     ) || {
-        log.error "Internal Error: Failed to parse vars file '$1'."
+        log.err "$df_name: Internal Error: Failed to parse vars file '$1'."
         return 1
     }
 }
@@ -48,7 +48,7 @@ bootstrap.__render_cmd() {
         source "$BDM_RUNTIME_DIR/vars/$df_name" &>/dev/null
         bpt.main generate-eval < <(printf %s "$cmd")
     )" || {
-        log.error "Error parsing command '$cmd' in '$df_name/bootstrap.sh'"
+        log.err "$df_name: Error parsing command '$cmd' in '$df_name/bootstrap.sh'"
         return 1
     }
 
@@ -72,7 +72,7 @@ bootstrap.collect_cmd_vars() {
         bpt.main collect-vars < <(printf %s "$cmd")
         __ret=$? && echo / && exit "$__ret"
     )" || {
-        log.error "Error collecting vars from '$cmd' in '$df_name/bootstrap.sh'"
+        log.err "$df_name: Error collecting vars from '$cmd' in '$df_name/bootstrap.sh'"
         return 1
     }
     mapfile -t __res_ref < <(printf %s "${output%/}")
@@ -92,7 +92,7 @@ bootstrap.parse_install() {
     local cmd="${cmd_args[0]}" src='' tgt=''
     local uid='' gid='' perm='' bak='' cond='' filter=''
     [[ $cmd =~ ^(L|C|T)$ ]] || {
-        log.error "$df_name: Unknown command '$cmd' in '$full_cmd' in dotfile.install()"
+        log.err "$df_name: Unknown command '$cmd' in '$full_cmd' in dotfile.install()"
         return 1
     }
 
@@ -109,26 +109,26 @@ bootstrap.parse_install() {
         *)
             [[ "$src" ]] || { src="$arg" && continue; }
             [[ "$tgt" ]] || { tgt="$arg" && continue; }
-            log.error "In: \`$full_cmd\`:"
-            log.error "Unrecognized argument: '$arg'."
+            log.err "$df_name: In: \`$full_cmd\`:"
+            log.err "$df_name: Unrecognized argument: '$arg'."
             return 1
             ;;
         esac
     done
 
     [[ -n "$src" ]] || {
-        log.error "In: \`$full_cmd\`:"
-        log.error "Source not specified."
+        log.err "$df_name: In: \`$full_cmd\`:"
+        log.err "$df_name: Source not specified."
         return 1
     }
     [[ -n "$tgt" ]] || {
-        log.error "In: \`$full_cmd\`:"
-        log.error "Target not specified."
+        log.err "$df_name: In: \`$full_cmd\`:"
+        log.err "$df_name: Target not specified."
         return 1
     }
     [[ "$cmd" != L || -z "$perm" ]] || {
-        log.error "In: \`$full_cmd\`:"
-        log.error "Link doesn't accept permission."
+        log.err "$df_name: In: \`$full_cmd\`:"
+        log.err "$df_name: Link doesn't accept permission."
         return 1
     }
 
@@ -156,7 +156,7 @@ bootstrap.parse_tag() {
     bootstrap.__render_cmd "$df_name" "$full_cmd" cmd_args || return 1
     local cmd="${cmd_args[0]}"
     [[ $cmd == T ]] || {
-        log.error "$df_name: Unknown command '$cmd' in '$full_cmd' in dotfile.tags()"
+        log.err "$df_name: Unknown command '$cmd' in '$full_cmd' in dotfile.tags()"
         return 1
     }
 
@@ -176,7 +176,7 @@ bootstrap.parse_dep() {
     bootstrap.__render_cmd "$df_name" "$full_cmd" cmd_args || return 1
     local cmd="${cmd_args[0]}" check='' method='' install='' cond=''
     [[ $cmd =~ ^(D|E|F|N|V)$ ]] || {
-        log.error "$df_name: Unknown command '$cmd' in '$full_cmd' in dotfile.deps()"
+        log.err "$df_name: Unknown command '$cmd' in '$full_cmd' in dotfile.deps()"
         return 1
     }
 
@@ -188,8 +188,8 @@ bootstrap.parse_dep() {
         'cond='*) cond="${arg#cond=}" && cond="${cond:-false}" ;;
         *)
             [[ -z "$check" ]] || {
-                log.error "In: \`$full_cmd\`:"
-                log.error "Unrecognized argument: '$arg'."
+                log.err "$df_name: In: \`$full_cmd\`:"
+                log.err "$df_name: Unrecognized argument: '$arg'."
                 return 1
             }
             check="$arg"
@@ -198,8 +198,8 @@ bootstrap.parse_dep() {
     done
 
     [[ $check ]] || {
-        log.error "In: \`$full_cmd\`:"
-        log.error "Arg 'check' cannot be empty."
+        log.err "In: \`$full_cmd\`:"
+        log.err "$df_name: Arg 'check' cannot be empty."
         return 1
     }
     [[ $cmd != D ]] || {
@@ -210,7 +210,7 @@ bootstrap.parse_dep() {
         method="${method:-sys}"
         install=${install:-"$check"}
         [[ "$method" =~ ^(sys|aur|user|func)$ ]] || {
-            log.error "Unrecognized method '$method' in ${cmd_args[*]}."
+            log.err "$df_name: Unrecognized method '$method' in ${cmd_args[*]}."
             return 1
         }
     }

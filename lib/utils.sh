@@ -29,7 +29,7 @@ utils.split_args() {
         str+="$c"
     done
     [[ -z $str ]] || __res_ref+=("$str")
-    [[ -z $q ]] || { log.error "Error parsing '$str'." && return 1; }
+    [[ -z $q ]] || { log.err "Error parsing '$str'." && return 1; }
 }
 
 utils.get_ctime_ms() {
@@ -138,7 +138,7 @@ utils.find_bootstrap_sh() {
     local __bs_dir=''
     local -n __res_path="$2"
     utils.find_dotfile_dir "$1" __bs_dir || {
-        log.error "Cannot find bootstrap.sh for $1"
+        log.err "Cannot find bootstrap.sh for $1"
         return 1
     }
     __res_path="$__bs_dir/bootstrap.sh"
@@ -149,7 +149,7 @@ utils.find_bootstrap_sh() {
 # ${@:2} signals to trap
 utils.trap_add() {
     trap_add_cmd=$1
-    shift || log.error "${FUNCNAME[0]} usage error"
+    shift || log.err "${FUNCNAME[0]} usage error"
     for trap_add_name in "$@"; do
         trap -- "$( # shellcheck disable=SC2317
             # get existing trap command from output
@@ -158,7 +158,7 @@ utils.trap_add() {
             eval "extract_trap_cmd $(trap -p "${trap_add_name}")"
             # print the new trap command
             printf '%s\n' "${trap_add_cmd}"
-        )" "${trap_add_name}" || log.error "cannot add to trap ${trap_add_name}"
+        )" "${trap_add_name}" || log.err "cannot add to trap ${trap_add_name}"
     done
 }
 
@@ -206,14 +206,6 @@ log.__print() {
 
 # env $INDENT: indent width
 # $@: message, printed one per line
-log.error() {
-    log.__print "[1m[91mERR:[0m" "$@" >&2
-}
-
-log.warning() {
-    log.__print "[1m[93mWRN:[0m" "$@" >&2
-}
-
-log.info() {
-    log.__print "[1m[92mINF:[0m" "$@" >&1
-}
+log.err() { log.__print "[1m[91mERR:[0m" "$@" >&2; }
+log.wrn() { log.__print "[1m[93mWRN:[0m" "$@" >&2; }
+log.inf() { log.__print "[1m[92mINF:[0m" "$@" >&1; }

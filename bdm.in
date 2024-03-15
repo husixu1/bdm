@@ -112,7 +112,7 @@ bdm.__add_runtime_cleanup_hook() {
 bdm.__init_directories() {
     BDM_CACHE_DIR="$HOME/.cache/bdm"
     mkdir -p "$BDM_CACHE_DIR" || {
-        log.error "Cannot create $BDM_CACHE_DIR"
+        log.err "Cannot create $BDM_CACHE_DIR"
         exit 1
     }
 
@@ -122,14 +122,14 @@ bdm.__init_directories() {
     # In order to guarantee db integrity, this directory should not be configurable
     export BDM_DB_DIR="$__bdm_storage_dir/db"
     mkdir -p "$BDM_DB_DIR" || {
-        log.error "Cannot create $BDM_DB_DIR"
+        log.err "Cannot create $BDM_DB_DIR"
         exit 1
     }
 
     # Directory for storing source file caches, for tracking changes
     export BDM_PERSIST_DIR="$__bdm_storage_dir/persist"
     mkdir -p "$BDM_PERSIST_DIR" || {
-        log.error "Cannot create $BDM_PERSIST_DIR"
+        log.err "Cannot create $BDM_PERSIST_DIR"
         exit 1
     }
 
@@ -191,7 +191,7 @@ bdm.main() {
     prune) bdm.prune "$@" ;;
     new) bdm.new "$@" ;;
     *)
-        log.error "Command '$cmd' not recognized."
+        log.err "Command '$cmd' not recognized."
         bdm.__print_help
         return 1
         ;;
@@ -220,7 +220,7 @@ bdm.__read_rc_file() {
         [[ -f "$f" ]] || continue
         bdm_rc="$f"
         if ! env -i "$(realpath /proc/$$/exe)" -; then
-            log.error "Error reading rc file $f"
+            log.err "Error reading rc file $f"
             return 1
         fi <<EOF
 source ${f@Q} || exit 1
@@ -229,8 +229,8 @@ EOF
     done
 
     [[ -n $bdm_rc ]] || {
-        log.error "Cannot find rc file at following locations:"
-        for f in "${bdm_rc_paths[@]}"; do log.error "  - $f"; done
+        log.err "Cannot find rc file at following locations:"
+        for f in "${bdm_rc_paths[@]}"; do log.err "  - $f"; done
         exit 1
     }
 
@@ -245,7 +245,7 @@ EOF
             }
         done
     )" || {
-        log.error "Internal Error: Failed to parse vars file '$result_file'."
+        log.err "Internal Error: Failed to parse vars file '$result_file'."
         return 1
     }
     eval "$global_cfgs_cmd"

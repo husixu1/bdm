@@ -162,7 +162,7 @@ transaction.__prelude.rollback() {
 
         # Targets in new_db are what we just installed, so safe to directly rm
         transaction.remove_tgt_file "$tgt" || { res=Failed && ret=1; }
-        log.warning "Remove installed target '$tgt' ... ${res:-OK}"
+        log.wrn "Remove installed target '$tgt' ... ${res:-OK}"
 
         # Restore old targets if possible
         [[ ! -e "$BDM_RUNTIME_DIR/remove/$txn_name/$tgt" ]] || {
@@ -172,7 +172,7 @@ transaction.__prelude.rollback() {
                 mv -- "$BDM_RUNTIME_DIR/remove/$txn_name/$tgt" "$tgt" ||
                 sudo mv -- "$BDM_RUNTIME_DIR/remove/$txn_name/$tgt" "$tgt" ||
                 { res=Failed && ret=1; }
-            log.warning "Restore removed target '$tgt' ... ${res:-OK}"
+            log.wrn "Restore removed target '$tgt' ... ${res:-OK}"
         }
     done
 
@@ -193,7 +193,7 @@ transaction.__prelude.rollback() {
 
         # Skip if no cache to restore
         [[ -e "$BDM_PERSIST_DIR/$txn_name/$tgt_cache" ]] || {
-            log.warning "Cache for '$tgt' missing. Skipping rollback ..."
+            log.wrn "Cache for '$tgt' missing. Skipping rollback ..."
             continue
         }
 
@@ -212,7 +212,7 @@ transaction.__prelude.rollback() {
         fi
         [[ -n $res ]] ||
             transaction.set_ownership "$tgt" "${record[uid]}" "${record[gid]}"
-        log.warning "Rollback old target '$tgt' ... ${res:-OK}"
+        log.wrn "Rollback old target '$tgt' ... ${res:-OK}"
     done
     db.purge "$old_db"
     db.purge "$new_db"
@@ -221,32 +221,32 @@ transaction.__prelude.rollback() {
 
 ## Private util functions ######################################################
 
-transaction.__internal_error_dup_record() { log.error "Internal Error: Duplicate db record for '$1'."; }
-transaction.__error_src_outside_dir() { log.error "'$1' is outside the dotfile's directory."; }
-transaction.__error_src_not_exist() { log.error "'$1' does not exist."; }
-transaction.__error_src_not_file() { log.error "'$1' is not a file."; }
-transaction.__error_unrecognized_type() { log.error "'$1' is neither a file nor a directory."; }
-transaction.__error_cache_failed() { log.error "Failed to cache '$1'."; }
-transaction.__error_install_once() { log.error "... --> '$1' can only be installed once in a transaction."; }
-transaciton.__error_managed_by_others() { log.error "Target '$1' is already managed by ${*:2}"; }
-transaction.__error_tgt_not_managed() { log.error "Target '$1' is not managed by bdm."; }
-transaction.__error_remove_old_tgt() { log.error "Cannot remove old target '$1'."; }
-transaction.__error_backup_old_tgt() { log.error "Cannot backup old target '$1'."; }
-transaction.__error_not_dir() { log.error "'$1' is not a directory."; }
-transaction.__error_create_dir() { log.error "Cannot create directory '$1'."; }
-transaction.__error_create_temp_file() { log.error "Cannot create temporary file in '$1'."; }
-transaction.__error_installation_failed() { log.error "Failed to install '$1' --> '$2'"; }
-transaction.__error_render_template() { log.error "Failed to render template '$1'."; }
-transaction.__error_fingerprint_template() { log.error "Failed to fingerprint template '$1'."; }
-transaction.__error_set_owner() { log.error "Failed to set ownership of '$1' to '$2'."; }
-transaction.__error_set_perm() { log.error "Failed to set permission of '$1' to '$2'."; }
-transaction.__error_uid_not_found() { log.error "Cannot get uid of user '$1'."; }
-transaction.__error_gid_not_found() { log.error "Cannot get gid of group '$1'."; }
-transaction.__warn_missing() { log.warning "'$1' missing, reinstalling ..."; }
-transaction.__warn_already_installed() { log.warning "'$1' --> '$2' already installed, adding record ..."; }
-transaction.__warn_modified_externally() { log.warning "Target '$1' modified externally."; }
-transaction.__warn_not_recorded() { log.warning "'$1' is not recorded, Removing anyway ..."; }
-transaction.__warn_filter_applied_on_dir() { log.warning "Filter ($1) cannot be applied on directory ($2)."; }
+transaction.__internal_error_dup_record() { log.err "Internal Error: Duplicate db record for '$1'."; }
+transaction.__error_src_outside_dir() { log.err "'$1' is outside the dotfile's directory."; }
+transaction.__error_src_not_exist() { log.err "'$1' does not exist."; }
+transaction.__error_src_not_file() { log.err "'$1' is not a file."; }
+transaction.__error_unrecognized_type() { log.err "'$1' is neither a file nor a directory."; }
+transaction.__error_cache_failed() { log.err "Failed to cache '$1'."; }
+transaction.__error_install_once() { log.err "... --> '$1' can only be installed once in a transaction."; }
+transaciton.__error_managed_by_others() { log.err "Target '$1' is already managed by ${*:2}"; }
+transaction.__error_tgt_not_managed() { log.err "Target '$1' is not managed by bdm."; }
+transaction.__error_remove_old_tgt() { log.err "Cannot remove old target '$1'."; }
+transaction.__error_backup_old_tgt() { log.err "Cannot backup old target '$1'."; }
+transaction.__error_not_dir() { log.err "'$1' is not a directory."; }
+transaction.__error_create_dir() { log.err "Cannot create directory '$1'."; }
+transaction.__error_create_temp_file() { log.err "Cannot create temporary file in '$1'."; }
+transaction.__error_installation_failed() { log.err "Failed to install '$1' --> '$2'"; }
+transaction.__error_render_template() { log.err "Failed to render template '$1'."; }
+transaction.__error_fingerprint_template() { log.err "Failed to fingerprint template '$1'."; }
+transaction.__error_set_owner() { log.err "Failed to set ownership of '$1' to '$2'."; }
+transaction.__error_set_perm() { log.err "Failed to set permission of '$1' to '$2'."; }
+transaction.__error_uid_not_found() { log.err "Cannot get uid of user '$1'."; }
+transaction.__error_gid_not_found() { log.err "Cannot get gid of group '$1'."; }
+transaction.__warn_missing() { log.wrn "'$1' missing, reinstalling ..."; }
+transaction.__warn_already_installed() { log.wrn "'$1' --> '$2' already installed, adding record ..."; }
+transaction.__warn_modified_externally() { log.wrn "Target '$1' modified externally."; }
+transaction.__warn_not_recorded() { log.wrn "'$1' is not recorded, Removing anyway ..."; }
+transaction.__warn_filter_applied_on_dir() { log.wrn "Filter ($1) cannot be applied on directory ($2)."; }
 
 ## Cache/utility functions #####################################################
 
@@ -257,12 +257,12 @@ transaction.__filter_compare() {
     local filter="${3:-cat}" hash_1='' hash_2=''
     local loader="cat" && [[ -r "$1" ]] || loader="sudo cat"
     hash_1="$(set -o pipefail && $loader "$1" | eval "$filter" | utils.hash_file -)" || {
-        log.error "Filter '$filter' on '$1' failed, using 'cat' instead"
+        log.err "Filter '$filter' on '$1' failed, using 'cat' instead"
         hash_1="$(set -o pipefail && $loader "$1" | utils.hash_file -)"
     }
     local loader="cat" && [[ -r "$2" ]] || loader="sudo cat"
     hash_2="$(set -o pipefail && $loader "$2" | eval "$filter" | utils.hash_file -)" || {
-        log.error "Filter '$filter' on '$2' failed, using 'cat' instead"
+        log.err "Filter '$filter' on '$2' failed, using 'cat' instead"
         hash_2="$(set -o pipefail && $loader "$2" | utils.hash_file -)"
     }
     [[ "$hash_1" == "$hash_2" ]]
@@ -588,7 +588,7 @@ transaction.trash_managed_tgt_file() {
 transaction.backup_tgt_file() {
     local txn_name="$1" tgt="$2" count="$3"
     [[ "$count" -gt 0 ]] || {
-        log.error "Backup count must be greater than 0"
+        log.err "Backup count must be greater than 0"
         return 1
     }
 
@@ -620,7 +620,7 @@ transaction.backup_tgt_file() {
     }
 
     # Backup target
-    log.info "Backup $tgt --> .../$(basename "$tgt").bdm_bak.$slot ..."
+    log.inf "Backup $tgt --> .../$(basename "$tgt").bdm_bak.$slot ..."
     local cmd='cp -a'
     [[ "$(stat -c %u "$tgt")" == "$(id -u)" ]] || cmd='sudo cp -a'
     $cmd -- "$tgt" "$tgt.bdm_bak.$slot" || return
@@ -645,7 +645,7 @@ transaction.__discard_or_backup_tgt_file() {
             return 1
         }
     else
-        log.error "Internal Error: Wrong conflict policy."
+        log.err "Internal Error: Wrong conflict policy."
         exit 1
     fi
 }
@@ -742,13 +742,14 @@ transaction.__prelude.install_link() {
 
     # error if same target installed twice
     # shellcheck disable=SC2317
-    filter_tgt() {
+    transaction.filter_tgt() {
         local -n rec="$1"
         [[ ${rec[target]} == "$tgt" ]]
     }
     local -a new_defs=() old_defs=()
-    transaction.db_filter_records "$new_db" filter_tgt new_defs
-    transaction.db_filter_records "$old_db" filter_tgt old_defs
+    transaction.db_filter_records "$new_db" transaction.filter_tgt new_defs
+    transaction.db_filter_records "$old_db" transaction.filter_tgt old_defs
+    unset -f transaction.filter_tgt
     [[ "${#new_defs[@]}" -eq 0 ]] || {
         transaction.__error_install_once "$tgt"
         return 1
@@ -839,7 +840,7 @@ transaction.__prelude.install_link() {
         [filter]="$filter"
     )
     transaction.db_add_record "$new_db" record
-    log.info "Link $src --> $tgt ... OK"
+    log.inf "Link $src --> $tgt ... OK"
 }
 
 # $1: dotfile directory
@@ -875,14 +876,15 @@ transaction.__prelude.install_copy() {
 
     # error if same target installed twice
     # shellcheck disable=SC2317
-    filter_tgt() {
+    transaction.filter_tgt() {
         local -n rec="$1"
         [[ ${rec[target]} == "$tgt" ]]
     }
 
     local -a new_defs=() old_defs=()
-    transaction.db_filter_records "$new_db" filter_tgt new_defs
-    transaction.db_filter_records "$old_db" filter_tgt old_defs
+    transaction.db_filter_records "$new_db" transaction.filter_tgt new_defs
+    transaction.db_filter_records "$old_db" transaction.filter_tgt old_defs
+    unset -f transaction.filter_tgt
     [[ "${#new_defs[@]}" -eq 0 ]] || {
         transaction.__error_install_once "$tgt"
         return 1
@@ -978,7 +980,7 @@ transaction.__prelude.install_copy() {
         [filter]="$filter"
     )
     transaction.db_add_record "$new_db" record
-    log.info "Copy $src --> $tgt ... OK"
+    log.inf "Copy $src --> $tgt ... OK"
 }
 
 # $1: dotfile directory
@@ -1009,14 +1011,14 @@ transaction.__prelude.install_template() {
 
     # error if same target installed twice
     # shellcheck disable=SC2317
-    filter_tgt() {
+    transaction.filter_tgt() {
         local -n rec="$1"
         [[ ${rec[target]} == "$tgt" ]]
     }
     local -a new_defs=() old_defs=()
-    transaction.db_filter_records "$new_db" filter_tgt new_defs
-    transaction.db_filter_records "$old_db" filter_tgt old_defs
-
+    transaction.db_filter_records "$new_db" transaction.filter_tgt new_defs
+    transaction.db_filter_records "$old_db" transaction.filter_tgt old_defs
+    unset -f transaction.filter_tgt
     [[ "${#new_defs[@]}" -eq 0 ]] || {
         transaction.__error_install_once "$tgt"
         return 1
@@ -1148,7 +1150,7 @@ transaction.__prelude.install_template() {
         [fingerprint]="$fingerprint"
     )
     transaction.db_add_record "$new_db" record
-    log.info "Tmpl $src --> $tgt ... OK"
+    log.inf "Tmpl $src --> $tgt ... OK"
 }
 
 # $1: dotfile directory
@@ -1193,7 +1195,6 @@ transaction.__prelude.purge_leftovers() {
         # If old record is a (link to) dir and matchs any prefix in new_db,
         # we should not remove it, since newlly installed files can reside in
         # subdirectories of old dirs (to remove).
-        # TODO: test this scenario
         [[ ! -d "$tgt" ]] || {
             # shellcheck disable=SC2317
             transaction.__filter_tgt() {
@@ -1207,7 +1208,7 @@ transaction.__prelude.purge_leftovers() {
         }
 
         local -A record="${old_defs[*]}"
-        log.info "Removing $tgt ..."
+        log.inf "Removing $tgt ..."
         transaction.remove_managed_tgt_file "$txn_name" \
             "${record[target]}" "${record[type]}" \
             "${record[source]}" "${record[tgt_cache]}" "$filter"
@@ -1237,12 +1238,12 @@ transaction.db_add_meta_record() {
     # Sanity check
     for key in "${__meta_entries[@]}"; do
         [[ -v __record_ref["$key"] ]] || {
-            log.error "$key must exist in meta record"
+            log.err "$key must exist in meta record"
             return 1
         }
     done
     [[ ${__record_ref[id]} == meta ]] || {
-        log.error "id of the meta record must be 'meta'"
+        log.err "id of the meta record must be 'meta'"
         return 1
     }
 
@@ -1317,13 +1318,13 @@ transaction.db_add_record() {
     )
     local -n __db_ref="$1"
     [[ "${__db_ref@a}" == A ]] || {
-        log.error "Internal Error: '$1'must be an associated array"
+        log.err "Internal Error: '$1'must be an associated array"
         return 1
     }
 
     local -n __record_ref="$2"
     [[ "${__record_ref@a}" == A ]] || {
-        log.error "Internal Error: '$2'must be an associated array"
+        log.err "Internal Error: '$2'must be an associated array"
         return 1
     }
 
@@ -1334,7 +1335,7 @@ transaction.db_add_record() {
     local -n __record_ref="$2_copy"
     for key in "${__install_entries[@]}"; do
         [[ -v __record_ref["$key"] ]] || {
-            log.error "$key must exist in record"
+            log.err "$key must exist in record"
             return 1
         }
     done

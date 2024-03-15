@@ -5,7 +5,7 @@
 # $1: file to edit
 bdm.__edit_file() {
     { [[ $EDITOR ]] && command -v "$EDITOR" >/dev/null 2>&1; } || {
-        log.info "\$EDITOR not avaialble, please edit $1 manually"
+        log.inf "\$EDITOR not avaialble, please edit $1 manually"
         return 0
     }
     ($EDITOR "$1")
@@ -14,7 +14,7 @@ bdm.__edit_file() {
 # $1: directory to edit
 bdm.__edit_dir() {
     pushd "$1" >/dev/null || return
-    log.info "This is a directory, use popd to return after editing"
+    log.inf "This is a directory, use popd to return after editing"
 }
 
 # $1: Name of new options directory
@@ -30,7 +30,7 @@ bdm.__new_parse_args() {
         '-r' | '--repo-name') shift && __options_ref[repo_name]="$1" ;;
         *)
             [[ -z "${__options_ref[name]}" ]] || {
-                log.error "Name '${__options_ref[name]}' already specified."
+                log.err "Name '${__options_ref[name]}' already specified."
                 exit 1
             }
             __options_ref[name]="$1"
@@ -53,13 +53,13 @@ bdm.new() {
     local df_name="${new_options[name]}"
 
     [[ "$df_name" ]] || {
-        log.error "Please specify the dotfile name."
+        log.err "Please specify the dotfile name."
         return 1
     }
 
     local old_dir=''
     ! utils.find_dotfile_dir "$1" old_dir || {
-        log.error "$df_name already exists ($old_dir)"
+        log.err "$df_name already exists ($old_dir)"
         return 1
     }
 
@@ -67,9 +67,9 @@ bdm.new() {
     local -a repo_names=()
     utils.get_repo_names repo_names
 
-    log.info "Creating package '$df_name'"
+    log.inf "Creating package '$df_name'"
     [[ ${#repo_names[@]} -gt 0 ]] || {
-        log.error "No dotfile directory found. Please create one manually."
+        log.err "No dotfile directory found. Please create one manually."
         return 1
     }
 
@@ -84,8 +84,8 @@ bdm.new() {
 
         # ... if not, report error and exit
         [[ -n "$repo_name" ]] || {
-            log.error "'${new_options[repo_name]}' invalid. Please use one of the following:"
-            for dir in "${repo_names[@]}"; do log.error "  - $dir"; done
+            log.err "'${new_options[repo_name]}' invalid. Please use one of the following:"
+            for dir in "${repo_names[@]}"; do log.err "  - $dir"; done
             return 1
         }
     }
@@ -98,7 +98,7 @@ bdm.new() {
 
     # If target dir not specified, ask interactively
     [[ "$repo_name" ]] || {
-        log.info "Select one of the following directories to put the new dotfile package:"
+        log.inf "Select one of the following directories to put the new dotfile package:"
         for i in $(seq "${#repo_names[@]}"); do
             echo "$i: ${repo_names[$((i - 1))]}"
         done
@@ -112,7 +112,7 @@ bdm.new() {
                 repo_name=${repo_names["$((ans - 1))"]}
                 break
             }
-            log.warning "Please specify a valid number."
+            log.wrn "Please specify a valid number."
         done
     }
 
@@ -120,7 +120,7 @@ bdm.new() {
     { mkdir -p "$ROOT/$repo_name/$df_name" &&
         cp "$BDM_LIBDIR/templates/${new_options[template]}" \
             "$ROOT/$repo_name/$df_name/bootstrap.sh"; } || {
-        log.error "Failed to create '$ROOT/$repo_name/$df_name/bootstrap.sh'."
+        log.err "Failed to create '$ROOT/$repo_name/$df_name/bootstrap.sh'."
         return 1
     }
 
@@ -146,7 +146,7 @@ bdm.__collect_parse_args() {
     done
 
     [[ "${__options_ref[name]}" ]] || {
-        log.error "Please specify the dotfile name."
+        log.err "Please specify the dotfile name."
         return 1
     }
 }
@@ -158,13 +158,13 @@ bdm.collect() {
 
     local df_dir=''
     utils.find_dotfile_dir "${collect_options[name]}" df_dir || {
-        log.error "Dotfile '${collect_options[name]}' not found."
+        log.err "Dotfile '${collect_options[name]}' not found."
         return 1
     }
 
     local tgt_name='' tmp_file='' lineno=0
     tmp_file="$(mktemp)" || {
-        log.error "Failed to create a temporary file."
+        log.err "Failed to create a temporary file."
         return 1
     }
     # shellcheck disable=SC2064
@@ -182,9 +182,9 @@ bdm.collect() {
         tgt_name="$(basename "$file")"
 
         # Copy the files
-        log.info "Collecting '$file' to '$df_dir/$tgt_name'"
+        log.inf "Collecting '$file' to '$df_dir/$tgt_name'"
         cp -n -r -f -- "$file" "$df_dir/$tgt_name" || {
-            log.error "Failed to copy '$file' to '$df_dir/$tgt_name'."
+            log.err "Failed to copy '$file' to '$df_dir/$tgt_name'."
             return 1
         }
 
@@ -208,7 +208,7 @@ bdm.collect() {
 # shellcheck disable=SC2034 disable=SC2178 disable=SC2317
 bdm.edit() {
     local tgt="$1"
-    [[ "$tgt" ]] || { log.error "Please specify a file/package" && return 1; }
+    [[ "$tgt" ]] || { log.err "Please specify a file/package" && return 1; }
 
     # Try to edit bootstrap.sh, if specified tgt is a dotfile name
     local -a dotfiles=()
@@ -230,7 +230,7 @@ bdm.edit() {
         return
     }
     [[ "${#dbs[@]}" -eq 1 ]] || {
-        log.error "Multiple dotfiles own '$tgt' (${dbs[*]})"
+        log.err "Multiple dotfiles own '$tgt' (${dbs[*]})"
         return 1
     }
     local db_file="$BDM_DB_DIR/${dbs[0]}.db" df_name="${dbs[0]}" df_dir=''
@@ -262,7 +262,7 @@ bdm.edit() {
         return
     }
     [[ "${record[type]}" != dir ]] || {
-        log.error "Directory '${record[source]}' does not exist."
+        log.err "Directory '${record[source]}' does not exist."
         return 1
     }
     bdm.__edit_file "$df_dir/${record[source]}"

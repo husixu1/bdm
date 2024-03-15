@@ -26,7 +26,7 @@ bdm.__list_parse_args() {
         -t | --tree) __options_ref[tree]=true ;;
         -dc | --diff-cmd) shift && __options_ref[diff_cmd]="$1" ;;
         -*)
-            log.error "Option $1 unrecognized"
+            log.err "Option $1 unrecognized"
             exit 1
             ;;
         *) __dotfiles_ref+=("$1") ;;
@@ -502,14 +502,14 @@ bdm.list() {
 bdm.info() {
     local -a files=("$@")
     [[ "${#files[@]}" -gt 0 ]] || {
-        log.error "No files specified."
+        log.err "No files specified."
         return 1
     }
 
     # For each file, find its belonging dotfile
     cache.find_installed_dbs_by_tgts dbs "${files[@]}" || {
         for file in "${files[@]}"; do
-            log.info "File '$file' is not owned by any dotfile."
+            log.inf "File '$file' is not owned by any dotfile."
         done
         return 1
     }
@@ -518,10 +518,10 @@ bdm.info() {
     for file in "${files[@]}"; do
         local dbs=()
         cache.find_installed_dbs_by_tgts dbs "$file" || {
-            log.info "File '$file' is not owned by any dotfile."
+            log.inf "File '$file' is not owned by any dotfile."
             return 1
         }
-        for db in "${dbs[@]}"; do log.info "File '$file' is owned by '$db'"; done
+        for db in "${dbs[@]}"; do log.inf "File '$file' is owned by '$db'"; done
         all_dbs+=("${dbs[@]}")
     done
 }

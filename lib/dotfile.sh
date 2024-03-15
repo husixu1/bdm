@@ -32,7 +32,7 @@ dotfile.__install() (
         trap - RETURN" RETURN
 
     transaction.start "$pkg_name" || {
-        log.error "Failed to start transaction '$pkg_name'"
+        log.err "Failed to start transaction '$pkg_name'"
         return 1
     }
 
@@ -47,18 +47,18 @@ dotfile.__install() (
 
     # Rollback or commit, depending on installation result
     if $failed; then
-        log.info "Rolling back ... "
+        log.inf "Rolling back ... "
         transaction.rollback "$pkg_name" ||
-            log.error "Rollback failed, '$pkg_name' might be left in an unclean state"
+            log.err "Rollback failed, '$pkg_name' might be left in an unclean state"
         return 1
     else
         transaction.commit "$pkg_name" || {
-            log.error "Failed to commit transaction '$pkg_name'"
+            log.err "Failed to commit transaction '$pkg_name'"
             return 1
         }
         # Purge old db and if installation is successful
         transaction.purge_leftovers "$pkg_name" || {
-            log.error "Failed to cleanup leftovrs for '$pkg_name'"
+            log.err "Failed to cleanup leftovrs for '$pkg_name'"
             return 1
         }
     fi
