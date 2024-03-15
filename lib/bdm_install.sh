@@ -43,7 +43,7 @@ bdm.install() {
 
     # Preparation install ######################################################
     # Filter a list of valid dotfiles
-    cache.filter_valid_dotfiles dotfiles "${dotfiles[@]}"
+    cache.filter_valid_dotfiles dotfiles "${dotfiles[@]}" || return
     [[ "${#dotfiles[@]}" -ne 0 ]] || {
         log.wrn "No dotfile to install..."
         return 0
