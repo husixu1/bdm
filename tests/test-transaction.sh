@@ -79,7 +79,7 @@ test_meta_records() {
     assert "[[ -f '$BDM_PERSIST_DIR/pkg/${record[bootstrap_cache]}' ]]"
     assert "[[ -f '$BDM_PERSIST_DIR/pkg/${record[vars_file_cache]}' ]]"
     assert_no_diff "$BDM_PERSIST_DIR/pkg/${record[bootstrap_cache]}" 'bootstrap.sh'
-}
+} 1>&"$_OUT"
 
 test_vars() {
     # install a file, otherwise meta record won't be created
@@ -111,7 +111,7 @@ test_vars() {
     assert_equals "1 2 3" "${d[*]}"
 
     assert_equals 4 "$(wc -l <"$BDM_PERSIST_DIR/pkg/${record[vars_file_cache]}")"
-}
+} 1>&"$_OUT"
 
 # Order of variables shouldn't affect cached vars file
 test_vars_order() {
@@ -146,7 +146,7 @@ DEF
     assert_no_diff old_vars_file new_vars_file
 
     assert_equals 4 "$(wc -l <"$BDM_PERSIST_DIR/pkg/${record[vars_file_cache]}")"
-}
+} 1>&"$_OUT"
 
 # test whether soft linking works
 test_link_file() {
@@ -922,7 +922,7 @@ test_install_over_foreign_file() {
 
     # Tgt file shouldn't be changed
     assert_equals "$content" "$(cat "$tgt_dir/copy")"
-}
+} 1>&"$_OUT"
 
 # if db accidentally removed, existing installation
 # should not be affected in the next round
@@ -1000,7 +1000,37 @@ test_uninstall() {
     # Persist files and db removed
     assert_fail "[[ -f $BDM_DB_DIR/pkg.db ]]"
     assert_fail "[[ -d $BDM_PERSIST_DIR/pkg ]]"
-}
+} 1>&"$_OUT"
+
+test_uninstall_removed_src() {
+    transaction.start pkg
+    transaction.install_link pkg file1 "$tgt_dir/link1" "$(id -u)" "$(id -g)"
+    transaction.install_copy pkg file2 "$tgt_dir/file2" "$(id -u)" "$(id -g)" 755
+    transaction.install_copy pkg dir1 "$tgt_dir/dir1" "$(id -u)" "$(id -g)" 755
+    transaction.install_template pkg tpl1 "$tgt_dir/rendered1" "$(id -u)" "$(id -g)" 755
+    transaction.commit pkg
+    assert_equals 0 $?
+
+    # Targets installed
+    assert "[[ '$tgt_dir/link1' -ef file1 ]]"
+    assert_no_diff file2 "$tgt_dir/file2"
+    assert "[[ -d '$tgt_dir/dir1' ]]"
+    assert "[[ -f '$tgt_dir/rendered1' ]]"
+
+    # Remove source files
+    rm -rf file1 file2 dir1 tpl1
+    transaction.start pkg
+    transaction.uninstall pkg
+    assert_equals 0 $?
+    transaction.commit pkg
+    assert_equals 0 $?
+
+    # target removed
+    assert_fail "[[ -L '$tgt_dir/link1' ]]"
+    assert_fail "[[ -e '$tgt_dir/file2' ]]"
+    assert_fail "[[ -e '$tgt_dir/dir1' ]]"
+    assert_fail "[[ -e '$tgt_dir/rendered1' ]]"
+} 1>&"$_OUT"
 
 test_uninstall_rollback() {
     transaction.start pkg
@@ -1033,7 +1063,7 @@ test_uninstall_rollback() {
     assert_no_diff file2 "$tgt_dir/file2"
     assert "[[ -d '$tgt_dir/dir1' ]]"
     assert "[[ -f '$tgt_dir/rendered1' ]]"
-}
+} 1>&"$_OUT"
 
 test_purge() {
     transaction.start pkg
@@ -1104,7 +1134,7 @@ test_purge_preserve_new_files() {
 
     assert "[[ -f '$tgt_dir/dir1/file1' ]]"
     assert_no_diff file1 "$tgt_dir/dir1/file1"
-}
+} 1>&"$_OUT"
 
 # If file is removed by user, subsequent removal by bdm should still work
 test_purge_resilience_to_foreign_remove() {
@@ -1465,7 +1495,7 @@ test_forced_install_rollback() {
     # Rollback should restore the original file
     assert "[[ -f '$tgt_dir/tgt1' ]]"
     assert_equals "some cat" "$(cat "$tgt_dir/tgt1")"
-}
+} 1>&"$_OUT"
 
 test_backup_not_managed_file() {
     # Create file in advance
@@ -1577,7 +1607,7 @@ test_backup_rollback() {
 
     # Backup should be preserved
     assert "[[ -f '$tgt_dir/tgt1.bdm_bak.1' ]]"
-}
+} 1>&"$_OUT"
 
 test_copy_file_with_filter() {
     transaction.start pkg
@@ -1813,7 +1843,7 @@ test_unrecognized_type_error() {
     read -r -t1 -u3 stderr
     assert_matches '.*a-file.*neither a file nor a directory.*' "$stderr"
     exec 3>&-
-}
+} 1>&"$_OUT"
 
 test_cached_failed_error() {
     transaction.start pkg
@@ -2045,7 +2075,7 @@ test_set_owner_error() {
     read -r -t1 -u3 stderr
     assert_matches '.*Failed to set ownership.*' "$stderr"
     exec 3>&-
-}
+} 1>&"$_OUT"
 
 test_set_uid_error() {
     local stderr=''
