@@ -546,7 +546,7 @@ transaction.__discard_managed_tgt_file() {
     local discard_fn="$1" && shift
     local tgt="$2"
     # If already removed externally, just return
-    [[ -e "$tgt" ]] || return 0
+    [[ -L "$tgt" || -e "$tgt" ]] || return 0
     transaction.__check_management_status "$@" || return 1
     "$discard_fn"
 }
@@ -1166,7 +1166,16 @@ transaction.__prelude.uninstall() {
         local src_cache="${record[src_cache]}" tgt_cache="${record[tgt_cache]}"
         local type="${record[type]}" filter="${record[filter]}"
 
+        # Remove decrypted source if correctly managed and not changed
+        # This assume that all bdm_enc file is created by encrypting the src
+        # TODO: can we savfely remove src?
+        [[ ! -f "${src}.bdm_enc" ]] ||
+            ! transaction.check_cache "$txn_name" "$src" "$src_cache" "$filter" || {
+            rm -f -- "${src:?}"
+        }
+
         # Trash target
+        log.inf "Removing $tgt ..."
         transaction.remove_managed_tgt_file "$txn_name" \
             "$tgt" "$type" "$src" "$tgt_cache" "$filter" || return 1
 
