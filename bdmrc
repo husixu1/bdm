@@ -1,38 +1,52 @@
 #!/bin/bash
 # shellcheck disable=SC2034
 
+# BDM configs
+declare -A CONF__bdm=(
+    # Set how to handle dependencies required by dotfiles.
+    # Possible values:
+    #   * skip: skip dependency checking. Install dotfiles only.
+    #   * check: checks dependency, and refuse to install dotfile when check fails.
+    #   * install: install missing dependencies using package manager or pkgsrc.
+    # Can be overridden with command-line arguments.
+    [depends]=check
 
-# BDM configs #################################################################
+    # Set AUR helper for archlinux
+    # AUR packages will be installed as `<aur_helper_cmd> <pkg1> <pkg2> ...`
+    [aur_helper_cmd]="yay -S --noconfirm"
 
-# Set how to handle dependencies required by dotfiles.
-# Possible values:
-#   * skip: skip dependency checking. Install dotfiles only.
-#   * check: checks dependency, and refuse to install dotfile when check fails.
-#   * install: install missing dependencies using package manager or pkgsrc.
-# Can be overridden with command-line arguments.
-CONF__bdm__depends=check
+    # Default permission for copy files
+    [file_copy_default_perm]=644
 
-# Set AUR helper for archlinux
-# AUR packages will be installed as `<aur_helper_cmd> <pkg1> <pkg2> ...`
-CONF__bdm__aur_helper_cmd="yay -S --noconfirm"
+    # Default permission for copy directories
+    [dir_copy_default_perm]=755
 
-# Default permission for copy files
-CONF__bdm__file_copy_default_perm=644
+    # Iterations for openssl key generation. (Default: 100000 if not specified)
+    [openssl_iters]=100000
 
-# Default permission for copy directories
-CONF__bdm__dir_copy_default_perm=755
+    # Path to the file that stores the encryption password
+    # If left empty, will ask for password and cache it in runtime directory
+    # ('/tmp/bdm' by default). The cache file will be removed when bdm exits.
+    [openssl_keyfile]=
+)
 
+# pkgsrc configs
+declare -A CONF__pkgsrc=(
+    # Path to the pkgsrc installation dir
+    # Path can be relative (to the root of the repo), or absolute
+    [src_root]=
 
-# pkgsrc configs ##############################################################
+    # Path to the pkgsrc installation dir
+    # Path must be absolute and contains no symlinks
+    [prefix]=
 
-# Path to the pkgsrc installation dir
-# Path can be relative (to the root of the repo), or absolute
-CONF__pkgsrc__src_root=
+    # Custom additional pkgsrc packages for userland dotfile management
+    # use '~' at the beginning of the path to represent $HOME
+    [ackages_dir]="$HOME/.config/bdm/pkgsrc_pkgs"
+)
 
-# Path to the pkgsrc installation dir
-# Path must be absolute and contains no symlinks
-CONF__pkgsrc__prefix=
-
-# Custom additional pkgsrc packages for userland dotfile management
-# use '~' at the beginning of the path to represent $HOME
-CONF__pkgsrc__packages_dir="$HOME/.config/bdm/pkgsrc_pkgs"
+for var_name in "${!CONF__@}"; do
+    declare -n var="$var_name"
+    [[ "${var@a}" == "A" ]] || continue
+    for key in "${!var[@]}"; do declare "CONF__${key}"="${var[$key]}"; done
+done
