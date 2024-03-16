@@ -21,7 +21,74 @@ cache.__wrap_functions() {
         [[ ! $func_name =~ ^cache.__prelude_df.[[:alpha:]].*$ ]] ||
             eval "cache${func_name#cache.__prelude_df}() {
                     cache.__prelude_wrapper_df $func_name \"\$@\"; }"
+        [[ ! $func_name =~ ^cache.__prelude_fs.[[:alpha:]].*$ ]] ||
+            eval "cache${func_name#cache.__prelude_fs}() {
+                    cache.__prelude_wrapper_fs $func_name \"\$@\"; }"
     done < <(declare -F)
+}
+
+# $1: function name
+# ${@:1} function args
+cache.__prelude_wrapper_fs() {
+    local __PFX='__bdm_cache'
+
+    # Load cache only once (at the first call)
+    typeset -p "${__PFX}_fs_loaded" &>/dev/null || {
+        [[ ! -f "$BDM_CACHE_DIR/hashes.cache" ]] ||
+            source "$BDM_CACHE_DIR/hashes.cache"
+        declare -g "${__PFX}_fs_loaded=true"
+        # Only save files once on exit since saving takes relatively long time
+        utils.trap_add "cache.save_files" EXIT
+    }
+
+    typeset -p "${__PFX}_f_stat" &>/dev/null || declare -gA "${__PFX}_f_stat=()"
+    typeset -p "${__PFX}_f_hash" &>/dev/null || declare -gA "${__PFX}_f_hash=()"
+
+    # map file path to their ctime:size
+    local -n c_f_stat="${__PFX}_f_stat"
+    # map file path to their hashes
+    local -n c_f_hash="${__PFX}_f_hash"
+    "$@"
+}
+
+cache.__remove_file() {
+    local file="$1"
+    unset "c_f_stat[$file]"
+    unset "c_f_hash[$file]"
+}
+
+cache.__prelude_fs.save_files() {
+    : >|"$BDM_CACHE_DIR/hashes.cache"
+    # Remove non-existing files
+    for file in "${!c_f_stat[@]}"; do
+        [[ -L "$file" || -e "$file" ]] || cache.__remove_file "$file"
+    done
+    # Save the cache
+    local cmd=''
+    for name in "${__PFX}_f_stat" "${__PFX}_f_hash"; do
+        cmd="$(typeset -p "$name")"
+        echo "declare -gA $name=${cmd#*"$name"=}" >>"$BDM_CACHE_DIR/hashes.cache"
+    done
+}
+
+# $1: File path
+# $2: Result string name
+# $3: (optional) File loader, must be 'cat' or 'sudo cat'. Empty means 'cat'.
+cache.__prelude_fs.hash_file() {
+    [[ -e "$1" ]] || return 1
+    local __path="" __file_stat=''
+    __path="$(realpath -s "$1")"
+    __file_stat="$(utils.get_file_stat "$__path")" || return 1
+    [[ -v c_f_stat["$__path"] && "${c_f_stat["$__path"]}" == "$__file_stat" ]] || {
+        [[ -z "$3" || "$3" == "cat" || "$3" == "sudo cat" ]] || {
+            log.err "Internal Error: Invalid file loader: $3"
+            return 1
+        }
+        c_f_stat["$__path"]="$__file_stat"
+        c_f_hash["$__path"]="$(${3:-cat} "$__path" | utils.hash_file -)"
+    }
+    local -n __res_ref="$2"
+    __res_ref="${c_f_hash["$__path"]}"
 }
 
 # $1: function name
@@ -143,10 +210,14 @@ cache.__load_dbs() {
         read -r ctime db_file <<<"$line"
         local db="${db_file%.db}"
 
+        # Get db hash
+        local db_hash=''
+        cache.hash_file "$db_file" db_hash
+
         # Test if db content changed/added. If content not changed,
         # no update other than ctime is needed
         [[ -z "${c_db_ctime[$db]}" ]] || {
-            [[ ${c_db_hashs[$db]} != "$(utils.hash_file "$db_file")" ]] || {
+            [[ ${c_db_hashs[$db]} != "$db_hash" ]] || {
                 c_db_ctime["$db"]="$ctime"
                 continue
             }
@@ -162,7 +233,7 @@ cache.__load_dbs() {
         c_uuid_db["$db_uuid"]="$db"
         c_db_uuid["$db"]="$db_uuid"
 
-        c_db_hashs["$db"]="$(utils.hash_file "$db_file")"
+        c_db_hashs["$db"]="$db_hash"
         c_db_tgts["$db"]=''
         c_db_ctime["$db"]="$ctime"
 
@@ -276,7 +347,7 @@ cache.__prelude_wrapper_df() {
         typeset -p "${__PFX}_br_h" &>/dev/null || declare -g "${__PFX}_br_h=''"
         local new_hash=''
         local -n c_bdmrc_hash="${__PFX}_br_h"
-        new_hash="$(utils.hash_file "$BDM_RC_RESULT")"
+        cache.hash_file "$BDM_RC_RESULT" new_hash
         [[ $new_hash != "$c_bdmrc_hash" ]] || declare -g "${__PFX}_br_c=false"
         declare -g "${__PFX}_br_h=$new_hash"
     }
@@ -356,17 +427,17 @@ cache.__remove_df() {
 # $1: Path to the the dotfile's directory
 cache.__load_df() {
     # We don't allow same dotfile name in two different repos.
-    local df_dir="$1" df_name='' new_ctime='' new_hash=''
+    local df_dir="$1" df_name='' new_ctime='' new_hash_bs='' new_hash_vars=''
     local bootstrap_path="$df_dir/bootstrap.sh"
     df_name="$(basename "$df_dir")"
     new_ctime="$(utils.get_ctime_ms "$bootstrap_path")"
     bootstrap.generate_vars "$df_name" || return 1
-    new_hash="$(utils.hash_file "$bootstrap_path")"
-    new_hash+="$(utils.hash_file "$BDM_RUNTIME_DIR/vars/$df_name")"
+    cache.hash_file "$bootstrap_path" new_hash_bs
+    cache.hash_file "$BDM_RUNTIME_DIR/vars/$df_name" new_hash_vars
 
     local bootstrap_changed=true
     [[ $new_ctime != "${c_df_ctime["$df_name"]}" ]] ||
-        [[ $new_hash != "${c_df_hashs["$df_name"]}" ]] ||
+        [[ "${new_hash_bs}${new_hash_vars}" != "${c_df_hashs["$df_name"]}" ]] ||
         bootstrap_changed=false
 
     # Dotfile is unchanged if neither bdmrc result and bootstrap is changed.
@@ -375,7 +446,7 @@ cache.__load_df() {
     # Overwrite existing values
     cache.__remove_df "$df_name"
     c_df_ctime["$df_name"]="$new_ctime"
-    c_df_hashs["$df_name"]="$new_hash"
+    c_df_hashs["$df_name"]="${new_hash_bs}${new_hash_vars}"
 
     # Get new tags, deps and vars
     local meta_cmd=''

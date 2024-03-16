@@ -405,9 +405,9 @@ bdm.list() {
         transaction.db_get_meta_record tmp_db record_def
         local -A record="$record_def"
         ! utils.find_bootstrap_sh "$df_name" bootstrap_file || {
-            local bootstrap_sh_status="✔"
-            [[ "${record[hash]}" == "$(utils.hash_file "$bootstrap_file")" ]] ||
-                bootstrap_sh_status="*"
+            local bootstrap_sh_status="✔" bootstrap_hash=''
+            cache.hash_file "$bootstrap_file" bootstrap_hash
+            [[ "${record[hash]}" == "$bootstrap_hash" ]] || bootstrap_sh_status="*"
         }
 
         # shellcheck disable=SC2034

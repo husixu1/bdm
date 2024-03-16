@@ -36,6 +36,12 @@ utils.get_ctime_ms() {
     printf '%s' "$(date -d "$(stat -c %z "$1")" +%s.%09N)"
 }
 
+utils.get_file_stat() {
+    local stat=''
+    stat="$(stat -c '%z:SIZE:%s' "$1")" || return 1
+    printf '%s' "$(date -d "${stat%:SIZE:*}" +%s.%09N):${stat#*:SIZE:}"
+}
+
 # $1: path to the file
 # print: file hash
 utils.hash_file() {
@@ -68,8 +74,12 @@ utils.compare_directories() {
             [[ -d "$path1" && -d "$path2" ]] || return 1
 
         # Test path1 == path2
-        [[ ! -f "$path2" ]] ||
-            [[ $(utils.hash_file "$path1") == $(utils.hash_file "$path2") ]] || return 1
+        [[ ! -f "$path2" ]] || {
+            local hash_1='' hash_2=''
+            cache.hash_file "$path1" hash_1
+            cache.hash_file "$path2" hash_2
+            [[ "$hash_1" == "$hash_2" ]]
+        } || return 1
     done
     return 0
 }

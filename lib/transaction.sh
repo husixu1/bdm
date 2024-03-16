@@ -85,10 +85,14 @@ transaction.__prelude.start() {
     mkdir -p "$BDM_RUNTIME_DIR/vars"
     bootstrap.generate_vars "$txn_name" || return 1
 
+    # Get hash of bootstrap.sh
+    local bootstrap_hash=''
+    [[ ! -f "bootstrap.sh" ]] || cache.hash_file "bootstrap.sh" bootstrap_hash
+
     # Record metadata
     # shellcheck disable=SC2034
     local -A meta_record=(
-        [id]='meta' [hash]="$(utils.hash_file "bootstrap.sh" 2>/dev/null)"
+        [id]='meta' [hash]="$bootstrap_hash"
         [bdmver]="$BDM_VERSION" [time]="$(date +%s)"
         [bootstrap_cache]="$bootstrap_uuid" [vars_file_cache]="$vars_file_uuid"
     )
@@ -255,16 +259,23 @@ transaction.__warn_filter_applied_on_dir() { log.wrn "Filter ($1) cannot be appl
 # $3: (optional) filter
 transaction.__filter_compare() {
     local filter="${3:-cat}" hash_1='' hash_2=''
+
     local loader="cat" && [[ -r "$1" ]] || loader="sudo cat"
-    hash_1="$(set -o pipefail && $loader "$1" | eval "$filter" | utils.hash_file -)" || {
+    [[ "$filter" != cat ]] || cache.hash_file "$1" hash_1 "$loader"
+    [[ "$filter" == cat ]] ||
+        hash_1="$(set -o pipefail && $loader "$1" | eval "$filter" | utils.hash_file -)" || {
         log.err "Filter '$filter' on '$1' failed, using 'cat' instead"
-        hash_1="$(set -o pipefail && $loader "$1" | utils.hash_file -)"
+        cache.hash_file "$1" hash_1 "$loader"
     }
+
     local loader="cat" && [[ -r "$2" ]] || loader="sudo cat"
-    hash_2="$(set -o pipefail && $loader "$2" | eval "$filter" | utils.hash_file -)" || {
+    [[ "$filter" != cat ]] || cache.hash_file "$2" hash_2 "$loader"
+    [[ "$filter" == cat ]] ||
+        hash_2="$(set -o pipefail && $loader "$2" | eval "$filter" | utils.hash_file -)" || {
         log.err "Filter '$filter' on '$2' failed, using 'cat' instead"
-        hash_2="$(set -o pipefail && $loader "$2" | utils.hash_file -)"
+        cache.hash_file "$2" hash_2 "$loader"
     }
+
     [[ "$hash_1" == "$hash_2" ]]
 }
 
@@ -358,8 +369,12 @@ transaction.try_decrypt() {
         return 1
     }
 
-    [[ "$dec_src" == "$src" ]] ||
-        [[ "$(utils.hash_file "$dec_src")" == "$(utils.hash_file "$src")" ]] || {
+    [[ "$dec_src" == "$src" ]] || {
+        local hash_src='' hash_dec='' &&
+            cache.hash_file "$src" hash_src &&
+            cache.hash_file "$dec_src" hash_dec &&
+            [[ "$hash_src" == "$hash_dec" ]]
+    } || {
         log.err "Decrypted '$src.bdmenc' does not match '$src'."
         log.err "Please either remove or encrypt '$src'."
         return 1
