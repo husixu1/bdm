@@ -71,6 +71,13 @@ dotfile.__uninstall() (
     local pkg_root="$1" pkg_name=''
     pkg_name="$(basename "$pkg_root")"
 
+    # Change to pkg_root if possible
+    [[ ! -d "$pkg_root" ]] ||
+        ! pushd "$pkg_root" >/dev/null 2>&1 ||
+        trap "popd >/dev/null || exit 1
+            unset LOG_INDENT
+            trap - RETURN" RETURN
+
     # Package_root might be missing, but that shouldn't affect unintsall
     transaction.start "$pkg_name"
     if transaction.uninstall "$pkg_name"; then

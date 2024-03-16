@@ -267,3 +267,80 @@ bdm.edit() {
     }
     bdm.__edit_file "$df_dir/${record[source]}"
 }
+
+bdm.encrypt() {
+    local -a files=("$@") existing_files=()
+    local file=''
+    for file in "${files[@]}"; do
+        [[ -e "$file" ]] || {
+            log.err "File '$file' does not exist."
+            return 1
+        }
+        [[ ! -e "$file.bdmenc" ]] || existing_files+=("$file.bdmenc")
+
+    done
+    [[ "${#existing_files[@]}" -eq 0 ]] || {
+        for file in "${existing_files[@]}"; do
+            log.wrn "File '$file' already exists."
+        done
+        read -r -p "Overwrite? [y/N] " ans
+        [[ $ans == [yY] ]] || return
+    }
+
+    local passwd='' iters=''
+    utils.get_encrypt_params passwd iters || return
+
+    # If no files provided, read from stdin
+    [[ "${#files[@]}" -gt 0 ]] || {
+        utils.encrypt_file "$passwd" \
+            <(IFS= read -er -p "Cleartext (^D to finish):"$'\n' -d $'\04' c && printf '%s' "$c") \
+            >(c="$(cat)" && echo "$c") "$iters"
+        return
+    }
+
+    # Encrypt files
+    for file in "${files[@]}"; do
+        log.inf "Encrypting '$file'"
+        utils.encrypt_file "$passwd" "$file" "$file.bdmenc" "$iters"
+    done
+}
+
+bdm.decrypt() {
+    local -a files=("$@") existing_files=()
+    local file=''
+    for file in "${files[@]}"; do
+        [[ -e "$file" ]] || {
+            log.err "File '$file' does not exist."
+            return 1
+        }
+        [[ $file =~ \.bdmenc$ ]] || {
+            log.err "File '$file' is not a .bdmenc file."
+            return 1
+        }
+        [[ ! -e "${file%.bdmenc}" ]] || existing_files+=("${file%.bdmenc}")
+    done
+    [[ "${#existing_files[@]}" -eq 0 ]] || {
+        for file in "${existing_files[@]}"; do
+            log.wrn "File '$file' already exists."
+        done
+        read -r -p "Overwrite? [y/N] " ans
+        [[ $ans == [yY] ]] || { log.inf "Not decrypting anything." && return; }
+    }
+
+    local passwd='' iters=''
+    utils.get_encrypt_params passwd iters || return
+
+    # If no files provided, read from stdin
+    [[ "${#files[@]}" -gt 0 ]] || {
+        utils.decrypt_file "$passwd" \
+            <(IFS= read -er -p "Cyphertext (^D to finish):"$'\n' -d $'\04' c && printf '%s' "$c") \
+            >(c="$(cat)" && echo "$c")
+        return
+    }
+
+    # Decrypt files
+    for file in "${files[@]}"; do
+        log.inf "Decrypting '$file'"
+        utils.decrypt_file "$passwd" "$file" "${file%.bdmenc}"
+    done
+}

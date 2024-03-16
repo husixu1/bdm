@@ -180,6 +180,85 @@ utils.get_stack() {
     echo -n "${message}${STACK}" >&2
 }
 
+# Read password securely and print it to stdout without '\n' (prompt on stderr)
+# $1: Prompt string
+# $2: Result variable name that stores the password
+# shellcheck disable=SC2178 disable=SC2179
+utils.askpass() {
+    local prompt="$1" c=''
+    local -n __res_ref="$2"
+    while IFS='' read -p "$prompt" -r -s -n 1 c; do
+        [[ $c != $'\0' ]] || break
+        [[ $c != $'\x7f' ]] || {
+            [[ "${#__res_ref}" -gt 0 ]] || { prompt=$'' && continue; }
+            prompt=$'\b \b' && __res_ref="${__res_ref%?}" && continue
+        }
+        prompt='*'
+        __res_ref+="$c"
+    done
+    printf %s $'\033[2K\r' >&2
+}
+
+# Get the parameters for encryption/decryption
+# $1: Name of the variables that store the password
+# $2: Name of the variables that store the iterations
+utils.get_encrypt_params() {
+    local -n __passwd_ref="$1" __iters_ref="$2"
+
+    # Get encryption iterations
+    __iters_ref="${CONF__bdm__openssl_iters:-100000}"
+
+    # Get password
+    __passwd_ref=''
+    [[ -z "$CONF__bdm__openssl_keyfile" ]] || {
+        [[ -f "$CONF__bdm__openssl_keyfile" ]] || {
+            log.err "Keyfile '$CONF__bdm__openssl_keyfile' does not exist."
+            return 1
+        }
+        __passwd_ref="$(cat "$CONF__bdm__openssl_keyfile")"
+    }
+    [[ "$__passwd_ref" ]] || utils.askpass "Encryption password: " "$1"
+}
+
+# $1: Key
+# $2: Input file
+# $3: Output file name
+# $4: Encrypt iters
+# See https://security.stackexchange.com/questions/3959
+utils.encrypt_file() {
+    local key="$1" infile="$2" outfile="$3" iters="$4"
+    command -v openssl >/dev/null || { log.err "openssl not found" && return 1; }
+    [[ -e "$infile" ]] || { log.err "Input file '$infile' does not exist" && return 1; }
+    { echo -n "i=$iters" | base64 -w0 && echo -n ':' &&
+        openssl enc -aes-256-cbc -base64 -A -iter "$iters" -pbkdf2 \
+            -pass file:<(builtin printf %s "$key") \
+            -in "$infile"; } >"$outfile"
+}
+
+# $1: Key
+# $2: Input file
+# $3: Output file name
+# Note: The out file will be overwritten if it exists,
+# and will be deleted if decryption fails, reardless its previous status.
+utils.decrypt_file() {
+    local key="$1" infile="$2" outfile="$3" params='' iters='' fd=''
+    command -v openssl >/dev/null || { log.err "openssl not found" && return 1; }
+    [[ -e "$infile" ]] || { log.err "Input file '$infile' does not exist" && return 1; }
+    # Make a file descriptor to support both file and pipe
+    exec {fd}<"$infile" || { log.err "Cannot read '$infile'" && return 1; }
+    # Readonly necessary params ($fd is a pipe, we cannot read twice)
+    IFS= read -r -d ':' params <&"$fd"
+    { params="$(printf %s "$params" | base64 -d -w0 2>/dev/null)" &&
+        [[ "$params" =~ ^i=([0-9]+)$ ]] && iters="${BASH_REMATCH[1]}"; } ||
+        { log.err "Cannot read encryption parameters" && return 1; }
+    [[ "$iters" -gt 0 ]] || { log.err "Invalid iters '$iters'" && return 1; }
+    openssl enc -d -aes-256-cbc -base64 -A -iter "$iters" -pbkdf2 \
+        -pass file:<(builtin printf %s "$key") \
+        -out "$outfile" <&"$fd" ||
+        { res=$? && rm -f -- "${outfile:?}" && return $res; }
+    exec {fd}<&-
+}
+
 # Logging ######################################################################
 ################################################################################
 # $1: prefix

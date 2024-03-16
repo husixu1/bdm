@@ -1797,6 +1797,157 @@ test_erroneous_filter() {
     assert_equals "some spice" "$(tail -n 1 "$tgt_dir/file1_copy")"
 } 1>&"$_OUT"
 
+__init_encrypt_cfg() {
+    __test.update_bdmrc <<EOF
+CONF__bdm__openssl_keyfile="$tgt_dir/keyfile"
+CONF__bdm__openssl_iters=1000
+EOF
+    echo "some password" >|"$tgt_dir/keyfile"
+}
+
+test_decryption_install() {
+    __init_encrypt_cfg
+
+    bdm.encrypt file1
+    rm file1
+    assert "[[ -f  file1.bdmenc ]]"
+    assert_fail "[[ -f file1 ]]"
+
+    transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/file1_copy" "$(id -u)" "$(id -g)" 755
+    assert_equals 0 $?
+    transaction.commit pkg
+    assert_equals 0 $?
+
+    assert "[[ -f file1 ]]"
+    assert "[[ -f '$tgt_dir/file1_copy' ]]"
+} 1>&"$_OUT"
+
+test_decryption_failure() {
+    __init_encrypt_cfg
+    local file1_content=''
+    file1_content="$(cat file1)"
+
+    # Encrypt file1
+    bdm.encrypt file1
+
+    # Change password
+    echo "new password" >|"$tgt_dir/keyfile"
+
+    # Decrypt over existing src
+    transaction.start pkg
+    local stderr=''
+    stderr="$(transaction.install_copy pkg file1 "$tgt_dir/file1_copy" "$(id -u)" "$(id -g)" 755 2>&1 >/dev/null)"
+    assert_not_equals 0 $?
+    assert_matches '.*Failed to decrypt.*' "$stderr"
+
+    assert "[[ -f file1 ]]"
+    assert_equals "$file1_content" "$(cat file1)"
+    assert_fail "[[ -f '$tgt_dir/file1_copy' ]]"
+
+    # Remove src
+    rm file1
+    assert "[[ -f  file1.bdmenc ]]"
+    assert_fail "[[ -f file1 ]]"
+
+    # Decrypt over removed src
+    transaction.start pkg
+    local stderr=''
+    stderr="$(transaction.install_copy pkg file1 "$tgt_dir/file1_copy" "$(id -u)" "$(id -g)" 755 2>&1 >/dev/null)"
+    assert_not_equals 0 $?
+    assert_matches '.*Failed to decrypt.*' "$stderr"
+
+    assert_fail "[[ -f file1 ]]"
+    assert_fail "[[ -f '$tgt_dir/file1_copy' ]]"
+} 1>&"$_OUT"
+
+test_decryption_uninstall() {
+    __init_encrypt_cfg
+
+    bdm.encrypt file1
+
+    # Install
+    transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/file1_copy" "$(id -u)" "$(id -g)" 755
+    assert_equals 0 $?
+    transaction.commit pkg
+    assert_equals 0 $?
+
+    assert "[[ -f file1 ]]"
+    assert "[[ -f '$tgt_dir/file1_copy' ]]"
+
+    # Uninstall
+    transaction.start pkg
+    transaction.uninstall pkg
+    assert_equals 0 $?
+    transaction.commit pkg
+    assert_equals 0 $?
+
+    assert "[[ -f file1.bdmenc ]]"
+    assert_fail "[[ -f file1 ]]"
+    assert_fail "[[ -f '$tgt_dir/file1_copy' ]]"
+} 1>&"$_OUT"
+
+test_decryption_uninstall_changed() {
+    __init_encrypt_cfg
+
+    bdm.encrypt file1
+
+    # Install 1
+    transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/tgt1" "$(id -u)" "$(id -g)" 755
+    assert_equals 0 $?
+    transaction.commit pkg
+    assert_equals 0 $?
+
+    assert "[[ -f file1 ]]"
+    assert "[[ -f '$tgt_dir/tgt1' ]]"
+    assert_no_diff file1 "$tgt_dir/tgt1"
+
+    # Change encrypted file
+    mv file1 file1.bak
+    echo "new cat" >|file1
+    rm file1.bdmenc
+    bdm.encrypt file1
+    mv file1.bak file1
+
+    # Uninstall 1
+    transaction.start pkg
+    transaction.uninstall pkg
+    assert_equals 0 $?
+    transaction.commit pkg
+    assert_equals 0 $?
+
+    assert "[[ -f file1.bdmenc ]]"
+    assert_fail "[[ -f file1 ]]"
+    assert_fail "[[ -f '$tgt_dir/tgt1' ]]"
+
+    # Install 2
+    transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/tgt1" "$(id -u)" "$(id -g)" 755
+    assert_equals 0 $?
+    transaction.commit pkg
+    assert_equals 0 $?
+
+    assert "[[ -f file1 ]]"
+    assert "[[ -f '$tgt_dir/tgt1' ]]"
+    assert_no_diff file1 "$tgt_dir/tgt1"
+
+    # Change decrypted file
+    echo "more cat" >>file1
+
+    # Uninstall 2
+    transaction.start pkg
+    transaction.uninstall pkg
+    assert_equals 0 $?
+    transaction.commit pkg
+    assert_equals 0 $?
+
+    assert "[[ -f file1.bdmenc ]]"
+    assert "[[ -f file1 ]]"
+    assert_fail "[[ -f '$tgt_dir/tgt1' ]]"
+} 1>&"$_OUT"
+
 # Error tests -----------------------------------------------------------------
 
 test_src_outside_directory_error() {

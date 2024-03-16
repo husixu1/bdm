@@ -69,7 +69,7 @@ transaction.__prelude.start() {
 
     # Get old bootstrap file cache uuid (or generate a new one)
     local bootstrap_uuid="${record[bootstrap_cache]}"
-    [[ -n $bootstrap_uuid ]] ||
+    [[ ! -f "bootstrap.sh" || -n $bootstrap_uuid ]] ||
         bootstrap_uuid="$(transaction.add_cache "$txn_name" "bootstrap.sh")" || {
         transaction.__error_cache_failed "bootstrap.sh"
         return 1
@@ -329,6 +329,41 @@ transaction.add_cache() {
 # $2: cache uuid
 transaction.remove_cache() {
     [[ ! -e "${BDM_PERSIST_DIR:?}/$1/$2" ]] || rm -rf "${BDM_PERSIST_DIR:?}/$1/$2"
+}
+
+# $1: src path
+# shellcheck disable=SC2064
+transaction.try_decrypt() {
+    local src="$1"
+
+    # If encrypted source does not exist, we assume the source is not encrypted
+    [[ -f "$src.bdmenc" ]] || return 0
+    log.inf "Decrypting '$src.bdmenc' ..."
+
+    # If source doesn't exist, decrypt the encrypted source
+    local dec_src="$src"
+
+    # If source exist, decrypt and compare.
+    [[ ! -f "$src" ]] || {
+        dec_src="$BDM_RUNTIME_DIR/decrypt/$src"
+        mkdir -p -- "$(dirname "$BDM_RUNTIME_DIR/decrypt/$src")"
+        trap "rm -f -- ${dec_src@Q}; trap - RETURN" RETURN
+    }
+
+    # Decrypt source file
+    local pass='' iters=''
+    { utils.get_encrypt_params pass iters &&
+        utils.decrypt_file "$pass" "$src.bdmenc" "$dec_src" "$iters"; } || {
+        log.err "Failed to decrypt '$src.bdmenc'."
+        return 1
+    }
+
+    [[ "$dec_src" == "$src" ]] ||
+        [[ "$(utils.hash_file "$dec_src")" == "$(utils.hash_file "$src")" ]] || {
+        log.err "Decrypted '$src.bdmenc' does not match '$src'."
+        log.err "Please either remove or encrypt '$src'."
+        return 1
+    }
 }
 
 # $1: src path
@@ -738,7 +773,8 @@ transaction.__prelude.install_link() {
     conflict="$6"
     filter="$7"
 
-    transaction.check_src_path "$2" || return 1
+    transaction.try_decrypt "$src" || return
+    transaction.check_src_path "$src" || return
 
     # error if same target installed twice
     # shellcheck disable=SC2317
@@ -862,7 +898,8 @@ transaction.__prelude.install_copy() {
     conflict="$7"
     filter="$8"
 
-    transaction.check_src_path "$src" || return 1
+    transaction.try_decrypt "$src" || return
+    transaction.check_src_path "$src" || return
     # Decide type and default permission
     if [[ -f "$src" ]]; then
         src_type='file'
@@ -1001,7 +1038,8 @@ transaction.__prelude.install_template() {
     conflict="$7"
     filter="$8"
 
-    transaction.check_src_path "$src" || return 1
+    transaction.try_decrypt "$src" || return
+    transaction.check_src_path "$src" || return
     # Src must be a file
     [[ -f "$src" ]] || {
         transaction.__error_src_not_file "$src"
@@ -1166,12 +1204,13 @@ transaction.__prelude.uninstall() {
         local src_cache="${record[src_cache]}" tgt_cache="${record[tgt_cache]}"
         local type="${record[type]}" filter="${record[filter]}"
 
-        # Remove decrypted source if correctly managed and not changed
-        # This assume that all bdm_enc file is created by encrypting the src
-        # TODO: can we savfely remove src?
-        [[ ! -f "${src}.bdm_enc" ]] ||
+        # Remove decrypted source if correctly managed and not changed.
+        # This assume that all.bdmenc file is created by encrypting the src.
+        [[ "$PWD" != "$BDM_DOTFILE_ROOT/"*"/$txn_name" ]] ||
+            [[ ! -f "$src.bdmenc" ]] ||
             ! transaction.check_cache "$txn_name" "$src" "$src_cache" "$filter" || {
-            rm -f -- "${src:?}"
+            log.inf "Removing '$src' since '$src.bdmenc' exist ..."
+            rm -f -- "${src:?}" # No need to sudo since it's in the source dir
         }
 
         # Trash target

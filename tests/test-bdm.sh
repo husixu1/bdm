@@ -653,3 +653,91 @@ test_prune() {
     assert_fail "[[ -f '$BDM_DB_DIR/test.db' ]]"
     assert "[[ -f '$BDM_PERSIST_DIR/test/aaa' ]]"
 } 1>&"$_OUT"
+
+test_encrypt() {
+    __test.update_bdmrc <<EOF
+CONF__bdm__openssl_keyfile="$tgt_dir/keyfile"
+CONF__bdm__openssl_iters=1000
+EOF
+    echo "some password" >|"$tgt_dir/keyfile"
+    echo "Plaintext" >|"$tgt_dir/file1"
+    bdm.encrypt "$tgt_dir/file1"
+    assert "[[ -f '$tgt_dir/file1.bdmenc' ]]"
+
+    export PASSWD="'some password"
+    utils.decrypt_file "some password" "$tgt_dir/file1.bdmenc" "$tgt_dir/dec1"
+    assert_no_diff "$tgt_dir/dec1" "$tgt_dir/file1"
+} 1>&"$_OUT"
+
+test_encrypt_decrypt() {
+    __test.update_bdmrc <<EOF
+CONF__bdm__openssl_keyfile="$tgt_dir/keyfile"
+CONF__bdm__openssl_iters=1000
+EOF
+    echo "some password" >|"$tgt_dir/keyfile"
+    echo "Plaintext" >|"$tgt_dir/file1"
+    bdm.encrypt "$tgt_dir/file1"
+    assert "[[ -f '$tgt_dir/file1.bdmenc' ]]"
+
+    cp "$tgt_dir/file1.bdmenc" "$tgt_dir/file2.bdmenc"
+    bdm.decrypt "$tgt_dir/file2.bdmenc"
+    assert "[[ -f '$tgt_dir/file2' ]]"
+
+    assert_no_diff "$tgt_dir/file1" "$tgt_dir/file2"
+
+    # Decryption should work even if iters changed
+    __test.update_bdmrc <<EOF
+CONF__bdm__openssl_keyfile="$tgt_dir/keyfile"
+CONF__bdm__openssl_iters=1000000
+EOF
+    cp "$tgt_dir/file1.bdmenc" "$tgt_dir/file3.bdmenc"
+    bdm.decrypt "$tgt_dir/file3.bdmenc"
+    assert "[[ -f '$tgt_dir/file3' ]]"
+    assert_no_diff "$tgt_dir/file1" "$tgt_dir/file3"
+} 1>&"$_OUT"
+
+test_install_uninstall_decrypt() {
+    __test.update_bdmrc <<EOF
+CONF__bdm__openssl_keyfile="$src_dir/keyfile"
+CONF__bdm__openssl_iters=1000
+EOF
+    echo "some password" >|"$src_dir/keyfile"
+    echo "Plaintext" >|"$src_dir/file1"
+    bdm.encrypt "$src_dir/file1"
+    assert "[[ -f '$src_dir/file1.bdmenc' ]]"
+
+    # Remove plaintext file
+    rm -f "$src_dir/file1"
+    assert_fail "[[ -f '$src_dir/file1' ]]"
+
+    cat >|"$src_dir/bootstrap.sh" <<EOF
+#!/bin/bash
+dotfile.install() {
+    L file1 '$tgt_dir'/link1
+}
+EOF
+
+    # File correctly installed
+    bdm.main install --install-depends test <<<$'Y\n'
+    assert "[[ -L '$tgt_dir/link1' ]]"
+    assert "[[ '$tgt_dir/link1' -ef '$src_dir/file1' ]]"
+
+    # File correctly uninstalled, decrypted source also uninstalled
+    bdm.main uninstall test <<<$'Y\n'
+    assert_fail "[[ -f '$tgt_dir/link1' ]]"
+    assert_fail "[[ -f '$src_dir/file1' ]]"
+
+    # Install again
+    bdm.main install --install-depends test <<<$'Y\n'
+    assert "[[ -L '$tgt_dir/link1' ]]"
+    assert "[[ '$tgt_dir/link1' -ef '$src_dir/file1' ]]"
+
+    # change file1 content
+    echo "meow meow" >|"$src_dir/file1"
+
+    # File correctly uninstalled, decrypted source kept since changed
+    bdm.main uninstall test <<<$'Y\n'
+    assert_fail "[[ -f '$tgt_dir/link1' ]]"
+    assert "[[ -f '$src_dir/file1' ]]"
+    assert_no_diff <(echo "meow meow") "$src_dir/file1"
+} 1>&"$_OUT"

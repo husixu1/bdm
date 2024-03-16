@@ -153,9 +153,12 @@ bdm.uninstall() {
 
     for dotfile in "${dotfiles[@]}"; do
         log.inf "Uninstalling $dotfile ..."
+        utils.find_bootstrap_sh "$dotfile" bootstrap_path || continue
+        bootstrap_paths+=("$bootstrap_path")
+        bs_dir="${bootstrap_path%/*}"
 
         # uninstall dotfiles
-        (dotfile.__uninstall "$dotfile") || {
+        (dotfile.__uninstall "$bs_dir") || {
             log.wrn "Failed uninstalling $dotfile"
             return 1
         }
