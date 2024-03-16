@@ -181,15 +181,17 @@ bdm.main() {
     esac
 
     case $cmd in
-    install) bdm.install "$@" ;;
-    uninstall) bdm.uninstall "$@" ;;
-    update) bdm.update "${@:-all}" ;;
-    list) bdm.list "${@:-all}" ;;
-    info) bdm.info "$@" ;;
-    edit) bdm.edit "$@" ;;
-    collect) bdm.collect "$@" ;;
-    prune) bdm.prune "$@" ;;
-    new) bdm.new "$@" ;;
+    i | install) bdm.install "$@" ;;
+    U | uninstall) bdm.uninstall "$@" ;;
+    u | update) bdm.update "${@:-all}" ;;
+    l | list) bdm.list "${@:-all}" ;;
+    I | info) bdm.info "$@" ;;
+    e | edit) bdm.edit "$@" ;;
+    c | collect) bdm.collect "$@" ;;
+    p | prune) bdm.prune "$@" ;;
+    n | new) bdm.new "$@" ;;
+    E | encrypt) bdm.encrypt "$@" ;;
+    D | decrypt) bdm.decrypt "$@" ;;
     *)
         log.err "Command '$cmd' not recognized."
         bdm.__print_help
