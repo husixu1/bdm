@@ -32,16 +32,6 @@ utils.split_args() {
     [[ -z $q ]] || { log.err "Error parsing '$str'." && return 1; }
 }
 
-utils.get_ctime_ms() {
-    printf '%s' "$(date -d "$(stat -c %z "$1")" +%s.%09N)"
-}
-
-utils.get_file_stat() {
-    local stat=''
-    stat="$(stat -c '%z:SIZE:%s' "$1")" || return 1
-    printf '%s' "$(date -d "${stat%:SIZE:*}" +%s.%09N):${stat#*:SIZE:}"
-}
-
 # $1: path to the file
 # print: file hash
 utils.hash_file() {

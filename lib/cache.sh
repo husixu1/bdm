@@ -39,10 +39,10 @@ cache.__prelude_wrapper_fs() {
         declare -g "${__PFX}_fs_loaded=true"
         # Only save files once on exit since saving takes relatively long time
         utils.trap_add "cache.save_files" EXIT
-    }
 
-    typeset -p "${__PFX}_f_stat" &>/dev/null || declare -gA "${__PFX}_f_stat=()"
-    typeset -p "${__PFX}_f_hash" &>/dev/null || declare -gA "${__PFX}_f_hash=()"
+        typeset -p "${__PFX}_f_stat" &>/dev/null || declare -gA "${__PFX}_f_stat=()"
+        typeset -p "${__PFX}_f_hash" &>/dev/null || declare -gA "${__PFX}_f_hash=()"
+    }
 
     # map file path to their ctime:size
     local -n c_f_stat="${__PFX}_f_stat"
@@ -76,15 +76,15 @@ cache.__prelude_fs.save_files() {
 # $3: (optional) File loader, must be 'cat' or 'sudo cat'. Empty means 'cat'.
 cache.__prelude_fs.hash_file() {
     [[ -e "$1" ]] || return 1
-    local __path="" __file_stat=''
-    __path="$(realpath -s "$1")"
-    __file_stat="$(utils.get_file_stat "$__path")" || return 1
-    [[ -v c_f_stat["$__path"] && "${c_f_stat["$__path"]}" == "$__file_stat" ]] || {
+    local __path="$1" __stat=''
+    [[ "${1:0:1}" == / ]] || __path="$PWD/$1"
+    __stat="$(stat -Lc '%.9Z:%s' "$1")" || return 1
+    [[ -v c_f_stat["$__path"] && "${c_f_stat["$__path"]}" == "$__stat" ]] || {
         [[ -z "$3" || "$3" == "cat" || "$3" == "sudo cat" ]] || {
             log.err "Internal Error: Invalid file loader: $3"
             return 1
         }
-        c_f_stat["$__path"]="$__file_stat"
+        c_f_stat["$__path"]="$__stat"
         c_f_hash["$__path"]="$(${3:-cat} "$__path" | utils.hash_file -)"
     }
     local -n __res_ref="$2"
@@ -101,16 +101,16 @@ cache.__prelude_wrapper_db() {
         [[ ! -f "$BDM_CACHE_DIR/db.cache" ]] ||
             source "$BDM_CACHE_DIR/db.cache"
         declare -g "${__PFX}_db_loaded=true"
-    }
 
-    typeset -p "${__PFX}_uuid_d" &>/dev/null || declare -gA "${__PFX}_uuid_d=()"
-    typeset -p "${__PFX}_d_uuid" &>/dev/null || declare -gA "${__PFX}_d_uuid=()"
-    typeset -p "${__PFX}_uuid_t" &>/dev/null || declare -gA "${__PFX}_uuid_t=()"
-    typeset -p "${__PFX}_t_uuid" &>/dev/null || declare -gA "${__PFX}_t_uuid=()"
-    typeset -p "${__PFX}_db_c" &>/dev/null || declare -gA "${__PFX}_db_c=()"
-    typeset -p "${__PFX}_db_h" &>/dev/null || declare -gA "${__PFX}_db_h=()"
-    typeset -p "${__PFX}_db_t" &>/dev/null || declare -gA "${__PFX}_db_t=()"
-    typeset -p "${__PFX}_t_db" &>/dev/null || declare -gA "${__PFX}_t_db=()"
+        typeset -p "${__PFX}_uuid_d" &>/dev/null || declare -gA "${__PFX}_uuid_d=()"
+        typeset -p "${__PFX}_d_uuid" &>/dev/null || declare -gA "${__PFX}_d_uuid=()"
+        typeset -p "${__PFX}_uuid_t" &>/dev/null || declare -gA "${__PFX}_uuid_t=()"
+        typeset -p "${__PFX}_t_uuid" &>/dev/null || declare -gA "${__PFX}_t_uuid=()"
+        typeset -p "${__PFX}_db_c" &>/dev/null || declare -gA "${__PFX}_db_c=()"
+        typeset -p "${__PFX}_db_h" &>/dev/null || declare -gA "${__PFX}_db_h=()"
+        typeset -p "${__PFX}_db_t" &>/dev/null || declare -gA "${__PFX}_db_t=()"
+        typeset -p "${__PFX}_t_db" &>/dev/null || declare -gA "${__PFX}_t_db=()"
+    }
 
     # map adhoc uuids to dbs (basename without .db suffx)
     local -n c_uuid_db="${__PFX}_uuid_d"
@@ -199,7 +199,7 @@ cache.__load_dbs() {
         old_ctimes+="${c_db_ctime["$db"]} $db.db"$'\n'
     done
     for db_file in "${db_files[@]}"; do
-        new_ctimes+="$(utils.get_ctime_ms "$db_file") $db_file"$'\n'
+        new_ctimes+="$(stat -Lc '%.9Z' "$db_file") $db_file"$'\n'
     done
     mapfile -t add_dbs < <(comm -13 \
         <(sort <<<"$old_ctimes") <(sort <<<"$new_ctimes"))
@@ -350,16 +350,16 @@ cache.__prelude_wrapper_df() {
         cache.hash_file "$BDM_RC_RESULT" new_hash
         [[ $new_hash != "$c_bdmrc_hash" ]] || declare -g "${__PFX}_br_c=false"
         declare -g "${__PFX}_br_h=$new_hash"
-    }
 
-    # local cache_file="${BDM_CACHE_DIR}/dotfiles.cache"
-    typeset -p "${__PFX}_df_c" &>/dev/null || declare -gA "${__PFX}_df_c=()"
-    typeset -p "${__PFX}_df_h" &>/dev/null || declare -gA "${__PFX}_df_h=()"
-    typeset -p "${__PFX}_df_t" &>/dev/null || declare -gA "${__PFX}_df_t=()"
-    typeset -p "${__PFX}_t_df" &>/dev/null || declare -gA "${__PFX}_t_df=()"
-    typeset -p "${__PFX}_df_d" &>/dev/null || declare -gA "${__PFX}_df_d=()"
-    typeset -p "${__PFX}_df_v" &>/dev/null || declare -gA "${__PFX}_df_v=()"
-    typeset -p "${__PFX}_df_C" &>/dev/null || declare -gA "${__PFX}_df_C=()"
+        # local cache_file="${BDM_CACHE_DIR}/dotfiles.cache"
+        typeset -p "${__PFX}_df_c" &>/dev/null || declare -gA "${__PFX}_df_c=()"
+        typeset -p "${__PFX}_df_h" &>/dev/null || declare -gA "${__PFX}_df_h=()"
+        typeset -p "${__PFX}_df_t" &>/dev/null || declare -gA "${__PFX}_df_t=()"
+        typeset -p "${__PFX}_t_df" &>/dev/null || declare -gA "${__PFX}_t_df=()"
+        typeset -p "${__PFX}_df_d" &>/dev/null || declare -gA "${__PFX}_df_d=()"
+        typeset -p "${__PFX}_df_v" &>/dev/null || declare -gA "${__PFX}_df_v=()"
+        typeset -p "${__PFX}_df_C" &>/dev/null || declare -gA "${__PFX}_df_C=()"
+    }
 
     # Map dotfile name to ctimes
     local -n c_df_ctime="${__PFX}_df_c"
@@ -430,10 +430,11 @@ cache.__load_df() {
     local df_dir="$1" df_name='' new_ctime='' new_hash_bs='' new_hash_vars=''
     local bootstrap_path="$df_dir/bootstrap.sh"
     df_name="$(basename "$df_dir")"
-    new_ctime="$(utils.get_ctime_ms "$bootstrap_path")"
+    new_ctime="$(stat -Lc '%.9Z' "$bootstrap_path")"
     bootstrap.generate_vars "$df_name" || return 1
     cache.hash_file "$bootstrap_path" new_hash_bs
-    cache.hash_file "$BDM_RUNTIME_DIR/vars/$df_name" new_hash_vars
+    # Directly hash since the cache will always miss for vars file
+    new_hash_vars="$(utils.hash_file "$BDM_RUNTIME_DIR/vars/$df_name")"
 
     local bootstrap_changed=true
     [[ $new_ctime != "${c_df_ctime["$df_name"]}" ]] ||
@@ -641,12 +642,12 @@ cache.__prelude_df.find_dotfiles_by_tags() {
 # $1: Result array
 # ${@:2}: list of dotfiles or tags. 'all' or 't:all' to specify all dotfiles.
 cache.__prelude_df.filter_valid_dotfiles() {
-    cache.__load_all_dfs
     local -n __res_ref="$1" && shift
     local -a items=("$@")
+    local all_df_loaded=false
     [[ $# -eq 1 && ($1 == "all" || $1 == "t:all") ]] && {
-        items=()
-        cache.get_all_dotfiles items
+        cache.__load_all_dfs
+        items=("${!c_df_ctime[@]}") all_df_loaded=true
     }
 
     # filter out invalid dotfiles and tags
@@ -665,7 +666,10 @@ cache.__prelude_df.filter_valid_dotfiles() {
     done
 
     local -a extra_dotfiles=()
-    cache.find_dotfiles_by_tags extra_dotfiles "${filter_tags[@]}"
+    [[ "${#filter_tags[@]}" -eq 0 ]] || {
+        "$all_df_loaded" || cache.__load_all_dfs
+        cache.find_dotfiles_by_tags extra_dotfiles "${filter_tags[@]}"
+    }
     for dotfile in "${extra_dotfiles[@]}"; do valid_dotfiles["$dotfile"]=1; done
     __res_ref=("${!valid_dotfiles[@]}")
 }
