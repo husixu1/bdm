@@ -61,11 +61,25 @@ bdm.__import_libraries() {
 
     # Build library location map
     local -A lmap=()
-    while read -r line; do
-        ((++lineno))
-        [[ ! $line =~ ^'##___ARCHIVE__'([[:alnum:]_]+_[SE])'___##'$ ]] ||
-            lmap["${BASH_REMATCH[1]}"]="$lineno"
-    done <"$cur_file"
+
+    # Use grep to accelerate library loading, if available
+    ! command -v grep &>/dev/null || {
+        local line_num marker
+        while IFS=':' read -r line_num marker; do
+            marker="${marker#'##___ARCHIVE__'}"
+            marker="${marker%'___##'}"
+            lmap["$marker"]="$line_num"
+        done < <(grep -nE '^##___ARCHIVE__([[:alnum:]_]+_[SE])___##$' "$cur_file")
+    }
+
+    # Fallback to read line by line if grep is not available
+    [[ "${#lmap[@]}" -gt 0 ]] || {
+        while read -r line; do
+            ((++lineno))
+            [[ ! $line =~ ^'##___ARCHIVE__'([[:alnum:]_]+_[SE])'___##'$ ]] ||
+                lmap["${BASH_REMATCH[1]}"]="$lineno"
+        done <"$cur_file"
+    }
 
     # $1: name of the archive to extract
     bdm.__extract() {
