@@ -66,3 +66,14 @@ dotfile.post_install_all() {
     # e.g.
     # log.wrn "Further human intervention required ..."
 }
+
+dotfile.post_uninstall() {
+    : # Commands to execute after uninstalling this package
+}
+
+dotfile.post_uninstall_all() {
+    : # Commands to execute after uninstalling all packages (usually for messages)
+
+    # e.g.
+    # log.wrn "Further human intervention required ..."
+}

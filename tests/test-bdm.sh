@@ -343,6 +343,41 @@ test_uninstall() {
     assert_fail "[[ -f $tgt_dir/dst/dir1/rend3 ]]"
 } 1>&"$_OUT"
 
+test_post_uninstall_func() {
+    # create dotfiles config
+    mkdir -p "$src_dir"
+    cat >|"$src_dir/bootstrap.sh" <<-EOF
+#!/bin/bash
+
+dotfile.install() {
+    C src="file1" tgt="$tgt_dir/dir1/copy1"
+}
+
+dotfile.post_uninstall() {
+    echo "post_uninstall 1234"
+}
+
+dotfile.post_uninstall_all() {
+    echo "post_uninstall_all 5678"
+}
+EOF
+    echo "test file 1" >|"$src_dir/file1"
+
+    bdm.main install test <<<$'Y\n'
+    assert_equals 0 $?
+
+    # test dotfile installation
+    assert "[[ -f $tgt_dir/dir1/copy1 ]]"
+    assert_no_diff "$src_dir/file1" "$tgt_dir/dir1/copy1"
+
+    local stdout=""
+    stdout="$(bdm.main uninstall test)"
+    assert_equals 0 $?
+
+    assert_fail "[[ -f $tgt_dir/dir1/copy1 ]]"
+    assert_matches ".*post_uninstall 1234.*post_uninstall_all 5678.*" "$stdout"
+} 1>&"$_OUT"
+
 test_uninstall_without_src_dir() {
     __init_test_dotfile
 

@@ -162,6 +162,28 @@ bdm.uninstall() {
             log.wrn "Failed uninstalling $dotfile"
             return 1
         }
+
+        (
+            { utils.find_bootstrap_sh "$dotfile" bootstrap_path &&
+                source "$bootstrap_path" >/dev/null; } || exit 0
+            [[ $(type -t "dotfile.post_uninstall") != "function" ]] ||
+                dotfile.post_uninstall || exit
+        ) || {
+            log.wrn "Failed to execute dotfile.post_uninstall of $dotfile"
+            return 1
+        }
+    done
+
+    for dotfile in "${dotfiles[@]}"; do
+        (
+            { utils.find_bootstrap_sh "$dotfile" bootstrap_path &&
+                source "$bootstrap_path" >/dev/null; } || exit 0
+            [[ $(type -t "dotfile.post_uninstall_all") != "function" ]] ||
+                dotfile.post_uninstall_all
+        ) || {
+            log.wrn "Failed to execute dotfile.post_uninstall_all of $dotfile"
+            return 1
+        }
     done
 }
 
