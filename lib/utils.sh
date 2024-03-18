@@ -259,28 +259,73 @@ utils.decrypt_file() {
     exec {fd}<&-
 }
 
+# Run command in a clean non-interactive-login shell
+# $1: Working directory
+# $2: Fail message
+# input: command to run
+# return: return code of the command
+# See: https://unix.stackexchange.com/a/291910
+utils.clean_run() {
+    pushd "$1" >/dev/null || return 1
+    trap 'popd >/dev/null || return 1; trap - RETURN' RETURN
+    local __clean_run_res=0
+    env -i HOME="$HOME" "/proc/$$/exe" - || __clean_run_res="$?"
+    [[ $__clean_run_res -eq 0 || ! "$2" ]] || log.err "$2"
+    return "$__clean_run_res"
+}
+
+# Util functions exposed to post_(un)install(_all) and deps with method=func
+# Print: code to be sourced in the clean_run environment
+# $1: Package name. If provided, will import package-specific variables
+# shellcheck disable=SC2064
+utils.clean_run_prelude() {
+    local pkg_name="$1"
+    # Prevent recursive sourcing
+    echo "export __BDM_SOURCE='-'"
+    # Construct environment
+    echo "[[ ! -f /etc/profile    ]] || source /etc/profile"
+    echo "[[ ! -f ~/.bash_profile ]] || source ~/.bash_profile"
+    echo "[[ ! -f ~/.bash_login   ]] || source ~/.bash_login"
+    echo "[[ ! -f ~/.profile      ]] || source ~/.profile"
+    echo "[[ ! -f ~/.bashrc       ]] || source ~/.bashrc"
+    local var='' # Import bdm global variables (XDG_* for X11 support)
+    for var in LOCAL_CONFIG_DIR DISTRO "${!XDG_@}"; do
+        echo "export $var=${!var@Q}"
+    done
+    # import package_specific variables
+    [[ -z "$pkg_name" || ! -f "$BDM_RUNTIME_DIR/vars/$pkg_name" ]] ||
+        echo "source ${BDM_RUNTIME_DIR@Q}/vars/${pkg_name@Q}"
+    # Import the log functions
+    typeset -fp log.__print log.err log.wrn log.inf
+    # Import user-custom preludes
+    trap "$(shopt -p nullglob dotglob failglob); trap - RETURN" RETURN
+    shopt -s nullglob dotglob
+    shopt -u failglob
+    local -a preludes=("$BDM_DOTFILE_ROOT/.prelude/"*.sh)
+    local prelude=''
+    for prelude in "${preludes[@]}"; do
+        [[ -f "$prelude" ]] || continue
+        echo "source ${prelude@Q} || { log.err 'Failed to load '${prelude@Q}; exit 1; }"
+    done
+}
+
 # Logging ######################################################################
 ################################################################################
 # $1: prefix
 # ${@:1} messages
 log.__print() {
-    local prefix="$1"
-    shift
+    local prefix="$1" && shift
     local indent=""
-    if [[ ${LOG_INDENT:-x} =~ ^[[:digit:]]+$ ]]; then
-        for _ in $(seq "$LOG_INDENT"); do
-            indent+=" "
-        done
-    fi
+    [[ ! ${LOG_INDENT:-x} =~ ^[[:digit:]]+$ ]] ||
+        for _ in $(seq "$LOG_INDENT"); do indent+=" "; done
 
+    # First line
     echo -n "${indent}${prefix} "
-    echo "$1"
-    shift
-    indent+="    "
+    echo "$1" && shift
 
-    for line in "$@"; do
-        echo "${indent}${line}"
-    done
+    # Following lines
+    indent+="    "
+    for line in "$@"; do echo "${indent}${line}"; done
 }
 
 # env $INDENT: indent width

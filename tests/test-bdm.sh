@@ -318,6 +318,22 @@ EOF
     assert_matches ".*post_install 1234.*post_install_all 5678.*" "$stdout"
 } 1>&"$_OUT"
 
+test_post_install_func_recursion_prevention() {
+    # create dotfiles config
+    mkdir -p "$src_dir"
+    cat >|"$src_dir/bootstrap.sh" <<-EOF
+#!/bin/bash
+dotfile.install() { :; }
+dotfile.post_install() { bdm.install test; }
+EOF
+
+    # Recursive call to bdm.install should be prevented
+    local stderr=''
+    stderr="$(bdm.main install test <<<$'Y\n' 2>&1 >/dev/null)"
+    assert_not_equals 0 $?
+    assert_matches ".*bdm\.install.*command not found.*" "$stderr"
+} 1>&"$_OUT"
+
 test_uninstall() {
     __init_test_dotfile
 

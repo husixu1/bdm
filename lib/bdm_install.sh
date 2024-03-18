@@ -75,8 +75,13 @@ bdm.install() {
     }
 
     # Dotfile installation #####################################################
+    local bootstrap_path='' bs_dir=''
+    local -a bootstrap_paths=()
     for dotfile in "${dotfiles[@]}"; do
         log.inf "Installing $dotfile ..."
+        utils.find_bootstrap_sh "$dotfile" bootstrap_path ||
+            { log.err "Unable to find bootstrap.sh for $dotfile" && return 1; }
+        bs_dir="${bootstrap_path%/*}"
 
         # 1. check for misisng dependencies
         [[ ${install_options[depends]} == 'skip' ]] || {
@@ -99,14 +104,14 @@ bdm.install() {
                 return 1
             }
             [[ ${install_options[depends]} != 'install' ]] ||
-                deps.install_depends "$dotfile" missing_deps ||
+                deps.install_depends "$bs_dir" missing_deps ||
                 return
         }
 
         # 3. install dotfiles
+        bootstrap_paths+=("$bootstrap_path")
         ( # shellcheck disable=SC2154
-            { utils.find_bootstrap_sh "$dotfile" bootstrap_path &&
-                source "$bootstrap_path" >/dev/null; } || exit
+            source "$bootstrap_path" >/dev/null || exit
             [[ $(type -t "dotfile.install") == "function" ]] || {
                 log.err "In '$bootstrap_path': dotfile.install() not found"
                 exit 1
@@ -118,27 +123,23 @@ bdm.install() {
         }
 
         # 4. execute post-install function
-        (
-            { utils.find_bootstrap_sh "$dotfile" bootstrap_path &&
-                source "$bootstrap_path" >/dev/null; } || exit
-            [[ $(type -t "dotfile.post_install") != "function" ]] ||
-                dotfile.post_install || exit
-        ) || {
-            log.wrn "Failed to execute dotfile.post_install of $dotfile"
-            return 1
-        }
+        { utils.clean_run "$bs_dir" "$dotfile: Failed to run post_install" || return; } < <(
+            utils.clean_run_prelude "$dotfile"
+            echo "source ${bootstrap_path@Q} || exit 1"
+            echo "[[ \$(type -t 'dotfile.post_install') != function ]] ||"
+            echo "    dotfile.post_install || exit"
+        )
     done
 
-    for dotfile in "${dotfiles[@]}"; do
-        (
-            { utils.find_bootstrap_sh "$dotfile" bootstrap_path &&
-                source "$bootstrap_path" >/dev/null; } || exit
-            [[ $(type -t "dotfile.post_install_all") != "function" ]] ||
-                dotfile.post_install_all
-        ) || {
-            log.wrn "Failed to execute dotfile.post_install_all of $dotfile"
-            return 1
-        }
+    # Post-install-all functions
+    for bootstrap_path in "${bootstrap_paths[@]}"; do
+        local bs_dir="${bootstrap_path%/*}"
+        { utils.clean_run "$bs_dir" "$dotfile: Failed to run post_install_all" || return; } < <(
+            utils.clean_run_prelude "$dotfile"
+            echo "source ${bootstrap_path@Q} || exit 1"
+            echo "[[ \$(type -t 'dotfile.post_install_all') != function ]] ||"
+            echo "    dotfile.post_install_all || exit"
+        )
     done
 }
 
@@ -151,6 +152,8 @@ bdm.uninstall() {
         return 0
     }
 
+    local bootstrap_path=''
+    local -a bootstrap_paths=()
     for dotfile in "${dotfiles[@]}"; do
         log.inf "Uninstalling $dotfile ..."
         utils.find_bootstrap_sh "$dotfile" bootstrap_path || continue
@@ -163,27 +166,23 @@ bdm.uninstall() {
             return 1
         }
 
-        (
-            { utils.find_bootstrap_sh "$dotfile" bootstrap_path &&
-                source "$bootstrap_path" >/dev/null; } || exit 0
-            [[ $(type -t "dotfile.post_uninstall") != "function" ]] ||
-                dotfile.post_uninstall || exit
-        ) || {
-            log.wrn "Failed to execute dotfile.post_uninstall of $dotfile"
-            return 1
-        }
+        { utils.clean_run "$bs_dir" "$dotfile: Failed to run post_uninstall" || return; } < <(
+            utils.clean_run_prelude "$dotfile"
+            echo "source ${bootstrap_path@Q} || exit 0"
+            echo "[[ \$(type -t 'dotfile.post_uninstall') != function ]] ||"
+            echo "    dotfile.post_uninstall || exit"
+        )
     done
 
-    for dotfile in "${dotfiles[@]}"; do
-        (
-            { utils.find_bootstrap_sh "$dotfile" bootstrap_path &&
-                source "$bootstrap_path" >/dev/null; } || exit 0
-            [[ $(type -t "dotfile.post_uninstall_all") != "function" ]] ||
-                dotfile.post_uninstall_all
-        ) || {
-            log.wrn "Failed to execute dotfile.post_uninstall_all of $dotfile"
-            return 1
-        }
+    # Post-uninstall-all functions
+    for bootstrap_path in "${bootstrap_paths[@]}"; do
+        local bs_dir="${bootstrap_path%/*}"
+        { utils.clean_run "$bs_dir" "$dotfile: Failed to run post_uninstall_all" || return; } < <(
+            utils.clean_run_prelude "$dotfile"
+            echo "source ${bootstrap_path@Q} || exit 0"
+            echo "[[ \$(type -t 'dotfile.post_uninstall_all') != function ]] ||"
+            echo "    dotfile.post_uninstall_all || exit"
+        )
     done
 }
 

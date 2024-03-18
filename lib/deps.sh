@@ -130,8 +130,10 @@ deps.check_depends() {
     local -n __m_deps_ref="$2"
     local count_virtual="${3:-false}"
     local -a deps=()
-    local dotfile_dir=''
-    utils.find_dotfile_dir "$1" dotfile_dir || return
+    local bootstrap_path='' dotfile_dir=''
+    utils.find_bootstrap_sh "$1" bootstrap_path || return
+    dotfile_dir="${bootstrap_path%/*}"
+
     cache.dotfile_deps "$dotfile_dir" deps || return
     [[ ${deps[*]} ]] || return 0
     pushd "$dotfile_dir" >/dev/null || return 1
@@ -146,16 +148,20 @@ deps.check_depends() {
             [[ -e "${dep[check]}" ]] || __m_deps_ref+=("$dep_def") ;;
         'V') # Item is virtual, skip checking, but list as install
             ! "$count_virtual" || __m_deps_ref+=("$dep_def") ;;
-        'N') ( # shellcheck disable=SC2030
-            declare bootstrap_path=''
-            { utils.find_bootstrap_sh "$1" bootstrap_path &&
-                source "$bootstrap_path" >/dev/null; } || exit
-            typeset -fp "${dep[check]}" >/dev/null 2>&1 || {
-                log.err "Function '${dep[check]}' not defined."
-                exit 1
-            }
-            ${dep[check]} || exit
-        ) || __m_deps_ref+=("$dep_def") ;;
+        'N') # Item is a function, run the function in a clean environment
+            local _ret=0
+            { utils.clean_run "$bs_dir" || _ret="$?"; } < <(
+                utils.clean_run_prelude "${dotfile_dir##*/}"
+                echo "source ${bootstrap_path@Q} >/dev/null || exit 1"
+                echo "typeset -fp ${dep[check]@Q} >/dev/null 2>&1 || {"
+                echo "    log.err \"Function '${dep[check]}' not defined.\""
+                echo "    exit 1"
+                echo "}"
+                echo "${dep[check]} || exit 42"
+            )
+            [[ $_ret -eq 0 || $_ret -eq 42 ]] || return 1
+            [[ $_ret -ne 42 ]] || __m_deps_ref+=("$dep_def")
+            ;;
         'E') # Test whether file is an executable or executable exists in $PATH
             [[ -f "${dep[check]}" && -x "${dep[check]}" ]] ||
                 command -v "${dep[check]}" >/dev/null 2>&1 ||
@@ -182,11 +188,12 @@ deps.check_depends() {
 }
 
 # Install missing dependencies
-# $1: Dotfile dir name
+# $1: Dotfile dir path
 # $2: Name of the array containing a list of missing deps (returned by check_depends)
 # return: 0 for success, 1 for fail
 deps.install_depends() {
-    local dotfile=$1
+    local bs_dir="$1"
+    local dotfile="${bs_dir##*/}"
     local -n __missing_deps_ref="$2"
 
     local dep_def=''
@@ -195,29 +202,29 @@ deps.install_depends() {
         local -a install_cmd=()
         local -A dep="$dep_def"
         read -ra install_cmd <<<"${dep[install]}"
-        case "${dep[method]}" in
-        func) ;;
-        sys) cmd="distro.install_system_package_$DISTRO" ;;
-        user) cmd="distro.install_userland_package_pkgsrc" ;;
-        aur) cmd="distro.install_aur_package" ;;
-        esac
-        [[ -z "$cmd" ]] || install_cmd=("$cmd" "${install_cmd[@]}")
+        local errmsg="$dotfile: Failed to process dependency $dep_def. Aborting ..."
 
-        # Errexit in subshell will be shadowed by outer ||
-        # See https://stackoverflow.com/questions/29532904
-        ( # shellcheck disable=SC2031
-            [[ ${dep[method]} != func ]] ||
-                { utils.find_bootstrap_sh "$dotfile" bootstrap_path &&
-                    source "$bootstrap_path" >/dev/null 2>&1; } || exit
-            # Check function existence
-            typeset -fp "${install_cmd[0]}" >/dev/null 2>&1 ||
-                { log.err "$dotfile: Function '${install_cmd[0]}' not defined" &&
-                    exit 1; }
-            # Execute function to install dependency
-            "${install_cmd[@]}" || exit
-        ) || {
-            log.err "$dotfile: Failed to process dependency $dep_def. Aborting ..."
-            return 1
-        }
+        case "${dep[method]}" in
+        func) # Use clean run for function installation
+            local bootstrap_path=''
+            utils.find_bootstrap_sh "$dotfile" bootstrap_path ||
+                { log.err "$dotfile: Unable to find bootstrap.sh for $dotfile" && return 1; }
+            { utils.clean_run "$bs_dir" "$errmsg" || return; } < <(
+                utils.clean_run_prelude "$dotfile"
+                echo "source ${bootstrap_path@Q} >/dev/null 2>&1 || exit 1"
+                echo "[[ \$(type -t '${install_cmd[0]}') == function ]] ||"
+                echo "    { log.err ${dotfile@Q}\": Function '${install_cmd[0]}' not defined\" && exit 1; }"
+                echo "${install_cmd[*]} || exit"
+            )
+            ;;
+        sys) cmd="distro.install_system_package_$DISTRO" ;;&
+        user) cmd="distro.install_userland_package_pkgsrc" ;;&
+        aur) cmd="distro.install_aur_package" ;;&
+        sys | user | aur) ( # Using native install method, no need for clean run
+            { utils.find_bootstrap_sh "$dotfile" bootstrap_path &&
+                source "$bootstrap_path" >/dev/null 2>&1; } || exit
+            "$cmd" "${install_cmd[@]}" || exit
+        ) || { log.err "$errmsg" && return 1; } ;;
+        esac
     done
 }

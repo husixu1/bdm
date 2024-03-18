@@ -19,6 +19,7 @@
 # shellcheck disable=SC1090
 # shellcheck disable=SC2181
 
+[[ $__BDM_SOURCE != - ]] || { echo $'\033[91m'"Recursive call to bdm not allowed"$'\033[0m' >&2 && exit 1; }
 [[ -z $__BDM_SOURCE ]] || return
 declare __BDM_SOURCE='' && __BDM_SOURCE="$(realpath "${BASH_SOURCE[0]}")"
 
@@ -235,13 +236,10 @@ bdm.__read_rc_file() {
     for f in "${bdm_rc_paths[@]}"; do
         [[ -f "$f" ]] || continue
         bdm_rc="$f"
-        if ! env -i "$(realpath /proc/$$/exe)" -; then
-            log.err "Error reading rc file $f"
-            return 1
-        fi <<EOF
-source ${f@Q} || exit 1
-for var in "\${!CONF__@}"; do declare -p "\${var}" >> ${result_file@Q}; done
-EOF
+        { utils.clean_run . "Error reading rc file $f" || return 1; } < <(
+            echo "source ${f@Q} || exit 1"
+            echo "for var in \"\${!CONF__@}\"; do declare -p \"\${var}\" >>${result_file@Q}; done"
+        )
     done
 
     [[ -n $bdm_rc ]] || {

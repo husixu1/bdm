@@ -244,7 +244,7 @@ EOF
     local stderr=''
     deps.check_depends test1 res true
     local stdout=''
-    stdout="$(deps.install_depends test1 res)"
+    stdout="$(deps.install_depends "$root_dir/test1" res)"
     assert_equals 0 $?
     # functions should be called by order
     assert_matches ".*Func1.*Func2.*Func3.*apt:.*aaaabbbb.*" "$stdout"
@@ -267,7 +267,7 @@ EOF
     local stderr=''
     deps.check_depends test1 res true
     local stdout=''
-    stdout="$(deps.install_depends test1 res 2>&1 >/dev/null)"
+    stdout="$(deps.install_depends "$root_dir/test1" res 2>&1 >/dev/null)"
     assert_not_equals 0 $?
     # functions should be called by order
     assert_matches ".*Function 'func2' not defined.*" "$stdout"
@@ -289,7 +289,7 @@ EOF
     local stderr=''
     deps.check_depends test1 res true
     local stdout=''
-    stdout="$(deps.install_depends test1 res 2>&1 >/dev/null)"
+    stdout="$(deps.install_depends "$root_dir/test1" res 2>&1 >/dev/null)"
     assert_not_equals 0 $?
     # functions should be called by order
     assert_matches ".*Failed to process dependency.*" "$stdout"
