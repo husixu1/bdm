@@ -238,7 +238,9 @@ bdm.__read_rc_file() {
         bdm_rc="$f"
         { utils.clean_run . "Error reading rc file $f" || return 1; } < <(
             echo "source ${f@Q} || exit 1"
-            echo "for var in \"\${!CONF__@}\"; do declare -p \"\${var}\" >>${result_file@Q}; done"
+            echo "for var in \"\${!CONF__@}\" \"\${!PRIV__@}\"; do"
+            echo "    typeset -p \"\${var}\""
+            echo "done >>${result_file@Q}"
         )
     done
 
@@ -246,6 +248,24 @@ bdm.__read_rc_file() {
         log.err "Cannot find rc file at following locations:"
         for f in "${bdm_rc_paths[@]}"; do log.err "  - $f"; done
         exit 1
+    }
+
+    ( # Decrypt encrypted variables in the result file
+        source "$result_file" || exit
+        for var in "${!CONF__@}"; do
+            typeset -p "$var"
+        done >|"$result_file"
+        passwd='' iters='' dvar=''
+        for var in "${!PRIV__@}"; do
+            [[ "$passwd" ]] || utils.get_encrypt_params passwd iters || exit
+            dvar="CONF__${var#PRIV__}"
+            utils.decrypt_file "$passwd" <(printf '%s' "${!var}") \
+                >(c="$(cat)" && declare "$dvar"="$c" && typeset -p "$dvar") \
+                "$iters"
+        done >>"$result_file"
+    ) || {
+        log.err "Failed to decrypt variables in rc file."
+        return 1
     }
 
     # Export CONF__bdm__*

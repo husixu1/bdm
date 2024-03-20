@@ -792,3 +792,26 @@ EOF
     assert "[[ -f '$src_dir/file1' ]]"
     assert_no_diff <(echo "meow meow") "$src_dir/file1"
 } 1>&"$_OUT"
+
+test_decrypt_vars() {
+    echo "some password" >|"$src_dir/keyfile"
+    cat >|"$src_dir/file1" <<EOF
+Secret: {{meow}}
+EOF
+
+    __test.update_bdmrc <<EOF
+CONF__bdm__openssl_keyfile="$src_dir/keyfile"
+# Encrypted "I'm a cat!" with key 'some password' with default iters
+PRIV__test__meow='aT0xMDAwMDA=:U2FsdGVkX19EjE/BLknllvoLHLkqQXNaHcPua4sMoTU='
+EOF
+
+    cat >|"$src_dir/bootstrap.sh" <<EOF
+#!/bin/bash
+dotfile.install() { T file1 '$tgt_dir'/rend1; }
+EOF
+
+    bdm.main install test <<<$'Y\n'
+
+    assert "[[ -f '$tgt_dir/rend1' ]]"
+    assert_no_diff <(echo "Secret: I'm a cat!") "$tgt_dir/rend1"
+} 1>&"$_OUT"
