@@ -103,9 +103,19 @@ bdm.install() {
                 log.err "Dependency missing."
                 return 1
             }
-            [[ ${install_options[depends]} != 'install' ]] ||
-                deps.install_depends "$bs_dir" missing_deps ||
-                return
+            # Try to install dependency
+            [[ ${install_options[depends]} != 'install' ]] || {
+                deps.install_depends "$bs_dir" missing_deps || return
+
+                # Check again if all dependencies are met
+                log.inf "Re-checking if all dependency requirements are met ..."
+                deps.check_depends "$dotfile" missing_deps "$count_virtual"
+                [[ ${#missing_deps[@]} -eq 0 ]] || {
+                    log.err "Unable to meet the above dependencies after installing them."
+                    log.err "Please check the your $dotfile/bootstrap.sh for errors."
+                    return 1
+                }
+            }
         }
 
         # 3. install dotfiles

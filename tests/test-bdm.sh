@@ -9,12 +9,19 @@ setup_suite() {
     tmp_dir="$(mktemp -d)"
     export tmp_dir
 
+    OLD_PATH="$PATH"
+    export PATH="$tmp_dir/bin:$PATH"
+
     # fake a some command to work around side effects
     fake_cmds=(pacman yay apt pkg yum)
     for cmd in "${fake_cmds[@]}"; do
         sudo tee "/usr/local/bin/$cmd" >/dev/null <<FAKECMDS
 #!/bin/bash
 echo "$cmd \$*" | sudo tee -a "$tmp_dir/dep-install-log"
+for arg in "\$@"; do
+    [[ ! \$arg =~ ^- ]] || continue
+    sudo cp -f /usr/bin/true "$tmp_dir/bin/\$arg"
+done
 FAKECMDS
         sudo chmod +x "/usr/local/bin/$cmd"
     done
@@ -23,6 +30,7 @@ FAKECMDS
 teardown_suite() {
     sudo rm -rf "${tmp_dir:?}"
     for cmd in "${fake_cmds[@]}"; do sudo rm -f "/usr/local/bin/$cmd"; done
+    export PATH="$OLD_PATH"
 }
 
 setup() {
@@ -37,12 +45,14 @@ EOF
 
     tgt_dir="$tmp_dir/tgt"
     mkdir -p "$tgt_dir"
+    mkdir -p "$tmp_dir/bin"
 }
 
 teardown() {
     # clean dirs
     sudo rm -rf "$HOME/.config/bdm"
     sudo rm -f "$tmp_dir/dep-install-log"
+    sudo rm -rf "${tmp_dir:?}/bin"
     sudo rm -rf "${tgt_dir:?}"
     __test.clear_bdm_storage
 }
@@ -164,8 +174,13 @@ installexe1() {
     echo "install exe 1" >| $tgt_dir/dep_exe1
     chmod +x $tgt_dir/dep_exe1
 }
-dep_check1() { false; }
-dep_func1() { echo "execute func 1" >| $tgt_dir/func1-log; }
+dep_check1() {
+    [[ -f $tgt_dir/func1-log &&
+        \$(cat "$tgt_dir/func1-log") == "execute func 1" ]]
+}
+dep_func1() {
+    echo "execute func 1" >| $tgt_dir/func1-log
+}
 
 dotfile.install() {
     # test link
@@ -268,6 +283,26 @@ EOF
     # bootstrap.install() should not be executed
     assert_fail "[[ -e '$tgt_dir/link1' ]]"
     assert_matches ".*Unknown command 'X'.*" "$stderr"
+} 1>&"$_OUT"
+
+test_install_unsatisfiable_deps() {
+    # create dotfiles with unsatisfiable dependency
+    mkdir -p "$src_dir"
+    cat >|"$src_dir/bootstrap.sh" <<EOF
+#!/bin/bash
+dotfile.deps() { N dep_check method=func install=dep_func; }
+dotfile.install() { L src="file1" tgt="$tgt_dir/link1"; }
+dep_check() { false; }
+dep_func() { true; }
+EOF
+    : >|"$src_dir/file1"
+
+    local stderr=''
+    stderr="$(bdm.main install --install-depends test <<<$'Y\n' 2>&1 >/dev/null)"
+    assert_not_equals 0 $?
+    assert_fail "[[ -e '$tgt_dir/link1' ]]"
+    assert_matches ".*Unable to meet the above.*" "$stderr"
+    assert_matches ".*dep_check.*" "$stderr"
 } 1>&"$_OUT"
 
 test_install_with_tags() {

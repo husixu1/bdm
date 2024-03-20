@@ -131,6 +131,7 @@ deps.check_depends() {
     local count_virtual="${3:-false}"
     local -a deps=()
     local bootstrap_path='' dotfile_dir=''
+    __m_deps_ref=()
     utils.find_bootstrap_sh "$1" bootstrap_path || return
     dotfile_dir="${bootstrap_path%/*}"
 
