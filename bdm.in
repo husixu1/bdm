@@ -162,7 +162,7 @@ bdm.__init_directories() {
     }
 
     # Pin the dotfile dirs (repos) to be ~/.config/bdm/<repo-name>
-    export BDM_DOTFILE_ROOT="$LOCAL_CONFIG_DIR/bdm"
+    export BDM_DOTFILE_ROOT="$XCHOME/bdm"
     mkdir -p "$BDM_DOTFILE_ROOT"
 
     # Termux Support ###########################################################
@@ -236,8 +236,8 @@ bdm.__read_rc_file() {
     local -ra bdm_rc_paths=(
         "$HOME/.bdmrc"
         "$HOME/.bdm/.bdmrc"
-        "$LOCAL_CONFIG_DIR/bdmrc"
-        "$LOCAL_CONFIG_DIR/bdm/bdmrc"
+        "$XCHOME/bdmrc"
+        "$XCHOME/bdm/bdmrc"
         "/etc/bdmrc"
     )
 

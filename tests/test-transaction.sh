@@ -125,7 +125,7 @@ test_vars_order() {
     cp "$BDM_PERSIST_DIR/pkg/${record[vars_file_cache]}" old_vars_file
 
     # Re-order config files
-    cat >|"$LOCAL_CONFIG_DIR"/bdm/bdmrc <<DEF
+    cat >|"$XCHOME"/bdm/bdmrc <<DEF
 CONF__pkg__a=1
 CONF__pkg__c="asdf"
 CONF__pkg__d=(1 2 3)

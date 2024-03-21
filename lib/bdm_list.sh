@@ -54,7 +54,7 @@ bdm.__find_changed_vars() {
     # Use CONF__bdm__ prefix to prevent naming conflict in subshell
     local -a df_vars=()
     cache.dotfile_vars "$df_dir" df_vars
-    # Native variables (such as $HOME, $LOCAL_CONFIG_DIR)
+    # Native variables (such as $HOME, $XCHOME)
     mapfile -t change_list < <(#
         for var in "${df_vars[@]}"; do
             [[ ! -v "$var" ]] || echo "n:$var"

@@ -306,7 +306,7 @@ utils.clean_run_prelude() {
     echo "[[ ! -f ~/.profile      ]] || source ~/.profile"
     echo "[[ ! -f ~/.bashrc       ]] || source ~/.bashrc"
     local var='' # Import bdm global variables (XDG_* for X11 support)
-    for var in LOCAL_CONFIG_DIR DISTRO "${!XDG_@}"; do
+    for var in XCHOME DISTRO "${!XDG_@}"; do
         echo "export $var=${!var@Q}"
     done
     # import package_specific variables

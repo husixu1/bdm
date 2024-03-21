@@ -88,8 +88,8 @@ distro.install_userland_package_pkgsrc() {
 # EXPORTS ######################################################################
 ################################################################################
 
-LOCAL_CONFIG_DIR="${XDG_CONFIG_HOME:-"$HOME/.config"}"
-export LOCAL_CONFIG_DIR
+XCHOME="${XDG_CONFIG_HOME:-"$HOME/.config"}"
+export XCHOME
 
 DISTRO=$(distro.distro)
 export DISTRO
