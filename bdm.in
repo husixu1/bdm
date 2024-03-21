@@ -44,7 +44,20 @@ readonly BDM_VERSION="@BDM_VERSION@"
 export BDM_VERSION
 
 bdm.__init_runtime() {
-    # Temporary directory to store runtime files
+    # Runtime directory struture
+    # /tmp/bdm/          runtime root
+    # + __bdm_rc_result  result of reading rc file
+    # + libs/            bdm runtime libraries extract location
+    # + vars/
+    # | + <pkg>          variable for package <pkg> (canonical name)
+    # + dvar/
+    # | + <pkg>          decrypted variables for package <pkg> (canonical name)
+    # + persist/
+    # | + <pkg>/
+    # |   + <file>       files to presist for package <pkg> (canonical name).
+    # + remove/
+    #   + <pkg>/
+    #     + <file>       files to remove for package <pkg> (canonical name).
     export BDM_RUNTIME_DIR='/tmp/bdm'
     mkdir -p "$BDM_RUNTIME_DIR" || {
         echo "Failed to create runtime directory '$BDM_RUNTIME_DIR'." >&2
@@ -217,6 +230,7 @@ bdm.main() {
 
 # Read rc file and store results to file specified by $1
 # $1 (optional): file to store the results. Defaults to $BDM_RC_RESULT.
+# shellcheck disable=SC2174
 bdm.__read_rc_file() {
     local bdm_rc='' global_cfgs_cmd=''
     local -ra bdm_rc_paths=(
@@ -236,7 +250,7 @@ bdm.__read_rc_file() {
     for f in "${bdm_rc_paths[@]}"; do
         [[ -f "$f" ]] || continue
         bdm_rc="$f"
-        { utils.clean_run . "Error reading rc file $f" || return 1; } < <(
+        { utils.clean_run . '' "Error reading rc file $f" || return 1; } < <(
             echo "source ${f@Q} || exit 1"
             echo "for var in \"\${!CONF__@}\" \"\${!PRIV__@}\"; do"
             echo "    typeset -p \"\${var}\""
@@ -250,33 +264,32 @@ bdm.__read_rc_file() {
         exit 1
     }
 
-    ( # Decrypt encrypted variables in the result file
-        source "$result_file" || exit
-        for var in "${!CONF__@}"; do
-            typeset -p "$var"
-        done >|"$result_file"
-        passwd='' iters='' dvar=''
-        for var in "${!PRIV__@}"; do
-            [[ "$passwd" ]] || utils.get_encrypt_params passwd iters || exit
-            dvar="CONF__${var#PRIV__}"
-            utils.decrypt_file "$passwd" <(printf '%s' "${!var}") \
-                >(c="$(cat)" && declare "$dvar"="$c" && typeset -p "$dvar") \
-                "$iters"
-        done >>"$result_file"
-    ) || {
-        log.err "Failed to decrypt variables in rc file."
-        return 1
-    }
-
-    # Export CONF__bdm__*
+    # Split other CONF/PRIV__* into separate pkgs, and Export CONF__bdm__*
+    mkdir --mode 700 -p "$BDM_RUNTIME_DIR/vars" || return 1
+    mkdir --mode 700 -p "$BDM_RUNTIME_DIR/dvar" || return 1
     global_cfgs_cmd="$( # shellcheck source=/dev/null
         source "$result_file" || exit
-        for var in "${!CONF__@}"; do
-            [[ ! $var =~ ^CONF__bdm__ ]] || {
-                cmd="$(declare -p "$var")"
-                cmd="declare -g ${cmd#declare}"
-                echo "$cmd"
-            }
+        # Load all package vars
+        declare -A pkg_vars=() # Canonical package names
+        for var in "${!CONF__@}" "${!PRIV__@}"; do
+            [[ "${var#????__}" =~ ([a-zA-Z0-9_]+)__ ]] || continue
+            pkg="${BASH_REMATCH[1]}"
+            [[ "$pkg" != bdm ]] || continue
+            pkg_vars["$pkg"]+="$var"$'\n'
+        done
+        # Store vars to files
+        for pkg in "${!pkg_vars[@]}"; do
+            mapfile -t var_names < <(printf '%s' "${pkg_vars["$pkg"]}" | sort)
+            for var in "${var_names[@]}"; do
+                typeset -p "$var"
+            done >|"$BDM_RUNTIME_DIR/vars/$pkg"
+            chmod 600 "$BDM_RUNTIME_DIR/vars/$pkg"
+        done
+        # Export CONF__bdm__*
+        for var in "${!CONF__bdm__@}"; do
+            cmd="$(declare -p "$var")"
+            cmd="declare -g ${cmd#declare}"
+            echo "$cmd"
         done
     )" || {
         log.err "Internal Error: Failed to parse vars file '$result_file'."

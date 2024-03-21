@@ -17,12 +17,14 @@
 # $2: dotfile directory (also passed to $1)
 # ${@:2} other function arguments
 transaction.__prelude_wrapper() {
-    local txn_name
+    local txn_name='' c_name=''
     txn_name="$(basename "${2:?'Dotfile directory cannot be empty'}")"
+    utils.canonical_pkg_name "$txn_name" c_name
     local txn_db_file="$BDM_DB_DIR/$txn_name.db"
     # name of in-memory database for handling transaction
-    local old_db="${txn_name//[^[:alnum:]]/_}_old_db"
-    local new_db="${txn_name//[^[:alnum:]]/_}_new_db"
+    local old_db="${c_name}_old_db"
+    local new_db="${c_name}_new_db"
+    unset c_name
     "$@"
 }
 
@@ -80,11 +82,6 @@ transaction.__prelude.start() {
     [[ -n $vars_file_uuid ]] ||
         vars_file_uuid="$(transaction.get_new_uuid "$txn_name")"
 
-    # Parse variables for this package and store into runtime directory
-    # (keep old vars cache intact so that it can be compared during transaction)
-    mkdir -p "$BDM_RUNTIME_DIR/vars"
-    bootstrap.generate_vars "$txn_name" || return 1
-
     # Get hash of bootstrap.sh
     local bootstrap_hash=''
     [[ ! -f "bootstrap.sh" ]] || cache.hash_file "bootstrap.sh" bootstrap_hash
@@ -139,13 +136,15 @@ transaction.__prelude.commit() {
     rm -rf -- "${BDM_RUNTIME_DIR:?}/persist/${txn_name:?}"
     rm -rf -- "${BDM_RUNTIME_DIR:?}/remove/${txn_name:?}"
 
-    # Commit the vars cache (overwrites placeholder in persist files)
-    local package_vars_file="$BDM_RUNTIME_DIR/vars/$txn_name"
+    # Commit the encrypted vars cache (overwrites placeholder in persist files)
+    local c_name=''
+    utils.canonical_pkg_name "$txn_name" c_name
+    local package_vars_file="$BDM_RUNTIME_DIR/vars/$c_name"
     [[ ! -f "$package_vars_file" ]] || {
         local record_def=''
         transaction.db_get_meta_record "$new_db" record_def
         local -A record="$record_def"
-        mv -- "$package_vars_file" \
+        cp -f -- "$package_vars_file" \
             "$BDM_PERSIST_DIR/$txn_name/${record[vars_file_cache]}" ||
             transaction.__error_cache_failed "$package_vars_file"
     }
@@ -750,22 +749,20 @@ transaction.remove_or_backup_managed_tgt_file() {
 # $2: src
 # $3: output file
 transaction.render_template() {
-    local package_vars_file="${BDM_RUNTIME_DIR}/vars/$1"
-    (
-        source "$package_vars_file" || exit 1
-        bpt.main generate-eval "$2" >|"$3"
-    )
+    local c_name=''
+    utils.canonical_pkg_name "$1" c_name
+    local dvars_file="${BDM_RUNTIME_DIR}/dvar/$c_name"
+    (source "$dvars_file" && bpt.main generate-eval "$2" >|"$3")
 }
 
 # $1: dotfile name
 # $2: src
 # $3: name of the result string
 transaction.fingerprint_template() {
-    local package_vars_file="${BDM_RUNTIME_DIR}/vars/$1" fingerprint
-    fingerprint="$(
-        source "$package_vars_file" || exit 1
-        bpt.main fingerprint "$2"
-    )" || return 1
+    local c_name='' fingerprint=''
+    utils.canonical_pkg_name "$1" c_name
+    local dvars_file="${BDM_RUNTIME_DIR}/dvar/$c_name"
+    fingerprint="$(source "$dvars_file" && bpt.main fingerprint "$2")" || return
     local -n __res_ref="$3"
     __res_ref="$fingerprint"
 }
@@ -1043,6 +1040,7 @@ transaction.__prelude.install_copy() {
 # $6: permission
 # $7: (optional) conflict policy
 # $7: (optional) filter
+# shellcheck disable=SC2064
 transaction.__prelude.install_template() {
     local src tgt uid gid perm conflict
     src="$(realpath --relative-base=. "$2")"
@@ -1093,7 +1091,9 @@ transaction.__prelude.install_template() {
 
     # The goal of this block is to get a valid $rendered_file (for the new src)
     # for comparison, and try to avoid rendering/fingerprinting (since it's an expensive operation)
-    local fingerprint=''
+    local fingerprint='' return_trap="bootstrap.remove_decrypt_vars ${txn_name@Q}"
+    bootstrap.decrypt_vars_strip_prefix "$txn_name" || return 1
+    trap "$return_trap; trap - RETURN" RETURN # Auto cleanup decrypted vars
     transaction.fingerprint_template "$txn_name" "$src" fingerprint || {
         transaction.__error_fingerprint_template "$src"
         return 1
@@ -1108,8 +1108,8 @@ transaction.__prelude.install_template() {
             transaction.__error_render_template "$src"
             return 1
         }
-        # shellcheck disable=SC2064 # Auto cleanup temporary file
-        trap "rm -f '${rendered_file:?}'; trap - RETURN" RETURN
+        return_trap+="; rm -f ${rendered_file@Q}"
+        trap "$return_trap; trap - RETURN" RETURN # Auto cleanup temporary file
     }
 
     # Deal with existing (old) record and files - part 2

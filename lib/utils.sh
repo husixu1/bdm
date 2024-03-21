@@ -32,6 +32,14 @@ utils.split_args() {
     [[ -z $q ]] || { log.err "Error parsing '$str'." && return 1; }
 }
 
+# $1: Dotfile name
+# $2: Result variable name
+# shellcheck disable=SC2178
+utils.canonical_pkg_name() {
+    local -n __res_ref="$2"
+    __res_ref="${1//[^a-zA-Z0-9_]/_}"
+}
+
 # $1: path to the file
 # print: file hash
 utils.hash_file() {
@@ -255,22 +263,30 @@ utils.decrypt_file() {
     openssl enc -d -aes-256-cbc -base64 -A -iter "$iters" -pbkdf2 \
         -pass file:<(builtin printf %s "$key") \
         -out "$outfile" <&"$fd" ||
-        { res=$? && rm -f -- "${outfile:?}" && return $res; }
+        { res=$? && { [[ ! -f "${outfile}" ]] || rm -f -- "${outfile:?}"; } && return $res; }
     exec {fd}<&-
 }
 
 # Run command in a clean non-interactive-login shell
 # $1: Working directory
-# $2: Fail message
+# $3: (optional) package name, to import package-specific variables
+# $2: (optional) Fail message
 # input: command to run
 # return: return code of the command
 # See: https://unix.stackexchange.com/a/291910
+# shellcheck disable=SC2064
 utils.clean_run() {
     pushd "$1" >/dev/null || return 1
-    trap 'popd >/dev/null || return 1; trap - RETURN' RETURN
+    local return_trap="popd >/dev/null || return 1"
+    trap "$return_trap; trap - RETURN" RETURN
+    [[ -z "$2" ]] || {
+        bootstrap.decrypt_vars_strip_prefix "$2" || return 1
+        return_trap+="; bootstrap.remove_decrypt_vars ${2@Q} || return 1"
+        trap "$return_trap; trap - RETURN" RETURN
+    }
     local __clean_run_res=0
     env -i HOME="$HOME" "/proc/$$/exe" - || __clean_run_res="$?"
-    [[ $__clean_run_res -eq 0 || ! "$2" ]] || log.err "$2"
+    [[ $__clean_run_res -eq 0 || ! "$3" ]] || log.err "$3"
     return "$__clean_run_res"
 }
 
@@ -279,7 +295,8 @@ utils.clean_run() {
 # $1: Package name. If provided, will import package-specific variables
 # shellcheck disable=SC2064
 utils.clean_run_prelude() {
-    local pkg_name="$1"
+    local pkg_name="$1" c_name=''
+    utils.canonical_pkg_name "$pkg_name" c_name
     # Prevent recursive sourcing
     echo "export __BDM_SOURCE='-'"
     # Construct environment
@@ -293,8 +310,10 @@ utils.clean_run_prelude() {
         echo "export $var=${!var@Q}"
     done
     # import package_specific variables
-    [[ -z "$pkg_name" || ! -f "$BDM_RUNTIME_DIR/vars/$pkg_name" ]] ||
-        echo "source ${BDM_RUNTIME_DIR@Q}/vars/${pkg_name@Q}"
+    [[ -z "$pkg_name" ]] || {
+        echo "[[ ! -f ${BDM_RUNTIME_DIR@Q}/dvar/${c_name@Q} ]] ||"
+        echo "    source ${BDM_RUNTIME_DIR@Q}/dvar/${c_name@Q}"
+    }
     # Import the log functions
     typeset -fp log.__print log.err log.wrn log.inf
     # Import user-custom preludes

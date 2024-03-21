@@ -425,20 +425,21 @@ cache.__remove_df() {
 }
 
 # $1: Path to the the dotfile's directory
+# shellcheck disable=SC2064
 cache.__load_df() {
     # We don't allow same dotfile name in two different repos.
-    local df_dir="$1" df_name='' new_ctime='' new_hash_bs='' new_hash_vars=''
-    local bootstrap_path="$df_dir/bootstrap.sh"
-    df_name="$(basename "$df_dir")"
-    new_ctime="$(stat -Lc '%.9Z' "$bootstrap_path")"
-    bootstrap.generate_vars "$df_name" || return 1
+    local df_dir="$1" c_name='' vars_file='' new_hash_bs='' new_hash_vars=''
+    local df_name="${df_dir##*/}" bootstrap_path="$df_dir/bootstrap.sh"
+    utils.canonical_pkg_name "$df_name" c_name
+
     cache.hash_file "$bootstrap_path" new_hash_bs
+    vars_file="$BDM_RUNTIME_DIR/vars/$c_name"
+    [[ -f "$vars_file" ]] || vars_file=/dev/null
     # Directly hash since the cache will always miss for vars file
-    new_hash_vars="$(utils.hash_file "$BDM_RUNTIME_DIR/vars/$df_name")"
+    new_hash_vars="$(utils.hash_file "$vars_file")"
 
     local bootstrap_changed=true
-    [[ $new_ctime != "${c_df_ctime["$df_name"]}" ]] ||
-        [[ "${new_hash_bs}${new_hash_vars}" != "${c_df_hashs["$df_name"]}" ]] ||
+    [[ "${new_hash_bs}${new_hash_vars}" != "${c_df_hashs["$df_name"]}" ]] ||
         bootstrap_changed=false
 
     # Dotfile is unchanged if neither bdmrc result and bootstrap is changed.
@@ -446,11 +447,13 @@ cache.__load_df() {
 
     # Overwrite existing values
     cache.__remove_df "$df_name"
-    c_df_ctime["$df_name"]="$new_ctime"
+    c_df_ctime["$df_name"]="$(stat -Lc '%.9Z' "$bootstrap_path")"
     c_df_hashs["$df_name"]="${new_hash_bs}${new_hash_vars}"
 
     # Get new tags, deps and vars
     local meta_cmd=''
+    bootstrap.decrypt_vars_strip_prefix "$df_name"
+    trap "bootstrap.remove_decrypt_vars ${df_name@Q}; trap - RETURN" RETURN
 
     # shellcheck disable=SC2317
     meta_cmd="$( # {{{
@@ -504,7 +507,7 @@ cache.__load_df() {
             pushd "$df_dir" &>/dev/null || exit
             local output=''
             output="$( # shellcheck source=/dev/null
-                source "$BDM_RUNTIME_DIR/vars/$df_name" &>/dev/null
+                source "$BDM_RUNTIME_DIR/dvar/$c_name" &>/dev/null
                 bpt.main collect-vars <"$df_dir/${install[src]}"
                 __ret=$? && echo / && exit "$__ret"
             )" || {
@@ -536,7 +539,7 @@ cache.__load_df() {
         done
         vars=("${!dedup_vars[@]}")
 
-        # Remove export attribute from tags/deps/vars, then print them
+        # Remove export attribute from tag/dep/var, then print them
         export -n tags deps vars install_cmds
         typeset -p tags deps vars install_cmds
     )" || return 1 # }}}

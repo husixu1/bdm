@@ -151,7 +151,7 @@ deps.check_depends() {
             ! "$count_virtual" || __m_deps_ref+=("$dep_def") ;;
         'N') # Item is a function, run the function in a clean environment
             local _ret=0
-            { utils.clean_run "$bs_dir" || _ret="$?"; } < <(
+            { utils.clean_run "$bs_dir" "${bs_dir##*/}" || _ret="$?"; } < <(
                 utils.clean_run_prelude "${dotfile_dir##*/}"
                 echo "source ${bootstrap_path@Q} >/dev/null || exit 1"
                 echo "typeset -fp ${dep[check]@Q} >/dev/null 2>&1 || {"
@@ -210,7 +210,7 @@ deps.install_depends() {
             local bootstrap_path=''
             utils.find_bootstrap_sh "$dotfile" bootstrap_path ||
                 { log.err "$dotfile: Unable to find bootstrap.sh for $dotfile" && return 1; }
-            { utils.clean_run "$bs_dir" "$errmsg" || return; } < <(
+            { utils.clean_run "$bs_dir" "${bs_dir##*/}" "$errmsg" || return; } < <(
                 utils.clean_run_prelude "$dotfile"
                 echo "source ${bootstrap_path@Q} >/dev/null 2>&1 || exit 1"
                 echo "[[ \$(type -t '${install_cmd[0]}') == function ]] ||"

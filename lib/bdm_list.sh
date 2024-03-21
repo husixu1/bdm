@@ -40,50 +40,60 @@ bdm.__list_parse_args() {
 # $3: database dict name
 # $4: Result dict name, will store [varname]=<n|d|c> (native, deleted, changed)
 bdm.__find_changed_vars() {
-    local df_name="$1" df_dir="$2" record_def=''
+    local df_name="$1" df_dir="$2" record_def='' c_name=''
+    utils.canonical_pkg_name "$df_name" c_name
     local -n __res_ref="$4"
     __res_ref=()
 
     transaction.db_get_meta_record "$3" record_def
     declare -A meta_record="$record_def"
+    local vars_file="$BDM_RUNTIME_DIR/vars/$c_name"
     local vars_cache="$BDM_PERSIST_DIR/$df_name/${meta_record[vars_file_cache]}"
     local -a change_list=()
 
     # Use CONF__bdm__ prefix to prevent naming conflict in subshell
-    local -a CONF__bdm__vars=()
-    cache.dotfile_vars "$df_dir" CONF__bdm__vars
+    local -a df_vars=()
+    cache.dotfile_vars "$df_dir" df_vars
+    # Native variables (such as $HOME, $LOCAL_CONFIG_DIR)
     mapfile -t change_list < <(#
-        # Native variables (such as $HOME, $LOCAL_CONFIG_DIR)
-        for CONF__bdm__var in "${CONF__bdm__vars[@]}"; do
-            [[ ! -v "$CONF__bdm__var" ]] || echo "n:$CONF__bdm__var"
+        for var in "${df_vars[@]}"; do
+            [[ ! -v "$var" ]] || echo "n:$var"
         done
     )
     for var in "${change_list[@]}"; do __res_ref["${var:2}"]="${var:0:1}"; done
 
-    local -n CONF__bdm__changes="$4"
-    local c_name="${df_name//[^a-zA-Z0-9_]/_}" # Canonical df_name
+    # Required but not specified (in bdmrc) variables
+    # We first assume that all variables are deleted, and modify them later
     [[ ! -f "$vars_cache" ]] || mapfile -t change_list < <(#
-        # Native variables (such as $HOME, $LOCAL_CONFIG_DIR)
-        for CONF__bdm__var in "${CONF__bdm__vars[@]}"; do
-            [[ ! -v "$CONF__bdm__var" ]] || echo "n:$CONF__bdm__var"
-        done
-
         # shellcheck source=/dev/null
-        source "$BDM_RC_RESULT" || exit
         source "$vars_cache" || exit
-        for CONF__bdm__var in "${CONF__bdm__vars[@]}"; do
-            declare CONF__bdm__curvar="CONF__${c_name}__${CONF__bdm__var}"
-            # Required but not specified (in bdmrc) variables
-            [[ -v "CONF__bdm__changes[$CONF__bdm__var]" ||
-                -v "$CONF__bdm__curvar" ]] || {
-                echo "d:$CONF__bdm__var"
-                continue
-            }
-            # Required and specified, but changed/newly-added variables
-            [[ ! -v "$CONF__bdm__curvar" ]] ||
-                [[ -v "$CONF__bdm__var" &&
-                    "${!CONF__bdm__var}" == "${!CONF__bdm__curvar}" ]] ||
-                echo "c:$CONF__bdm__var"
+        for var in "${df_vars[@]}"; do
+            declare conf_var="CONF__${c_name}__${var}"
+            declare priv_var="PRIV__${c_name}__${var}"
+            [[ ! -v "__res_ref[$var]" ]] || continue
+            [[ ! -v "$conf_var" ]] || { echo "d:$var/${!conf_var@Q}" && continue; }
+            [[ ! -v "$priv_var" ]] || { echo "d:$var/${!priv_var@Q}" && continue; }
+            echo "d:$var/"
+        done
+    )
+    local name=''
+    local -A oldvals=()
+    for var in "${change_list[@]}"; do
+        name=${var:2} && name="${name%%/*}"
+        __res_ref["$name"]="${var:0:1}"
+        oldvals["$name"]="${var#*/}"
+    done
+
+    # Required and specified, but changed/newly-added variables
+    [[ ! -f "$vars_file" ]] || mapfile -t change_list < <(#
+        source "$vars_file" || exit
+        for var in "${df_vars[@]}"; do
+            declare conf_var="CONF__${c_name}__${var}"
+            declare priv_var="PRIV__${c_name}__${var}"
+            [[ ! -v "oldvals[$var]" ]] ||
+                [[ -v "$conf_var" && "${!conf_var@Q}" == "${oldvals["$var"]}" ]] ||
+                [[ -v "$priv_var" && "${!priv_var@Q}" == "${oldvals["$var"]}" ]] ||
+                echo "c:$var"
         done
     )
     for var in "${change_list[@]}"; do __res_ref["${var:2}"]="${var:0:1}"; done

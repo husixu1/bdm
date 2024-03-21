@@ -25,25 +25,31 @@ teardown() {
 }
 
 # shellcheck disable=SC2016 disable=SC2154
-test_generate_vars() {
+test_decrypt_vars_strip_prefix() {
+    echo "password" >|/tmp/bdm/keyfile
+
     __test.update_bdmrc <<'EOF'
+    CONF__bdm__openssl_keyfile=/tmp/bdm/keyfile
     CONF__aa_bb_cc__var1=abc
     CONF__aa_bb_cc__var2=123
     CONF__aa_bb_cc__var3='$(cat)'
+    PRIV__aa_bb_cc__var4='aT0xMDAwMDA=:U2FsdGVkX199WvCpkzcNQZYasY4TIjYkqHi++TYUCwU='
 EOF
-    local vars_file="$BDM_RUNTIME_DIR/vars/aa-bb.cc"
-    bootstrap.generate_vars "aa-bb.cc"
-
+    bootstrap.decrypt_vars_strip_prefix "aa-bb.cc"
     assert_equals 0 $?
-    assert "[[ -f '$vars_file' ]]"
+
+    local dvar_file="$BDM_RUNTIME_DIR/dvar/aa_bb_cc"
+    assert "[[ -f '$dvar_file' ]]"
 
     ( # shellcheck source=/dev/null
-        source "$vars_file"
+        source "$dvar_file"
         assert_equals 'abc' "$var1"
         assert_equals '123' "$var2"
         assert_equals '$(cat)' "$var3"
+        assert_equals 'secret' "$var4"
     )
-}
+    rm -f /tmp/bdm/keyfile
+} 1>&"$_OUT"
 
 test_collect_command_vars() {
     # Regular vars

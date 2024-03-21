@@ -843,10 +843,12 @@ EOF
     cat >|"$src_dir/bootstrap.sh" <<EOF
 #!/bin/bash
 dotfile.install() { T file1 '$tgt_dir'/rend1; }
+dotfile.post_install() { echo "\$meow"; }
 EOF
 
-    bdm.main install test <<<$'Y\n'
+    stdout="$(bdm.main install test <<<$'Y\n')"
 
     assert "[[ -f '$tgt_dir/rend1' ]]"
     assert_no_diff <(echo "Secret: I'm a cat!") "$tgt_dir/rend1"
+    assert_matches ".*I'm a cat!.*" "$stdout"
 } 1>&"$_OUT"

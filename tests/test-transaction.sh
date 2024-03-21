@@ -101,14 +101,14 @@ test_vars() {
     assert "[[ -n '${record[vars_file_cache]}' ]]"
     assert "[[ -f '$BDM_PERSIST_DIR/pkg/${record[vars_file_cache]}' ]]"
 
-    local a b c
-    local -a d
-    # shellcheck source=/dev/null
-    source "$BDM_PERSIST_DIR/pkg/${record[vars_file_cache]}"
-    assert_equals 1 "$a"
-    assert_equals 42 "$b"
-    assert_equals asdf "$c"
-    assert_equals "1 2 3" "${d[*]}"
+    # shellcheck disable=SC2154
+    ( # shellcheck source=/dev/null
+        source "$BDM_PERSIST_DIR/pkg/${record[vars_file_cache]}"
+        assert_equals 1 "$CONF__pkg__a"
+        assert_equals 42 "$CONF__pkg__b"
+        assert_equals asdf "$CONF__pkg__c"
+        assert_equals "1 2 3" "${CONF__pkg__d[*]}"
+    )
 
     assert_equals 4 "$(wc -l <"$BDM_PERSIST_DIR/pkg/${record[vars_file_cache]}")"
 } 1>&"$_OUT"
