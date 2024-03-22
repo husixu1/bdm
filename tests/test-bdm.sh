@@ -623,6 +623,56 @@ test_list_meta_installed() {
     assert_matches 'vars:.*a.*b.*' "$output"
 } 1>&"$_OUT" 2>&1
 
+test_list_meta_changed_vars() {
+    __test.update_bdmrc <<EOF
+CONF__test__a=a
+CONF__test__b=b
+EOF
+    cat >|"$src_dir/bootstrap.sh" <<EOF
+#!/bin/bash
+dotfile.tags() {
+    T {{HOME}} # native variable
+    T {{a}}
+    T {{b}}
+}
+dotfile.install() {
+    L file1 "$tgt_dir"/link1
+}
+EOF
+    # Install the file
+    : >|"$src_dir/file1"
+    bdm.main install --install-depends test <<<$'Y\n'
+    assert_equals 0 $?
+
+    # list meta
+    local stdout=''
+    stdout="$(bdm.main list --meta test)"
+    assert_equals 0 $?
+    assert_matches 'vars.*a.*b.*' "$stdout"
+
+    # change variable (changed)
+    __test.update_bdmrc <<EOF
+CONF__test__a=a
+CONF__test__b=cc
+EOF
+
+    # list meta
+    local stdout=''
+    stdout="$(bdm.main list --meta test)"
+    assert_equals 0 $?
+    assert_matches 'vars.*a.*b:.*cc.*was:.*b' "$stdout"
+
+    # remove variable (missing)
+    __test.update_bdmrc <<EOF
+CONF__test__a=a
+EOF
+    # list meta
+    local stdout=''
+    stdout="$(bdm.main list --meta test)"
+    assert_equals 0 $?
+    assert_matches 'vars.*a.*b:.*Missing' "$stdout"
+} 1>&"$_OUT"
+
 test_list_dep_tree() {
     mkdir -p "$HOME/.config/bdm/test/test"{1,2,3}
     cat >|"$HOME/.config/bdm/test/test1/bootstrap.sh" <<EOF

@@ -35,100 +35,201 @@ bdm.__list_parse_args() {
     done
 }
 
+# Find changed variables for installed dotfiles
 # $1: dotfile name
 # $2: dotfile directory
 # $3: database dict name
-# $4: Result dict name, will store [varname]=<n|d|c> (native, deleted, changed)
+# $4: Result dict name, will store (
+#     [/count]=<changed-var-count>, only counts 'missing' and  'changed'
+#     [varname_1]=(
+#         [state]=...   # native, missing, changed, unchanged, new
+#         [old]=...     # old value
+#         [cur]=...     # current value
+#     )
+#     [varname_2]=(...)
+#     ...
+#  )
 bdm.__find_changed_vars() {
     local df_name="$1" df_dir="$2" record_def='' c_name=''
     utils.canonical_pkg_name "$df_name" c_name
     local -n __res_ref="$4"
-    __res_ref=()
+    __res_ref=(['/count']=0)
 
     transaction.db_get_meta_record "$3" record_def
     declare -A meta_record="$record_def"
     local vars_file="$BDM_RUNTIME_DIR/vars/$c_name"
     local vars_cache="$BDM_PERSIST_DIR/$df_name/${meta_record[vars_file_cache]}"
-    local -a change_list=()
 
-    # Use CONF__bdm__ prefix to prevent naming conflict in subshell
+    # Get a list of vars currently in use
     local -a df_vars=()
     cache.dotfile_vars "$df_dir" df_vars
+
     # Native variables (such as $HOME, $XCHOME)
-    mapfile -t change_list < <(#
+    local line=''
+    while IFS='' read -r line; do
+        __res_ref["${line%%:*}"]="${line#*:}"
+    done < <(#
         for var in "${df_vars[@]}"; do
-            [[ ! -v "$var" ]] || echo "n:$var"
+            [[ -v "$var" ]] || continue
+            declare -A state=([state]='native' [old]='' [cur]="${!var}")
+            cmd="$(typeset -p state)"
+            echo "$var:${cmd#*state=}"
         done
     )
-    for var in "${change_list[@]}"; do __res_ref["${var:2}"]="${var:0:1}"; done
 
     # Required but not specified (in bdmrc) variables
-    # We first assume that all variables are deleted, and modify them later
-    [[ ! -f "$vars_cache" ]] || mapfile -t change_list < <(#
-        # shellcheck source=/dev/null
+    # We first assume that all variables are unchanged, and modify them later
+    [[ ! -f "$vars_cache" ]] || while IFS='' read -r line; do
+        __res_ref["${line%%:*}"]="${line#*:}"
+        __res_ref['/count']=$((__res_ref['/count'] + 1))
+    done < <(# shellcheck source=/dev/null
         source "$vars_cache" || exit
         for var in "${df_vars[@]}"; do
             declare conf_var="CONF__${c_name}__${var}"
             declare priv_var="PRIV__${c_name}__${var}"
             [[ ! -v "__res_ref[$var]" ]] || continue
-            [[ ! -v "$conf_var" ]] || { echo "d:$var/${!conf_var@Q}" && continue; }
-            [[ ! -v "$priv_var" ]] || { echo "d:$var/${!priv_var@Q}" && continue; }
-            echo "d:$var/"
+            declare -A state=()
+            if [[ -v "$conf_var" ]]; then
+                state=([state]='missing' [old]="${!conf_var}" [cur]='')
+                cmd="$(typeset -p state)"
+            elif [[ -v "$priv_var" ]]; then
+                state=([state]='missing' [old]="${!priv_var}" [cur]='')
+                cmd="$(typeset -p state)"
+            else
+                state=([state]='missing' [old]='' [cur]='')
+                cmd="$(typeset -p state)"
+            fi
+            echo "$var:${cmd#*state=}"
         done
     )
-    local name=''
-    local -A oldvals=()
-    for var in "${change_list[@]}"; do
-        name=${var:2} && name="${name%%/*}"
-        __res_ref["$name"]="${var:0:1}"
-        oldvals["$name"]="${var#*/}"
-    done
 
     # Required and specified, but changed/newly-added variables
-    [[ ! -f "$vars_file" ]] || mapfile -t change_list < <(#
+    [[ ! -f "$vars_file" ]] || while IFS='' read -r line; do
+        # shellcheck disable=SC2178
+        local -A state="${line#*:}"
+        __res_ref["${line%%:*}"]="${line#*:}"
+        case "${state[state]}" in
+        unchanged) __res_ref['/count']=$((__res_ref['/count'] - 1)) ;;
+        changed) __res_ref['/count']=$((__res_ref['/count'] + 1)) ;;
+        esac
+    done < <(# shellcheck source=/dev/null
         source "$vars_file" || exit
         for var in "${df_vars[@]}"; do
             declare conf_var="CONF__${c_name}__${var}"
             declare priv_var="PRIV__${c_name}__${var}"
-            [[ ! -v "oldvals[$var]" ]] ||
-                [[ -v "$conf_var" && "${!conf_var@Q}" == "${oldvals["$var"]}" ]] ||
-                [[ -v "$priv_var" && "${!priv_var@Q}" == "${oldvals["$var"]}" ]] ||
-                echo "c:$var"
+            declare -A state=()
+            [[ -v "$conf_var" || -v "$priv_var" ]] || continue
+            [[ -v "__res_ref[$var]" ]] || {
+                state=([state]='new' [old]='' [cur]='')
+                [[ ! -v "$conf_var" ]] || state[cur]="${!conf_var}"
+                [[ ! -v "$priv_var" ]] || state[cur]="${!priv_var}"
+                cmd="$(typeset -p state)"
+                echo "$var:${cmd#*state=}" && continue
+            }
+            declare -A cache="${__res_ref[$var]}"
+            [[ ! -v "$conf_var" ]] || {
+                state=([state]='unchanged' [old]="${cache[old]}" [cur]="${!conf_var}")
+                [[ "${!conf_var}" == "${cache[old]}" ]] || state[state]='changed'
+            }
+            [[ ! -v "$priv_var" ]] || {
+                state=([state]='unchanged' [old]="${cache[old]}" [cur]="${!priv_var}")
+                [[ "${!priv_var}" == "${cache[old]}" ]] || state[state]='changed'
+            }
+            cmd="$(typeset -p state)"
+            echo "$var:${cmd#*state=}"
         done
     )
-    for var in "${change_list[@]}"; do __res_ref["${var:2}"]="${var:0:1}"; done
+}
+
+# Find new variables for yet-to-install dotfiles
+# $1: dotfile directory
+# $2: Result dict name, the same as __find_changed_vars
+# shellcheck disable=SC2178
+bdm.__find_new_vars() {
+    local df_dir="$1" c_name=''
+    local -n __res_ref="$2"
+    __res_ref=(['/count']=0)
+    utils.canonical_pkg_name "$df_name" c_name
+    local vars_file="$BDM_RUNTIME_DIR/vars/$c_name"
+
+    # Get a list of vars currently in use
+    local -a df_vars=()
+    cache.dotfile_vars "$df_dir" df_vars
+
+    # Native variables (such as $HOME, $XCHOME)
+    local line=''
+    while IFS='' read -r line; do
+        __res_ref["${line%%:*}"]="${line#*:}"
+    done < <(#
+        for var in "${df_vars[@]}"; do
+            [[ -v "$var" ]] || continue
+            declare -A state=([state]='native' [old]='' [cur]="${!var}")
+            cmd="$(typeset -p state)"
+            echo "$var:${cmd#*state=}"
+        done
+    )
+
+    # Required and specified, but changed/newly-added variables
+    [[ ! -f "$vars_file" ]] || while IFS='' read -r line; do
+        # shellcheck disable=SC2178
+        local -A state="${line#*:}"
+        __res_ref["${line%%:*}"]="${line#*:}"
+        __res_ref['/count']=$((__res_ref['/count'] + 1))
+    done < <(# shellcheck source=/dev/null
+        source "$vars_file" || exit
+        for var in "${df_vars[@]}"; do
+            declare conf_var="CONF__${c_name}__${var}"
+            declare priv_var="PRIV__${c_name}__${var}"
+            declare -A state=()
+            [[ -v "$conf_var" || -v "$priv_var" ]] || continue
+            [[ ! -v "__res_ref[$var]" ]] || continue
+            state=([state]='unchanged' [old]='' [cur]='')
+            [[ ! -v "$conf_var" ]] || state[cur]="${!conf_var}"
+            [[ ! -v "$priv_var" ]] || state[cur]="${!priv_var}"
+            state[old]="${state[cur]}" # pretend that it's unchanged
+            cmd="$(typeset -p state)"
+            echo "$var:${cmd#*state=}" && continue
+        done
+    )
 }
 
 # $1: Dotfile directory
 # $2: (optional) Array name of changed vars
+# shellcheck disable=SC2178
 bdm.__list_meta() {
     local df_dir="$1"
     local -A __empty_changed_vars=()
-    local -n __changed_vars_ref="${2:-__empty_changed_vars}"
+    local -n __changes="${2:-__empty_changed_vars}"
     local -a deps=() tags=() vars=()
-    local -r R=$'\033[91m' Y=$'\033[93m' N=$'\033[0m' D=$'\033[90m'
+    local -r R=$'\033[91m' G=$'\033[92m' Y=$'\033[93m' N=$'\033[0m' D=$'\033[90m'
 
     cache.dotfile_tags "$df_dir" tags
-    cache.dotfile_deps "$df_dir" deps
-    cache.dotfile_vars "$df_dir" vars
-    [[ "${#vars[@]}" -eq 0 ]] || {
-        echo "  vars:"
-        echo -n "   "
-        for var in "${vars[@]}"; do
-            local C=''
-            case "${__changed_vars_ref["$var"]}" in
-            n) C="$D" ;;
-            d) C="$R" ;;
-            c) C="$Y" ;;
-            esac
-            echo -n " ${C}${var}${N}"
-        done
-        echo
-    }
     [[ "${#tags[@]}" -eq 0 ]] || {
         echo "  tags:"
         echo "    ${tags[*]}"
     }
+    cache.dotfile_vars "$df_dir" vars
+    [[ "${#vars[@]}" -eq 0 ]] || {
+        echo "  vars:"
+        for var in "${vars[@]}"; do
+            local C='' was=false
+            local -A state=()
+            [[ ! -v __changes["$var"] ]] || local -A state="${__changes["$var"]}"
+            [[ "${state[cur]}" == "${state[old]}" ]] || was=true
+            case "${state[state]}" in
+            native) C="$D" && was=false ;;
+            missing) C="$R" && state[cur]='** Missing **' ;;
+            changed) C="$Y" ;;
+            new) C="$G" && was=false ;;
+            esac
+            [[ "${#state[cur]}" -le 26 ]] || state[cur]="${state[cur]:0:13}...${state[cur]:(-13)}"
+            [[ "${#state[old]}" -le 26 ]] || state[old]="${state[old]:0:13}...${state[old]:(-13)}"
+            echo "    ${C}${var}: ${state[cur]}${N}"
+            var="${var//?/ }"
+            ! $was || echo " ${D}${var}was: ${state[old]}${N}"
+        done
+    }
+    cache.dotfile_deps "$df_dir" deps
     [[ "${#deps[@]}" -eq 0 ]] || {
         echo "  deps:"
         local dep_def=''
@@ -461,7 +562,7 @@ bdm.list() {
             { ! "${state[src_changed]}" && ! "${state[tgt_changed]}"; } ||
                 { pkg_status="*" && C="$Y" && break; }
         done
-        [[ ! "${changed_vars[*]}" =~ [^n[:space:]]+ ]] || { C="$Y" && changes['vars']=1; }
+        [[ "${changed_vars['/count']}" -eq 0 ]] || { C="$Y" && changes['vars']=1; }
         [[ "${#del_files[@]}" -eq 0 || $pkg_status != "✔" ]] || pkg_status="✗"
         echo -ne "\033[1m${C}[${bootstrap_sh_status}${pkg_status}]${N} "
         echo -e "$df_name ${C}${changes[*]:+(}${!changes[*]}${changes[*]:+)}${N}\033[0m"
@@ -494,7 +595,9 @@ bdm.list() {
         df_dir="$(dirname "$bootstrap_file")"
 
         # List details: deps, tags, etc
-        ! "${list_options[meta]}" || bdm.__list_meta "$df_dir"
+        local -A changed_vars=()
+        bdm.__find_new_vars "$df_dir" changed_vars
+        ! "${list_options[meta]}" || bdm.__list_meta "$df_dir" changed_vars
         ! "${list_options[tree]}" || bdm.__list_deps "$df_name"
 
         # Show newly added files
