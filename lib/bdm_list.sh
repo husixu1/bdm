@@ -619,6 +619,12 @@ bdm.info() {
         return 1
     }
 
+    # Convert to absolute path
+    local i=''
+    for i in "${!files[@]}"; do
+        files["$i"]="$(realpath -ms "${files["$i"]}")"
+    done
+
     # For each file, find its belonging dotfile
     cache.find_installed_dbs_by_tgts dbs "${files[@]}" || {
         for file in "${files[@]}"; do
