@@ -168,7 +168,7 @@ bdm.collect() {
         return 1
     }
     # shellcheck disable=SC2064
-    trap "rm -f ${tmp_file@Q}; trap -- RETURN" RETURN
+    trap "rm -f ${tmp_file@Q}; trap - RETURN" RETURN
 
     while read -r line; do
         ((++lineno))
