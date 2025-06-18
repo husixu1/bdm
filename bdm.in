@@ -46,6 +46,7 @@ export BDM_VERSION
 bdm.__init_runtime() {
     # Runtime directory struture
     # /tmp/bdm/          runtime root
+    # + __bdm_lock       runtime lock
     # + __bdm_rc_result  result of reading rc file
     # + libs/            bdm runtime libraries extract location
     # + vars/
@@ -61,6 +62,15 @@ bdm.__init_runtime() {
     export BDM_RUNTIME_DIR='/tmp/bdm'
     mkdir -p "$BDM_RUNTIME_DIR" || {
         echo "Failed to create runtime directory '$BDM_RUNTIME_DIR'." >&2
+        exit 1
+    }
+
+    # Allow only one instance of bdm running (when not debugging)
+    export BDM_RUNTIME_LOCK="$BDM_RUNTIME_DIR/__bdm_lock"
+    (set -o noclobber && echo "$$" >"$BDM_RUNTIME_LOCK") 2>/dev/null ||
+        [[ "$$" == "$(<"$BDM_RUNTIME_LOCK")" ]] || {
+        echo "Only one instance of bdm can run at a time." >&2
+        echo "Another instance (PID=$(<"$BDM_RUNTIME_LOCK")) is running." >&2
         exit 1
     }
 
@@ -132,6 +142,7 @@ bdm.__import_libraries() {
 
 bdm.__add_runtime_cleanup_hook() {
     # Don't remove runtime directory if in debug mode or generating coverage reports
+    [[ "$__BDM_DEBUG" ]] || utils.trap_add "rm -f -- ${BDM_RUNTIME_LOCK:?}" EXIT
     [[ "$__BDM_DEBUG" ]] || utils.trap_add "rm -rf -- ${BDM_RUNTIME_DIR:?}" EXIT
 }
 
