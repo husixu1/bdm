@@ -486,6 +486,11 @@ bdm.list() {
     local -r R=$'\033[91m' G=$'\033[92m' Y=$'\033[93m' N=$'\033[0m'
     bdm.__list_parse_args list_options dotfiles "$@" || return
 
+    # preload caches
+    cache.refresh_all_files_hash sudo
+    cache.assume_ro
+    trap 'cache.assume_rw; trap - RETURN' RETURN
+
     # dotfiles to list
     [[ "${#dotfiles[@]}" -gt 0 ]] || dotfiles=(all)
     dbs=("${dotfiles[@]}")

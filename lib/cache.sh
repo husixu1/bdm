@@ -42,6 +42,7 @@ cache.__prelude_wrapper_fs() {
 
         typeset -p "${__PFX}_f_stat" &>/dev/null || declare -gA "${__PFX}_f_stat=()"
         typeset -p "${__PFX}_f_hash" &>/dev/null || declare -gA "${__PFX}_f_hash=()"
+        declare -g "${__PFX}_fs_ro=false"
     }
 
     # map file path to their ctime:size
@@ -73,22 +74,73 @@ cache.__prelude_fs.save_files() {
 
 # $1: File path
 # $2: Result string name
-# $3: (optional) File loader, must be 'cat' or 'sudo cat'. Empty means 'cat'.
+# $3: (optional) File loader, must be 'command' or 'sudo'. Empty means 'command'.
 cache.__prelude_fs.hash_file() {
     [[ -e "$1" ]] || return 1
     local __path="$1" __stat=''
     [[ "${1:0:1}" == / ]] || __path="$PWD/$1"
-    __stat="$(stat -Lc '%.9Z:%s' "$1")" || return 1
+    [[ -z "$3" || "$3" == "command" || "$3" == "sudo" ]] || {
+        log.err "Internal Error: Invalid file loader: $3"
+        return 1
+    }
+
+    local -n __assume_ro="${__PFX}_fs_ro"
+    __stat="${c_f_stat["$__path"]}"
+    { $__assume_ro && [[ "$__stat" ]]; } ||
+        __stat="$(${3:-command} stat -Lc '%.9Z:%s' "$1")" || return 1
     [[ -v c_f_stat["$__path"] && "${c_f_stat["$__path"]}" == "$__stat" ]] || {
-        [[ -z "$3" || "$3" == "cat" || "$3" == "sudo cat" ]] || {
-            log.err "Internal Error: Invalid file loader: $3"
-            return 1
-        }
         c_f_stat["$__path"]="$__stat"
-        c_f_hash["$__path"]="$(${3:-cat} "$__path" | utils.hash_file -)"
+        c_f_hash["$__path"]="$(${3:-command} cat "$__path" | utils.hash_file -)"
     }
     local -n __res_ref="$2"
     __res_ref="${c_f_hash["$__path"]}"
+}
+
+# Refresh all file's hash that is already in fs cache.
+# $1: File loader, must be 'command' or 'sudo'.
+cache.__prelude_fs.refresh_all_files_hash() {
+    [[ "$1" == "command" || "$1" == "sudo" ]] || {
+        log.err "Internal Error: Invalid file loader: $__sudo"
+        return 1
+    }
+
+    # Filter out existing files
+    local -a __paths=() __path=''
+    for __path in "${!c_f_stat[@]}"; do
+        [[ -e "$__path" ]] || continue
+        __paths+=("$__path")
+    done
+    [[ ${#__paths[@]} -gt 0 ]] || return 0
+
+    # Batch stat existing files
+    local -a __stats=()
+    mapfile -t __stats < <(${1:-command} stat -Lc '%.9Z:%s' "${__paths[@]}")
+
+    # Update cache
+    for i in $(seq ${#__paths[@]}); do
+        local __stat="${__stats[$((i - 1))]}"
+        local __path="${__paths[$((i - 1))]}"
+        [[ "${c_f_stat["$__path"]}" == "$__stat" ]] || {
+            c_f_stat["$__path"]="$__stat"
+            c_f_hash["$__path"]="$(${1:-command} cat "$__path" | utils.hash_file -)"
+        }
+    done
+}
+
+# For read-only routines, we can call cache.assume_ro at the beginning of the
+# function. When we assume read-only, cache.hash_file will not call $(stat),
+# which can save a lot of overhead when called repeatedly. This function should
+# be combined with cache.refresh_files_hash to bash preload hashes into memory.
+# At the end of the routine, we must call cache.assume_rw to unset the assumption.
+cache.assume_ro() {
+    local __PFX='__bdm_cache'
+    declare -g "${__PFX}_fs_ro=true"
+}
+
+# Unset the assume_ro bit
+cache.assume_rw() {
+    local __PFX='__bdm_cache'
+    declare -g "${__PFX}_fs_ro=false"
 }
 
 # $1: function name
