@@ -306,7 +306,7 @@ bdm.__check_new_files() {
     for entry in "${install_cmds[@]}"; do
         local -A cmd="$entry"
 
-        # shellcheck disable=SC2317
+        # shellcheck disable=SC2317 disable=SC2329
         bdm.__list_filter_similar() {
             local -n rec="$1"
             local type_match=true rel_src=''
@@ -384,6 +384,13 @@ bdm.__check_common_files() {
                 { [[ "${record[type]}" != link ]] ||
                     transaction.link_correctly_installed "$src" "$tgt"; }
         } || { status="${status:0:1}*" && C="$Y" && state[tgt_changed]=true; }
+
+        # If both changed, check whether they are still correctly installed
+        ! { ${state[src_changed]} && ${state[tgt_changed]}; } || {
+            ! { transaction.link_correctly_installed "$src" "$tgt" ||
+                transaction.copy_correctly_installed "$src" "$tgt" "${cmd[filter]}"; } ||
+                status="✔✔"
+        }
 
         # Check metadatas (permission, owner, group, etc)
         local uid='' gid='' perm='' cperm=''
