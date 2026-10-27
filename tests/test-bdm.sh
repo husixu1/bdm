@@ -1,0 +1,904 @@
+#!/bin/bash
+# shellcheck disable=SC2034
+# shellcheck disable=SC2317
+
+source prelude.sh
+
+setup_suite() {
+    # playground directory
+    tmp_dir="$(mktemp -d)"
+    export tmp_dir
+
+    OLD_PATH="$PATH"
+    export PATH="$tmp_dir/bin:$PATH"
+
+    # fake a some command to work around side effects
+    fake_cmds=(pacman yay apt pkg yum)
+    for cmd in "${fake_cmds[@]}"; do
+        sudo tee "/usr/local/bin/$cmd" >/dev/null <<FAKECMDS
+#!/bin/bash
+echo "$cmd \$*" | sudo tee -a "$tmp_dir/dep-install-log"
+for arg in "\$@"; do
+    [[ ! \$arg =~ ^- ]] || continue
+    sudo cp -f /usr/bin/true "$tmp_dir/bin/\$arg"
+done
+FAKECMDS
+        sudo chmod +x "/usr/local/bin/$cmd"
+    done
+}
+
+teardown_suite() {
+    sudo rm -rf "${tmp_dir:?}"
+    for cmd in "${fake_cmds[@]}"; do sudo rm -f "/usr/local/bin/$cmd"; done
+    export PATH="$OLD_PATH"
+}
+
+setup() {
+    # Create repo directory
+    src_dir="$HOME/.config/bdm/test/test"
+    mkdir -p "$src_dir"
+
+    # basic config
+    __test.update_bdmrc <<EOF
+CONF__bdm__aur_helper_cmd='yay -S --noconfirm'
+EOF
+
+    tgt_dir="$tmp_dir/tgt"
+    mkdir -p "$tgt_dir"
+    mkdir -p "$tmp_dir/bin"
+}
+
+teardown() {
+    # clean dirs
+    sudo rm -rf "$HOME/.config/bdm"
+    sudo rm -f "$tmp_dir/dep-install-log"
+    sudo rm -rf "${tmp_dir:?}/bin"
+    sudo rm -rf "${tgt_dir:?}"
+    __test.clear_bdm_storage
+}
+
+###############################################################################
+
+# shellcheck disable=SC2154
+test_read_rc_file() {
+    __test.update_bdmrc <<EOF
+CONF__bdm__a=AA
+CONF__bdm__b=BB
+CONF__pkg__c=CC
+CONF__pkg__d=DD
+EOF
+
+    # __read_rc_file should only export CONF__bdm__*
+    assert_equals AA "$CONF__bdm__a"
+    assert_equals BB "$CONF__bdm__b"
+    assert_fail "[[ '$CONF__pkg__c' ]]"
+    assert_fail "[[ '$CONF__pkg__d' ]]"
+} 1>&"$_OUT"
+
+test_new_dotfile() {
+    local EDITOR=echo stdout=''
+    stdout="$(bdm.main new test <<<$'1\n')"
+    assert_equals 0 $?
+    assert_matches ".*/test/test/bootstrap.sh.*" "$stdout"
+    assert "[[ -f '$src_dir/bootstrap.sh' ]]"
+    assert_no_diff ../templates/bootstrap.sh "$src_dir/bootstrap.sh"
+} 1>&"$_OUT"
+
+test_new_dotfile_short() {
+    local EDITOR=echo stdout=''
+    stdout="$(bdm.main new --short test <<<$'1\n')"
+    assert_equals 0 $?
+    assert_matches ".*/test/test/bootstrap.sh.*" "$stdout"
+    assert "[[ -f '$src_dir/bootstrap.sh' ]]"
+    assert_no_diff ../templates/bootstrap_short.sh "$src_dir/bootstrap.sh"
+} 1>&"$_OUT"
+
+test_new_dotfile_with_options() {
+    local EDITOR=echo
+    mkdir -p "$BDM_DOTFILE_ROOT/test2"
+    bdm.main new --repo-name "test2" test
+    assert "[[ -f '$BDM_DOTFILE_ROOT/test2/test/bootstrap.sh' ]]"
+    assert_no_diff \
+        ../templates/bootstrap.sh "$BDM_DOTFILE_ROOT/test2/test/bootstrap.sh"
+
+    exec 3<> <(:)
+    bdm.main new --repo-name "aaaaaaaa" test2 2>&3
+    assert_not_equals 0 $?
+    local stderr=''
+    read -r -u3 -t1 stderr
+    exec 3>&-
+    assert_matches ".*invalid.*" "$stderr"
+} 1>&"$_OUT"
+
+test_install_invalid_dotfile_1() {
+    cat >|"$src_dir/bootstrap.sh" <<<"#!/bin/bash"
+    local stderr=''
+    stderr="$(bdm.main install test <<<$'Y\n' 2>&1 >/dev/null)"
+    assert_not_equals 0 $?
+    assert_matches "dotfile.install.*not found" "$stderr"
+} 1>&"$_OUT"
+
+# installation of invalid dotfiles should fail
+test_install_invalid_dotfile_2() {
+    # create a false dotfile
+    cat >|"$src_dir/bootstrap.sh" <<EOF
+#!/bin/bash
+dotfile.install() { :; }
+false
+EOF
+    local stderr=''
+    bdm.main install test <<<$'Y\n'
+    stderr="$(bdm.main install test <<<$'Y\n' 2>&1 >/dev/null)"
+    assert_not_equals 0 $?
+    assert_matches ".*Failed installing.*test.*" "$stderr"
+} 1>&"$_OUT"
+
+# installation of invalid dotfiles should fail
+test_install_invalid_dotfile_3() {
+    # create a false dotfile
+    cat >|"$src_dir/bootstrap.sh" <<EOF
+#!/bin/bash
+dotfile.install() { false; }
+EOF
+    local stderr=''
+    stderr="$(bdm.main install test <<<$'Y\n' 2>&1 >/dev/null)"
+    assert_not_equals 0 $?
+    assert_matches ".*Unknown command.*false.*" "$stderr"
+} 1>&"$_OUT"
+
+__init_test_dotfile() {
+    # create dotfiles config
+    mkdir -p "$src_dir"
+    cat >|"$src_dir/bootstrap.sh" <<-EOF
+#!/bin/bash
+
+dotfile.deps() {
+    E cowsay
+    E ctags method=aur install=ctags
+    F $tgt_dir/dep1 method=func install=installfile1
+    E $tgt_dir/dep_exe1 method=func install=installexe1
+    N dep_check1 method=func install=dep_func1
+}
+
+dotfile.tags() {
+    T tag1
+    T tag2
+    T {{b}}
+}
+
+installfile1() {
+    echo "install file 1" >| $tgt_dir/dep1
+}
+
+installexe1() {
+    echo "install exe 1" >| $tgt_dir/dep_exe1
+    chmod +x $tgt_dir/dep_exe1
+}
+dep_check1() {
+    [[ -f $tgt_dir/func1-log &&
+        \$(cat "$tgt_dir/func1-log") == "execute func 1" ]]
+}
+dep_func1() {
+    echo "execute func 1" >| $tgt_dir/func1-log
+}
+
+dotfile.install() {
+    # test link
+    L src="file1" tgt="$tgt_dir/dir1/link1"
+    # test copy
+    C src="file2" tgt="$tgt_dir/dir1/copy2"
+    # Test template
+    T src="file3" tgt="$tgt_dir/dir1/rend3"
+}
+EOF
+
+    echo "test file 1" >|"$src_dir/file1"
+    echo "test file 2" >|"$src_dir/file2"
+    echo "test file 3 {{a}}" >|"$src_dir/file3"
+    __test.update_bdmrc <<EOF
+CONF__bdm__aur_helper_cmd='yay -S --noconfirm'
+CONF__test__a=100
+CONF__test__b=tag3
+EOF
+} 1>/dev/null 2>&1
+
+test_install_skip_deps() {
+    __init_test_dotfile
+
+    # install
+    bdm.main install --skip-depends test <<<$'Y\n'
+    assert_equals 0 $?
+
+    # test dotfile installation
+    assert "[[ -L '$tgt_dir/dir1/link1' ]]"
+    assert "[[ '$src_dir/file1' -ef '$tgt_dir/dir1/link1' ]]"
+    assert "[[ -f $tgt_dir/dir1/copy2 ]]"
+    assert_no_diff "$src_dir/file2" "$tgt_dir/dir1/copy2"
+    assert "[[ -f '$tgt_dir/dir1/rend3' ]]"
+    assert_no_diff <(echo "test file 3 100") "$tgt_dir/dir1/rend3"
+
+    # no dependencies should be installed
+    assert_fail "[[ -f '$tmp_dir/dep-install-log' ]]"
+} 1>&"$_OUT"
+
+test_install_check_deps() {
+    __init_test_dotfile
+
+    # install
+    exec 3<> <(:)
+    bdm.main install --check-depends test <<<$'Y\n' 2>&3
+    assert_not_equals 0 $?
+    local stderr=''
+    read -r -u3 -t1 stderr
+    exec 3>&-
+
+    # should complain about missing dependency
+    assert_matches 'Dependency missing' "$stderr"
+} 1>&"$_OUT"
+
+test_install_install_deps() {
+    __init_test_dotfile
+
+    bdm.main install --install-depends test <<<$'Y\n'
+    assert_equals 0 $?
+
+    # test dotfile installation
+    assert "[[ -d '$tgt_dir/dir1' ]]"
+    assert "[[ -L '$tgt_dir/dir1/link1' ]]"
+    assert "[[ '$tgt_dir/dir1/link1' -ef '$src_dir/file1' ]]"
+    assert "[[ -f $tgt_dir/dir1/copy2 ]]"
+    assert_no_diff "$tgt_dir/dir1/copy2" "$src_dir/file2"
+    assert "[[ -f '$tgt_dir/dir1/rend3' ]]"
+    assert_no_diff <(echo "test file 3 100") "$tgt_dir/dir1/rend3"
+
+    # verify that system package manager command is executed correctly
+    mapfile -t lines <"$tmp_dir/dep-install-log"
+    assert_equals 2 "${#lines[@]}"
+    assert_matches '.*cowsay.*' "${lines[0]}"
+    assert_matches 'yay.*ctags.*' "${lines[1]}"
+
+    # verify other dependencies
+    assert "[[ -f $tgt_dir/dep1 ]]"
+    assert "[[ '$(cat "$tgt_dir/dep1")' == 'install file 1' ]]"
+    assert "[[ -x $tgt_dir/dep_exe1 ]]"
+    assert "[[ '$(cat "$tgt_dir/dep_exe1")' == 'install exe 1' ]]"
+    assert "[[ -f $tgt_dir/func1-log ]]"
+    assert "[[ '$(cat "$tgt_dir/func1-log")' == 'execute func 1' ]]"
+} 1>&"$_OUT" 2>&1
+
+test_install_invalid_deps_1() {
+    # create dotfiles with invalid dependency
+    mkdir -p "$src_dir"
+    cat >|"$src_dir/bootstrap.sh" <<EOF
+#!/bin/bash
+dotfile.deps() { X invalid_dep; }
+dotfile.install() { L src="file1" tgt="$tgt_dir/link1"; }
+EOF
+
+    local stderr=''
+    stderr="$(bdm.main install --install-depends test <<<$'Y\n' 2>&1 >/dev/null)"
+    assert_not_equals 0 $?
+
+    # Why it prints four times?
+    # bootstrap.install() should not be executed
+    assert_fail "[[ -e '$tgt_dir/link1' ]]"
+    assert_matches ".*Unknown command 'X'.*" "$stderr"
+} 1>&"$_OUT"
+
+test_install_unsatisfiable_deps() {
+    # create dotfiles with unsatisfiable dependency
+    mkdir -p "$src_dir"
+    cat >|"$src_dir/bootstrap.sh" <<EOF
+#!/bin/bash
+dotfile.deps() { N dep_check method=func install=dep_func; }
+dotfile.install() { L src="file1" tgt="$tgt_dir/link1"; }
+dep_check() { false; }
+dep_func() { true; }
+EOF
+    : >|"$src_dir/file1"
+
+    local stderr=''
+    stderr="$(bdm.main install --install-depends test <<<$'Y\n' 2>&1 >/dev/null)"
+    assert_not_equals 0 $?
+    assert_fail "[[ -e '$tgt_dir/link1' ]]"
+    assert_matches ".*Unable to meet the above.*" "$stderr"
+    assert_matches ".*dep_check.*" "$stderr"
+} 1>&"$_OUT"
+
+test_install_with_tags() {
+    __init_test_dotfile
+
+    # install
+    bdm.main install --skip-depends tag2 <<<$'Y\n'
+    assert_equals 0 $?
+
+    # test dotfile installation
+    assert "[[ -d '$tgt_dir/dir1' ]]"
+    assert "[[ -L '$tgt_dir/dir1/link1' ]]"
+    assert "[[ '$tgt_dir/dir1/link1' -ef '$src_dir/file1' ]]"
+    assert "[[ -f $tgt_dir/dir1/copy2 ]]"
+    assert_no_diff "$tgt_dir/dir1/copy2" "$src_dir/file2"
+    assert "[[ -f '$tgt_dir/dir1/rend3' ]]"
+    assert_no_diff <(echo "test file 3 100") "$tgt_dir/dir1/rend3"
+} 1>&"$_OUT"
+
+test_post_install_func() {
+    # create dotfiles config
+    mkdir -p "$src_dir"
+    cat >|"$src_dir/bootstrap.sh" <<-EOF
+#!/bin/bash
+
+dotfile.install() {
+    C src="file1" tgt="$tgt_dir/dir1/copy1"
+}
+
+dotfile.post_install() {
+    echo "post_install 1234"
+}
+
+dotfile.post_install_all() {
+    echo "post_install_all 5678"
+}
+EOF
+    echo "test file 1" >|"$src_dir/file1"
+
+    # install
+    local stdout=''
+    stdout="$(bdm.main install test <<<$'Y\n')"
+    assert_equals 0 $?
+
+    # test dotfile installation
+    assert "[[ -f $tgt_dir/dir1/copy1 ]]"
+    assert_no_diff "$src_dir/file1" "$tgt_dir/dir1/copy1"
+    assert_matches ".*post_install 1234.*post_install_all 5678.*" "$stdout"
+} 1>&"$_OUT"
+
+test_post_install_func_recursion_prevention() {
+    # create dotfiles config
+    mkdir -p "$src_dir"
+    cat >|"$src_dir/bootstrap.sh" <<-EOF
+#!/bin/bash
+dotfile.install() { :; }
+dotfile.post_install() { bdm.install test; }
+EOF
+
+    # Recursive call to bdm.install should be prevented
+    local stderr=''
+    stderr="$(bdm.main install test <<<$'Y\n' 2>&1 >/dev/null)"
+    assert_not_equals 0 $?
+    assert_matches ".*bdm\.install.*command not found.*" "$stderr"
+} 1>&"$_OUT"
+
+test_uninstall() {
+    __init_test_dotfile
+
+    bdm.main install --install-depends test <<<$'Y\n'
+    assert_equals 0 $?
+
+    # Test dotfile installation
+    assert "[[ -d '$tgt_dir/dir1' ]]"
+    assert "[[ -L '$tgt_dir/dir1/link1' ]]"
+    assert "[[ '$tgt_dir/dir1/link1' -ef '$src_dir/file1' ]]"
+    assert "[[ -f '$tgt_dir/dir1/copy2' ]]"
+    assert_no_diff "$tgt_dir/dir1/copy2" "$src_dir/file2"
+    assert "[[ -f '$tgt_dir/dir1/rend3' ]]"
+    assert_no_diff <(echo "test file 3 100") "$tgt_dir/dir1/rend3"
+
+    bdm.main uninstall test
+    assert_equals 0 $?
+
+    # Verify that files are removed
+    assert_fail "[[ -d $tgt_dir/dst/dir1 ]]"
+    assert_fail "[[ -L $tgt_dir/dst/dir1/link1 ]]"
+    assert_fail "[[ -f $tgt_dir/dst/dir1/copy2 ]]"
+    assert_fail "[[ -f $tgt_dir/dst/dir1/rend3 ]]"
+} 1>&"$_OUT"
+
+test_post_uninstall_func() {
+    # create dotfiles config
+    mkdir -p "$src_dir"
+    cat >|"$src_dir/bootstrap.sh" <<-EOF
+#!/bin/bash
+
+dotfile.install() {
+    C src="file1" tgt="$tgt_dir/dir1/copy1"
+}
+
+dotfile.post_uninstall() {
+    echo "post_uninstall 1234"
+}
+
+dotfile.post_uninstall_all() {
+    echo "post_uninstall_all 5678"
+}
+EOF
+    echo "test file 1" >|"$src_dir/file1"
+
+    bdm.main install test <<<$'Y\n'
+    assert_equals 0 $?
+
+    # test dotfile installation
+    assert "[[ -f $tgt_dir/dir1/copy1 ]]"
+    assert_no_diff "$src_dir/file1" "$tgt_dir/dir1/copy1"
+
+    local stdout=""
+    stdout="$(bdm.main uninstall test)"
+    assert_equals 0 $?
+
+    assert_fail "[[ -f $tgt_dir/dir1/copy1 ]]"
+    assert_matches ".*post_uninstall 1234.*post_uninstall_all 5678.*" "$stdout"
+} 1>&"$_OUT"
+
+test_uninstall_without_src_dir() {
+    __init_test_dotfile
+
+    bdm.main install --install-depends test <<<$'Y\n'
+    assert_equals 0 $?
+
+    # Test dotfile installation
+    assert "[[ -d '$tgt_dir/dir1' ]]"
+    assert "[[ -L '$tgt_dir/dir1/link1' ]]"
+    assert "[[ '$tgt_dir/dir1/link1' -ef '$src_dir/file1' ]]"
+    assert "[[ -f '$tgt_dir/dir1/copy2' ]]"
+    assert_no_diff "$tgt_dir/dir1/copy2" "$src_dir/file2"
+    assert "[[ -f '$tgt_dir/dir1/rend3' ]]"
+    assert_no_diff <(echo "test file 3 100") "$tgt_dir/dir1/rend3"
+
+    sudo rm -rf "$src_dir"
+    bdm.main uninstall test
+    assert_equals 0 $?
+
+    # Verify that files are removed
+    assert_fail "[[ -d $tgt_dir/dst/dir1 ]]"
+    assert_fail "[[ -L $tgt_dir/dst/dir1/link1 ]]"
+    assert_fail "[[ -f $tgt_dir/dst/dir1/copy2 ]]"
+    assert_fail "[[ -f $tgt_dir/dst/dir1/rend3 ]]"
+}
+
+test_update() {
+    __init_test_dotfile
+
+    bdm.main install --yes --install-depends test
+    assert_equals 0 $?
+
+    # Test dotfile installation
+    assert "[[ -d '$tgt_dir/dir1' ]]"
+    assert "[[ -L '$tgt_dir/dir1/link1' ]]"
+    assert "[[ '$tgt_dir/dir1/link1' -ef '$src_dir/file1' ]]"
+    assert "[[ -f '$tgt_dir/dir1/copy2' ]]"
+    assert_no_diff "$tgt_dir/dir1/copy2" "$src_dir/file2"
+    assert "[[ -f '$tgt_dir/dir1/rend3' ]]"
+    assert_no_diff <(echo "test file 3 100") "$tgt_dir/dir1/rend3"
+
+    # Update files
+    echo "test file 1 updated" >|"$src_dir/file1"
+    echo "test file 2 updated" >|"$src_dir/file2"
+    echo "test file 3 updated" >|"$src_dir/file3"
+
+    # Update everything
+    bdm.main update
+    assert_equals 0 $?
+
+    # Verify that files are updated
+    assert "[[ -L '$tgt_dir/dir1/link1' ]]"
+    assert "[[ '$tgt_dir/dir1/link1' -ef '$src_dir/file1' ]]"
+    assert "[[ -f '$tgt_dir/dir1/copy2' ]]"
+    assert_no_diff "$tgt_dir/dir1/copy2" "$src_dir/file2"
+    assert "[[ -f '$tgt_dir/dir1/rend3' ]]"
+    assert_no_diff <(echo "test file 3 updated") "$tgt_dir/dir1/rend3"
+} 1>&"$_OUT"
+
+test_list_nothing() {
+    # list dotfiles
+    output="$(bdm.main list tag2 2>&1)"
+    assert_equals 0 $?
+
+    # if nothing is installed, should output nothing in both stderr and stdout
+    assert_equals "" "$output"
+} 1>&"$_OUT"
+
+test_list_installed_file() {
+    __init_test_dotfile
+
+    # install dotfile
+    bdm.main install --install-depends test <<<$'Y\n'
+    assert_equals 0 $?
+
+    # list dotfiles
+    output="$(bdm.main list tag2)"
+    assert_equals 0 $?
+
+    # if nothing is installed, should output nothing
+    assert_matches '.*test.*' "$output"
+} 1>&"$_OUT" 2>&1
+
+test_list_files_new_files() {
+    __init_test_dotfile
+
+    # list dotfiles
+    output="$(bdm.main list --files test)"
+    assert_equals 0 $?
+
+    # if nothing is installed, should output nothing
+    assert_matches '.*test.*' "$output"
+    assert_matches 'L.*file1.*link1' "$output"
+    assert_matches 'C.*file2.*copy2' "$output"
+    assert_matches 'T.*file3.*rend3' "$output"
+} 1>&"$_OUT"
+
+test_list_files_common_files() {
+    __init_test_dotfile
+
+    # install dotfile
+    bdm.main install --install-depends test <<<$'Y\n'
+    assert_equals 0 $?
+
+    # list dotfiles
+    output="$(bdm.main list --files test)"
+    assert_equals 0 $?
+
+    # if nothing is installed, should output nothing
+    assert_matches '.*test.*' "$output"
+    assert_matches '.*file1.*' "$output"
+    assert_matches '.*file2.*' "$output"
+    assert_matches '.*file3.*' "$output"
+} 1>&"$_OUT" 2>&1
+
+test_list_files_removed_files() {
+    __init_test_dotfile
+
+    # install dotfile
+    bdm.main install --install-depends test <<<$'Y\n'
+    assert_equals 0 $?
+
+    # remove dotfile
+    bdm.main uninstall test <<<$'Y\n'
+    assert_equals 0 $?
+
+    # list dotfiles
+    output="$(bdm.main list --files test)"
+    assert_equals 0 $?
+
+    # if nothing is installed, should output nothing
+    assert_matches '.*test.*' "$output"
+    assert_matches '.*dir1.*' "$output"
+    assert_matches '.*link1.*' "$output"
+    assert_matches '.*copy2.*' "$output"
+} 1>&"$_OUT" 2>&1
+
+test_list_files_removed_source() {
+    __init_test_dotfile
+
+    # install dotfile
+    bdm.main install --install-depends test <<<$'Y\n'
+    assert_equals 0 $?
+
+    # remove source
+    sudo rm -rf "$src_dir"
+
+    # list dotfiles
+    output="$(bdm.main list --files test)"
+    assert_equals 0 $?
+
+    # if nothing is installed, should output nothing
+    assert_matches '.*test.*' "$output"
+    assert_matches '.*dir1.*' "$output"
+    assert_matches '.*link1.*' "$output"
+    assert_matches '.*copy2.*' "$output"
+} 1>&"$_OUT" 2>&1
+
+test_list_meta() {
+    __init_test_dotfile
+
+    # list dotfiles
+    output="$(bdm.main list --meta test)"
+    assert_equals 0 $?
+
+    # if nothing is installed, should output nothing
+    assert_matches '.*test.*' "$output"
+    assert_matches 'tags:.*tag1.*tag2.*' "$output"
+    assert_matches '.*cowsay.*' "$output"
+    assert_matches '.*dep_check1.*' "$output"
+    assert_matches '.*dep_func1.*' "$output"
+    assert_matches 'vars:.*a.*b.*' "$output"
+} 1>&"$_OUT" 2>&1
+
+test_list_meta_installed() {
+    __init_test_dotfile
+
+    # install dotfile
+    bdm.main install --install-depends test <<<$'Y\n'
+    assert_equals 0 $?
+
+    # list dotfiles
+    output="$(bdm.main list --meta test)"
+    assert_equals 0 $?
+
+    # if nothing is installed, should output nothing
+    assert_matches '.*test.*' "$output"
+    assert_matches 'tags:.*tag1.*tag2.*' "$output"
+    assert_matches '.*cowsay.*' "$output"
+    assert_matches '.*dep_check1.*' "$output"
+    assert_matches '.*dep_func1.*' "$output"
+    assert_matches 'vars:.*a.*b.*' "$output"
+} 1>&"$_OUT" 2>&1
+
+test_list_meta_changed_vars() {
+    __test.update_bdmrc <<EOF
+CONF__test__a=a
+CONF__test__b=b
+EOF
+    cat >|"$src_dir/bootstrap.sh" <<EOF
+#!/bin/bash
+dotfile.tags() {
+    T {{HOME}} # native variable
+    T {{a}}
+    T {{b}}
+}
+dotfile.install() {
+    L file1 "$tgt_dir"/link1
+}
+EOF
+    # Install the file
+    : >|"$src_dir/file1"
+    bdm.main install --install-depends test <<<$'Y\n'
+    assert_equals 0 $?
+
+    # list meta
+    local stdout=''
+    stdout="$(bdm.main list --meta test)"
+    assert_equals 0 $?
+    assert_matches 'vars.*a.*b.*' "$stdout"
+
+    # change variable (changed)
+    __test.update_bdmrc <<EOF
+CONF__test__a=a
+CONF__test__b=cc
+EOF
+
+    # list meta
+    local stdout=''
+    stdout="$(bdm.main list --meta test)"
+    assert_equals 0 $?
+    assert_matches 'vars.*a.*b:.*cc.*was:.*b' "$stdout"
+
+    # remove variable (missing)
+    __test.update_bdmrc <<EOF
+CONF__test__a=a
+EOF
+    # list meta
+    local stdout=''
+    stdout="$(bdm.main list --meta test)"
+    assert_equals 0 $?
+    assert_matches 'vars.*a.*b:.*Missing' "$stdout"
+} 1>&"$_OUT"
+
+test_list_dep_tree() {
+    mkdir -p "$HOME/.config/bdm/test/test"{1,2,3}
+    cat >|"$HOME/.config/bdm/test/test1/bootstrap.sh" <<EOF
+#!/bin/bash
+dotfile.deps() {
+    D test2
+    D test3
+}
+dotfile.install() { :; }
+EOF
+    cat >|"$HOME/.config/bdm/test/test2/bootstrap.sh" <<EOF
+#!/bin/bash
+dotfile.deps() {
+    D test3
+}
+dotfile.install() { :; }
+EOF
+    cat >|"$HOME/.config/bdm/test/test3/bootstrap.sh" <<EOF
+#!/bin/bash
+dotfile.install() { :; }
+EOF
+
+    # list dotfiles
+    output="$(bdm.main list --tree test1)"
+    assert_equals 0 $?
+    assert_matches 'tree:.*test1.*test2.*test3.*test3.*' "$output"
+} 1>&"$_OUT"
+
+test_info() {
+    __init_test_dotfile
+
+    bdm.main install --install-depends test <<<$'Y\n'
+    assert_equals 0 $?
+
+    local stdout=''
+    stdout="$(bdm.main info "$tgt_dir/dir1/link1")"
+    assert_equals 0 $?
+    assert_matches 'link1.*is owned by.*test.*' "$stdout"
+} 1>&"$_OUT"
+
+test_edit() {
+    export EDITOR=echo
+
+    # For non-managed file, edit that file directly
+    : >|"$tgt_dir/normal-file"
+    local stdout=''
+    stdout=$(bdm.main edit "$tgt_dir/normal-file")
+    assert_equals 0 $?
+    assert_equals "$tgt_dir/normal-file" "$stdout"
+
+    __init_test_dotfile
+
+    # For dotfile name, edit bootstrap.sh
+    stdout=$(bdm.main edit test)
+    assert_equals 0 $?
+    assert_equals "$src_dir/bootstrap.sh" "$stdout"
+
+    # For managed file, edit source file
+    bdm.main install --install-depends test <<<$'Y\n'
+
+    stdout=$(bdm.main edit "$tgt_dir/dir1/link1")
+    assert_equals 0 $?
+    assert_equals "$src_dir/file1" "$stdout"
+
+    stdout=$(bdm.main edit "$tgt_dir/dir1/copy2")
+    assert_equals 0 $?
+    assert_equals "$src_dir/file2" "$stdout"
+
+    stdout=$(bdm.main edit "$tgt_dir/dir1/rend3")
+    assert_equals 0 $?
+    assert_equals "$src_dir/file3" "$stdout"
+} 1>&"$_OUT"
+
+test_collect() {
+    __init_test_dotfile
+
+    : >|"$tgt_dir/new-file"
+    export EDITOR=echo
+
+    local stdout=''
+    stdout=$(bdm.main collect -n test "$tgt_dir/new-file")
+    assert_equals 0 $?
+    assert "[[ -f '$src_dir/new-file' ]]"
+    assert "grep -q 'new-file' '$src_dir/bootstrap.sh'"
+    assert_matches ".*$src_dir/bootstrap.sh.*" "$stdout"
+} 1>&"$_OUT"
+
+test_prune() {
+    __init_test_dotfile
+
+    bdm.main install --install-depends test <<<$'Y\n'
+    assert "[[ -f '$BDM_DB_DIR/test.db' ]]"
+    assert "[[ -d '$BDM_PERSIST_DIR/test' ]]"
+
+    # Regular prune should result in no-op
+    bdm.main prune --yes
+    assert_equals 0 $?
+    assert "[[ -f '$BDM_DB_DIR/test.db' ]]"
+    assert "[[ -d '$BDM_PERSIST_DIR/test' ]]"
+
+    # Uninstall
+    bdm.main uninstall test <<<$'Y\n'
+    assert_fail "[[ -f '$BDM_DB_DIR/test.db' ]]"
+    assert_fail "[[ -d '$BDM_PERSIST_DIR/test' ]]"
+
+    # Manually delete source directory, add fake cache
+    sudo rm -rf "$src_dir"
+    mkdir -p "$BDM_PERSIST_DIR/test"
+    : >|"$BDM_PERSIST_DIR/test/aaa"
+
+    # Prune empty removed dotfile should remove the database and persist
+    bdm.main prune --yes
+    assert_equals 0 $?
+    assert_fail "[[ -f '$BDM_DB_DIR/test.db' ]]"
+    assert "[[ -f '$BDM_PERSIST_DIR/test/aaa' ]]"
+} 1>&"$_OUT"
+
+test_encrypt() {
+    __test.update_bdmrc <<EOF
+CONF__bdm__openssl_keyfile="$tgt_dir/keyfile"
+CONF__bdm__openssl_iters=1000
+EOF
+    echo "some password" >|"$tgt_dir/keyfile"
+    echo "Plaintext" >|"$tgt_dir/file1"
+    bdm.encrypt "$tgt_dir/file1"
+    assert "[[ -f '$tgt_dir/file1.bdmenc' ]]"
+
+    export PASSWD="'some password"
+    utils.decrypt_file "some password" "$tgt_dir/file1.bdmenc" "$tgt_dir/dec1"
+    assert_no_diff "$tgt_dir/dec1" "$tgt_dir/file1"
+} 1>&"$_OUT"
+
+test_encrypt_decrypt() {
+    __test.update_bdmrc <<EOF
+CONF__bdm__openssl_keyfile="$tgt_dir/keyfile"
+CONF__bdm__openssl_iters=1000
+EOF
+    echo "some password" >|"$tgt_dir/keyfile"
+    echo "Plaintext" >|"$tgt_dir/file1"
+    bdm.encrypt "$tgt_dir/file1"
+    assert "[[ -f '$tgt_dir/file1.bdmenc' ]]"
+
+    cp "$tgt_dir/file1.bdmenc" "$tgt_dir/file2.bdmenc"
+    bdm.decrypt "$tgt_dir/file2.bdmenc"
+    assert "[[ -f '$tgt_dir/file2' ]]"
+
+    assert_no_diff "$tgt_dir/file1" "$tgt_dir/file2"
+
+    # Decryption should work even if iters changed
+    __test.update_bdmrc <<EOF
+CONF__bdm__openssl_keyfile="$tgt_dir/keyfile"
+CONF__bdm__openssl_iters=1000000
+EOF
+    cp "$tgt_dir/file1.bdmenc" "$tgt_dir/file3.bdmenc"
+    bdm.decrypt "$tgt_dir/file3.bdmenc"
+    assert "[[ -f '$tgt_dir/file3' ]]"
+    assert_no_diff "$tgt_dir/file1" "$tgt_dir/file3"
+} 1>&"$_OUT"
+
+test_install_uninstall_decrypt() {
+    __test.update_bdmrc <<EOF
+CONF__bdm__openssl_keyfile="$src_dir/keyfile"
+CONF__bdm__openssl_iters=1000
+EOF
+    echo "some password" >|"$src_dir/keyfile"
+    echo "Plaintext" >|"$src_dir/file1"
+    bdm.encrypt "$src_dir/file1"
+    assert "[[ -f '$src_dir/file1.bdmenc' ]]"
+
+    # Remove plaintext file
+    rm -f "$src_dir/file1"
+    assert_fail "[[ -f '$src_dir/file1' ]]"
+
+    cat >|"$src_dir/bootstrap.sh" <<EOF
+#!/bin/bash
+dotfile.install() {
+    L file1 '$tgt_dir'/link1
+}
+EOF
+
+    # File correctly installed
+    bdm.main install --install-depends test <<<$'Y\n'
+    assert "[[ -L '$tgt_dir/link1' ]]"
+    assert "[[ '$tgt_dir/link1' -ef '$src_dir/file1' ]]"
+
+    # File correctly uninstalled, decrypted source also uninstalled
+    bdm.main uninstall test <<<$'Y\n'
+    assert_fail "[[ -f '$tgt_dir/link1' ]]"
+    assert_fail "[[ -f '$src_dir/file1' ]]"
+
+    # Install again
+    bdm.main install --install-depends test <<<$'Y\n'
+    assert "[[ -L '$tgt_dir/link1' ]]"
+    assert "[[ '$tgt_dir/link1' -ef '$src_dir/file1' ]]"
+
+    # change file1 content
+    echo "meow meow" >|"$src_dir/file1"
+
+    # File correctly uninstalled, decrypted source kept since changed
+    bdm.main uninstall test <<<$'Y\n'
+    assert_fail "[[ -f '$tgt_dir/link1' ]]"
+    assert "[[ -f '$src_dir/file1' ]]"
+    assert_no_diff <(echo "meow meow") "$src_dir/file1"
+} 1>&"$_OUT"
+
+test_decrypt_vars() {
+    echo "some password" >|"$src_dir/keyfile"
+    cat >|"$src_dir/file1" <<EOF
+Secret: {{meow}}
+EOF
+
+    __test.update_bdmrc <<EOF
+CONF__bdm__openssl_keyfile="$src_dir/keyfile"
+# Encrypted "I'm a cat!" with key 'some password' with default iters
+PRIV__test__meow='aT0xMDAwMDA=:U2FsdGVkX19EjE/BLknllvoLHLkqQXNaHcPua4sMoTU='
+EOF
+
+    cat >|"$src_dir/bootstrap.sh" <<EOF
+#!/bin/bash
+dotfile.install() { T file1 '$tgt_dir'/rend1; }
+dotfile.post_install() { echo "\$meow"; }
+EOF
+
+    stdout="$(bdm.main install test <<<$'Y\n')"
+
+    assert "[[ -f '$tgt_dir/rend1' ]]"
+    assert_no_diff <(echo "Secret: I'm a cat!") "$tgt_dir/rend1"
+    assert_matches ".*I'm a cat!.*" "$stdout"
+} 1>&"$_OUT"

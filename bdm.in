@@ -1,0 +1,388 @@
+#!/usr/bin/env bash
+# BDM - A dotfile manager written in bash
+# Copyright (C) 2021-2024  Hu Sixu <husixu1@hotmail.com>
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+################################################################################
+
+# shellcheck disable=SC1090
+# shellcheck disable=SC2181
+
+[[ $__BDM_SOURCE != - ]] || { echo $'\033[91m'"Recursive call to bdm not allowed"$'\033[0m' >&2 && exit 1; }
+[[ -z $__BDM_SOURCE ]] || return
+declare __BDM_SOURCE='' && __BDM_SOURCE="$(realpath "${BASH_SOURCE[0]}")"
+
+# Startup Checking #############################################################
+################################################################################
+bdm.__prereq_checks() {
+    [[ ${BASH_VERSINFO[0]}${BASH_VERSINFO[1]} -ge 50 ]] || {
+        echo "This script requires Bash version >= 5.0"
+        exit 1
+    }
+
+    [[ $EUID -ne 0 ]] || {
+        echo "This script cannot be run as root," \
+            "as it might cause unexpected damage." >&2
+        exit 1
+    }
+}
+
+# Init & Includes ##############################################################
+################################################################################
+readonly BDM_VERSION="@BDM_VERSION@"
+export BDM_VERSION
+
+bdm.__init_runtime() {
+    # Runtime directory struture
+    # /tmp/bdm/          runtime root
+    # + __bdm_lock       runtime lock
+    # + __bdm_rc_result  result of reading rc file
+    # + libs/            bdm runtime libraries extract location
+    # + vars/
+    # | + <pkg>          variable for package <pkg> (canonical name)
+    # + dvar/
+    # | + <pkg>          decrypted variables for package <pkg> (canonical name)
+    # + persist/
+    # | + <pkg>/
+    # |   + <file>       files to presist for package <pkg> (canonical name).
+    # + remove/
+    #   + <pkg>/
+    #     + <file>       files to remove for package <pkg> (canonical name).
+    export BDM_RUNTIME_DIR='/tmp/bdm'
+    mkdir -p "$BDM_RUNTIME_DIR" || {
+        echo "Failed to create runtime directory '$BDM_RUNTIME_DIR'." >&2
+        exit 1
+    }
+
+    # Allow only one instance of bdm running (when not debugging)
+    export BDM_RUNTIME_LOCK="$BDM_RUNTIME_DIR/__bdm_lock"
+    (set -o noclobber && echo "$$" >"$BDM_RUNTIME_LOCK") 2>/dev/null ||
+        [[ "$$" == "$(<"$BDM_RUNTIME_LOCK")" ]] || {
+        echo "Only one instance of bdm can run at a time." >&2
+        echo "Another instance (PID=$(<"$BDM_RUNTIME_LOCK")) is running." >&2
+        exit 1
+    }
+
+    # Library dir and templates dir
+    export BDM_LIBDIR="$BDM_RUNTIME_DIR/libs"
+    mkdir -p "$BDM_LIBDIR/templates" || exit $?
+}
+
+bdm.__import_libraries() {
+    local cur_file='' lineno=0
+    cur_file="${__BDM_SOURCE}"
+
+    # Build library location map
+    local -A lmap=()
+
+    # Use grep to accelerate library loading, if available
+    ! command -v grep &>/dev/null || {
+        local line_num marker
+        while IFS=':' read -r line_num marker; do
+            marker="${marker#'##___ARCHIVE__'}"
+            marker="${marker%'___##'}"
+            lmap["$marker"]="$line_num"
+        done < <(grep -nE '^##___ARCHIVE__([[:alnum:]_]+_[SE])___##$' "$cur_file")
+    }
+
+    # Fallback to read line by line if grep is not available
+    [[ "${#lmap[@]}" -gt 0 ]] || {
+        while read -r line; do
+            ((++lineno))
+            [[ ! $line =~ ^'##___ARCHIVE__'([[:alnum:]_]+_[SE])'___##'$ ]] ||
+                lmap["${BASH_REMATCH[1]}"]="$lineno"
+        done <"$cur_file"
+    }
+
+    # $1: name of the archive to extract
+    bdm.__extract() {
+        tail -n "+$((${lmap["${1}_S"]} + 1))" "$cur_file" |
+            head -n "$((${lmap["${1}_E"]} - ${lmap["${1}_S"]} - 1))" |
+            cut -c3- | base64 -d
+    }
+
+    # extract and source library
+    local lib=''
+    for lib in \
+        BPT UTILS DISTRO DB BOOTSTRAP CACHE TRANSACTION DEPS DOTFILE \
+        BDM_NEW BDM_INSTALL BDM_LIST; do
+        [[ -v lmap["LIB_${lib}_S"] && -v lmap["LIB_${lib}_E"] ]] || {
+            echo "ARCHIVE LIB_$lib not found" >&2
+            return 1
+        }
+        [[ -f "$BDM_LIBDIR/${lib,,}" ]] ||
+            bdm.__extract "LIB_$lib" >|"$BDM_LIBDIR/${lib,,}"
+        # Import library
+        source "$BDM_LIBDIR/${lib,,}"
+    done
+
+    # export templates
+    for tpl in BOOTSTRAP BOOTSTRAP_SHORT; do
+        [[ -v lmap["TPL_${tpl}_S"] && -v lmap["TPL_${tpl}_E"] ]] || {
+            echo "ARCHIVE TPL_$tpl not found" >&2
+            return 1
+        }
+        [[ -f "$BDM_LIBDIR/templates/${tpl,,}" ]] ||
+            bdm.__extract "TPL_$tpl" >|"$BDM_LIBDIR/templates/${tpl,,}"
+    done
+
+    unset -f bdm.__extract
+}
+
+bdm.__add_runtime_cleanup_hook() {
+    # Don't remove runtime directory if in debug mode or generating coverage reports
+    [[ "$__BDM_DEBUG" ]] || utils.trap_add "rm -f -- ${BDM_RUNTIME_LOCK:?}" EXIT
+    [[ "$__BDM_DEBUG" ]] || utils.trap_add "rm -rf -- ${BDM_RUNTIME_DIR:?}" EXIT
+}
+
+# Setup Environments ###########################################################
+################################################################################
+bdm.__init_directories() {
+    BDM_CACHE_DIR="$HOME/.cache/bdm"
+    mkdir -p "$BDM_CACHE_DIR" || {
+        log.err "Cannot create $BDM_CACHE_DIR"
+        exit 1
+    }
+
+    local __bdm_storage_dir="$HOME/.local/share/bdm"
+
+    # For lib/transaction.sh to store dotfile installation information
+    # In order to guarantee db integrity, this directory should not be configurable
+    export BDM_DB_DIR="$__bdm_storage_dir/db"
+    mkdir -p "$BDM_DB_DIR" || {
+        log.err "Cannot create $BDM_DB_DIR"
+        exit 1
+    }
+
+    # Directory for storing source file caches, for tracking changes
+    export BDM_PERSIST_DIR="$__bdm_storage_dir/persist"
+    mkdir -p "$BDM_PERSIST_DIR" || {
+        log.err "Cannot create $BDM_PERSIST_DIR"
+        exit 1
+    }
+
+    # Pin the dotfile dirs (repos) to be ~/.config/bdm/<repo-name>
+    export BDM_DOTFILE_ROOT="$XCHOME/bdm"
+    mkdir -p "$BDM_DOTFILE_ROOT"
+
+    # Termux Support ###########################################################
+    # Fake a `sudo' command, since termux does not have a sudo command
+    # shellcheck disable=SC2317
+    [[ $DISTRO == "termux" ]] && {
+        sudo() {
+            while [[ $1 =~ ^- ]]; do shift; done
+            "$@"
+        }
+        export -f sudo
+    }
+
+    # FUNCTIONS ################################################################
+    _OPTION_PATTERN='^--?[[:alnum:]][[:alnum:]-]*$'
+}
+
+bdm.__setup() {
+    bdm.__prereq_checks
+    bdm.__init_runtime
+    bdm.__import_libraries
+    bdm.__add_runtime_cleanup_hook
+    bdm.__init_directories
+    bdm.__read_rc_file ''
+}
+
+# Body #########################################################################
+################################################################################
+bdm.main() {
+    bdm.__setup
+
+    [[ $# -eq 0 ]] && { bdm.__print_help && return 0; }
+
+    # Parse command line #######################################################
+    ############################################################################
+    # get command
+    local cmd=$1
+    shift
+
+    # Avoid updating cache when printing help/version
+    case $cmd in
+    -h | --help) bdm.__print_help && return 0 ;;
+    -v | --version) echo "bdm @BDM_VERSION@" && return 0 ;;
+    esac
+
+    case $cmd in
+    i | install) bdm.install "$@" ;;
+    U | uninstall) bdm.uninstall "$@" ;;
+    u | update) bdm.update "${@:-all}" ;;
+    l | list) bdm.list "${@:-all}" ;;
+    I | info) bdm.info "$@" ;;
+    e | edit) bdm.edit "$@" ;;
+    c | collect) bdm.collect "$@" ;;
+    p | prune) bdm.prune "$@" ;;
+    n | new) bdm.new "$@" ;;
+    E | encrypt) bdm.encrypt "$@" ;;
+    D | decrypt) bdm.decrypt "$@" ;;
+    *)
+        log.err "Command '$cmd' not recognized."
+        bdm.__print_help
+        return 1
+        ;;
+    esac
+}
+
+# Read rc file and store results to file specified by $1
+# $1 (optional): file to store the results. Defaults to $BDM_RC_RESULT.
+# shellcheck disable=SC2174
+bdm.__read_rc_file() {
+    local bdm_rc='' global_cfgs_cmd=''
+    local -ra bdm_rc_paths=(
+        "$HOME/.bdmrc"
+        "$HOME/.bdm/.bdmrc"
+        "$XCHOME/bdmrc"
+        "$XCHOME/bdm/bdmrc"
+        "/etc/bdmrc"
+    )
+
+    # Result file to store rc processing
+    export BDM_RC_RESULT="${BDM_RUNTIME_DIR}/__bdm_rc_result"
+    local result_file="${1:-$BDM_RC_RESULT}"
+    : >|"$result_file"
+    [[ "$__BDM_DEBUG" ]] || utils.trap_add "rm -rf -- ${result_file@Q}" EXIT
+
+    for f in "${bdm_rc_paths[@]}"; do
+        [[ -f "$f" ]] || continue
+        bdm_rc="$f"
+        { utils.clean_run . '' "Error reading rc file $f" || return 1; } < <(
+            echo "source ${f@Q} || exit 1"
+            echo "for var in \"\${!CONF__@}\" \"\${!PRIV__@}\"; do"
+            echo "    typeset -p \"\${var}\""
+            echo "done >>${result_file@Q}"
+        )
+    done
+
+    [[ -n $bdm_rc ]] || {
+        log.err "Cannot find rc file at following locations:"
+        for f in "${bdm_rc_paths[@]}"; do log.err "  - $f"; done
+        exit 1
+    }
+
+    # Split other CONF/PRIV__* into separate pkgs, and Export CONF__bdm__*
+    mkdir --mode 700 -p "$BDM_RUNTIME_DIR/vars" || return 1
+    mkdir --mode 700 -p "$BDM_RUNTIME_DIR/dvar" || return 1
+    global_cfgs_cmd="$( # shellcheck source=/dev/null
+        source "$result_file" || exit
+        # Load all package vars
+        declare -A pkg_vars=() # Canonical package names
+        for var in "${!CONF__@}" "${!PRIV__@}"; do
+            [[ "${var#????__}" =~ ([a-zA-Z0-9_]+)__ ]] || continue
+            pkg="${BASH_REMATCH[1]}"
+            [[ "$pkg" != bdm ]] || continue
+            pkg_vars["$pkg"]+="$var"$'\n'
+        done
+        # Store vars to files
+        for pkg in "${!pkg_vars[@]}"; do
+            mapfile -t var_names < <(printf '%s' "${pkg_vars["$pkg"]}" | sort)
+            for var in "${var_names[@]}"; do
+                typeset -p "$var"
+            done >|"$BDM_RUNTIME_DIR/vars/$pkg"
+            chmod 600 "$BDM_RUNTIME_DIR/vars/$pkg"
+        done
+        # Export CONF__bdm__*
+        for var in "${!CONF__bdm__@}"; do
+            cmd="$(declare -p "$var")"
+            cmd="declare -g ${cmd#declare}"
+            echo "$cmd"
+        done
+    )" || {
+        log.err "Internal Error: Failed to parse vars file '$result_file'."
+        return 1
+    }
+    eval "$global_cfgs_cmd"
+}
+
+# Help Messages ################################################################
+################################################################################
+
+bdm.__print_help() {
+    local -r B=$'\033[1m' N=$'\033[0m' U=$'\033[4m'
+    echo "${B}SYNOPSIS${N}"
+    echo "  ${__BDM_SOURCE} ${U}CMD1${N} [OPTIONS] ${U}<name>|[t:]<tag>|all${N} ..."
+    echo "    ${U}CMD1${N} = (un)install | update | list | new | prune"
+    echo
+    echo "  ${__BDM_SOURCE} ${U}CMD2${N} [OPTIONS] ${U}<file>${N} ..."
+    echo "    ${U}CMD2${N} = collect | info | edit | encrypt | decrypt"
+    echo
+    echo "${B}EXAMPLES${N}"
+    echo "  ${__BDM_SOURCE} install -i t:all"
+    echo "  ${__BDM_SOURCE} install vim git"
+    echo "  ${__BDM_SOURCE} uninstall git"
+    echo "  ${__BDM_SOURCE} list -f t:all"
+    echo "  ${__BDM_SOURCE} new zsh"
+    echo "  ..."
+    echo
+    echo "${B}CMD1 & OPTIONS${N}"
+    echo "  install:"
+    echo "    -d <DEP_POLICY>, --depends <DEP_POLICY>"
+    echo "       Specify how to handle dependencies."
+    echo "       <DEP_POLICY> = 'skip' | 'check' | 'install'"
+    echo
+    echo "    -s, --skip-depends"
+    echo "       Equivalent to -d skip"
+    echo
+    echo "    -c, --check-depends"
+    echo "       Equivalent to -d check"
+    echo
+    echo "    -i, --install-depends"
+    echo "       Equivalent to -d install"
+    echo
+    echo "    -y, --yes"
+    echo
+    echo "  uninstall | update"
+    echo "    No options available"
+    echo
+    echo "  new"
+    echo "    -s, --short"
+    echo "      Use short template"
+    echo "    -r <REPO>, --repo <REPO>"
+    echo "      Specify the repository to create the dotfile in."
+    echo "    -n <NAME>, --name <NAME>"
+    echo "      Specify the name of the dotfile."
+    echo
+    echo "  prune"
+    echo "    -y, --yes"
+    echo
+    echo "  list"
+    echo "    -i, --installed"
+    echo "      List only installed dotfiles."
+    echo "    -f, --files"
+    echo "      List files of dotfiles."
+    echo "    -d, --diff"
+    echo "      List file differences, implies -f."
+    echo "    -m, --meta"
+    echo "      List meta information of dotfiles (tags, vars, deps)."
+    echo "    -t, --tree"
+    echo "      List depending in a tree structure."
+    echo "    -dc <cmd>, --diff-cmd <cmd>"
+    echo "      Specify the diff command to use."
+    echo
+    echo "${B}CMD2 & OPTIONS${N}"
+    echo "  info | edit | encrypt | decrypt"
+    echo "    No options available"
+    echo
+    echo "  collect"
+    echo "    -n, --name"
+    echo "      Name of the dotfile to collect to."
+}
+
+# Return 0 if sourced, otherwise run main function
+# shellcheck disable=SC2317
+return 0 2>/dev/null || bdm.main "$@"

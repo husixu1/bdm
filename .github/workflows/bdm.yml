@@ -1,0 +1,84 @@
+name: Testing commits
+on:
+  push:
+    paths-ignore:
+      - 'docs/**'
+      - 'README.adoc'
+      - 'CONTRIBUTING.adoc'
+  pull_request:
+    paths-ignore:
+      - 'docs/**'
+      - 'README.adoc'
+      - 'CONTRIBUTING.adoc'
+jobs:
+  run-tests:
+    runs-on: ubuntu-latest
+    env:
+      BASH_UNIT_VER: v2.3.2
+      SHFMT_VER: v3.7.0
+      BUNDLE_DEPLOYMENT: false
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v2
+      - name: Check out pull-request head
+        uses: actions/checkout@v2
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+        if: github.event_name == 'pull_request'
+      - name: Cache Dependencies
+        id: cache-deps
+        uses: actions/cache@v3
+        with:
+          path: deps
+          key: ${{ runner.os }}-deps-${{env.BASH_UNIT_VER}}-${{env.SHFMT_VER}}
+      - name: Install dependencies
+        run: |
+          mkdir -p deps && cd deps
+          curl -k -sSL "https://raw.githubusercontent.com/pgrange/bash_unit/${BASH_UNIT_VER}/install.sh" | bash
+          curl -k -sSL "https://github.com/mvdan/sh/releases/download/${SHFMT_VER}/shfmt_${SHFMT_VER}_linux_amd64" -o shfmt
+          chmod +x shfmt
+        if: steps.cache-deps.outputs.cache-hit != 'true'
+      - name: Check script formatting
+        run: ./deps/shfmt -d -i 4 bdm.in lib/* tests/*
+      - name: Setup bashcov
+        run: |
+          mkdir -p deps && cd deps
+          echo "# frozen_string_literal: true
+          source 'https://rubygems.org'
+          gem 'bashcov', '~> 3.1', '>= 3.1.1'
+          gem 'simplecov'
+          gem 'simplecov-cobertura'" > Gemfile
+          rm -rf Gemfile.lock
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.2.0'
+          bundler-cache: true
+          working-directory: deps
+      - name: Build bdm
+        run: ./compile.sh && test -e bdm
+      - name: Run tests
+        run: |
+          useradd -m user
+          echo 'user ALL=(ALL:ALL) NOPASSWD:ALL' >> /etc/sudoers
+          su user -c './deps/bash_unit tests/test-*.sh'
+      # - name: Generate coverage report
+      #   run: |
+      #     mkdir coverage && chown user:user coverage
+      #     mkdir tmp      && chown user:user tmp
+      #     su user -c \
+      #     'GEM_HOME="$(realpath deps/vendor/bundle/ruby/3.2.0)" \
+      #      ${RUNNER_TOOL_CACHE}/Ruby/3.2.0/x64/bin/ruby \
+      #      deps/vendor/bundle/ruby/3.2.0/bin/bashcov --skip-uncovered \
+      #      ./deps/bash_unit tests/test-*.sh'
+      #     tar -cvzf coverage.tgz coverage
+      # - name: Archive coverage results
+      #   uses: actions/upload-artifact@v3
+      #   with:
+      #     name: coverage-report
+      #     path: coverage.tgz
+      - name: Archive dist package
+        uses: actions/upload-artifact@v4
+        with:
+          path: ./bdm
+          retention-days: 30
+        if: github.ref_name == 'master' && github.event_name != 'pull_request'

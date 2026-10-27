@@ -1,0 +1,79 @@
+#!/bin/bash
+
+dotfile.tags() {
+    : # T - Tag
+
+    # e.g.
+    # T root
+    # T gui
+    # T {{if {{DISTRO}} == "arch": "arch"}}
+    # T a b c  # <- This specifies three tags tag: a, b, and c
+    # T "a b c"  # <- This specifies one tag: `a b c`
+}
+
+dotfile.deps() {
+    : # D - Dotfiles, E - Executable, F - File, N - Function, V - Virtual
+    # Args:
+    #   check: Dependency target to check (can be specified positionally)
+    #   method: Method for installing the target (ignored for 'D')
+    #       sys: System package manager (default)
+    #       aur: Archlinux AUR package manager
+    #       user: Userland package manager pkgsrc
+    #       func: function specified by 'install'
+    #   install: Install target. Defaults to name specified by 'check'
+    #   cond: Install condition
+
+    # e.g.
+    # D bash
+    # E vim
+    # E check=nvim method=aur install=neovim-qt cond={{if {{DISTRO}} == 'arch': 'true'}}
+    # E check=nvim method=aur install=neovim cond={{if {{DISTRO}} != 'arch': 'true'}}
+    # F check=/usr/bin/git install=git
+    # N check=check_pyenv method=func install=install_pyenv
+    # V virtaul1 method=func install=func
+    # V virtual2 method=aur install=act
+}
+
+# shellcheck disable=all
+dotfile.install() {
+    : # L - Link, C - Copy, T - Template
+    # Args:
+    #   src: Source path (relative)
+    #   tgt: Target path (absolute)
+    #   perm: Permission. not applicable to the 'L' command.
+    #   uid: User ID
+    #   gid: Group ID
+    #   bak: Backup control.
+    #       0: no backup (default),
+    #       >0: keep this many backup,
+    #       <0: force overwrite, no backup.
+    #   cond: Install condition
+
+    # e.g.
+    # L src=a.conf tgt=/etc/a.conf bak=0
+    # C src=b.conf tgt={{HOME}}/.b.conf perm=644 uid=user gid=user bak=1 cond={{ISROOT}}
+    # C src=dirA tgt={{HOME}}/dirA bak=2 cond=true
+    # T src=c.template tgt=/etc/{{c_tgt}} perm=755 uid=root gid=root bak=0 cond=true
+}
+
+dotfile.post_install() {
+    : # Commands to execute after installing this package
+}
+
+dotfile.post_install_all() {
+    : # Commands to execute after installing all packages (usually for messages)
+
+    # e.g.
+    # log.wrn "Further human intervention required ..."
+}
+
+dotfile.post_uninstall() {
+    : # Commands to execute after uninstalling this package
+}
+
+dotfile.post_uninstall_all() {
+    : # Commands to execute after uninstalling all packages (usually for messages)
+
+    # e.g.
+    # log.wrn "Further human intervention required ..."
+}

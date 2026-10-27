@@ -2,50 +2,353 @@
 if [[ -n $__DEFINED_UTILS_SH ]]; then return; fi
 declare __DEFINED_UTILS_SH=1
 
-# $1: package name to be recognized by package manager
-# $2: executable name. defaults to $1
-# return: 0 if package or executable exist. 1 otherwise
-# testSystemPackage() {
-#     local result=1
-#     local exe=${2:-$1}
-#     pacman -Q "$1" >/dev/null 2>&1 && result=0
-#     pacman -Qg "$1" >/dev/null 2>&1 && result=0
-#     command -v "$exe" >/dev/null 2>&1 && result=0
-#     return $result
-# }
+# Dotfiles Related #############################################################
+################################################################################
 
+# Split args by spaces. Quoted args are not split. Quotes are consumed.
+# From: https://stackoverflow.com/a/12823008
+# $1: String to split
+# $2: Result array name
+# shellcheck disable=SC2015
+utils.split_args() {
+    local string="$1"
+    local -n __res_ref="$2" && __res_ref=()
+    local str='' q='' c='' # str: current string, q: quote char, c: current char
+    for ((i = 0; i < ${#string}; ++i)); do
+        c="${string:i:1}"
+        case "$q" in
+        '') case "$c" in
+            "'" | '"') q="$c" && c='' ;;
+            ' ') c='' && [[ -z "$str" ]] || { __res_ref+=("$str") && str=''; } ;;
+            esac ;;
+        *) case "$c" in
+            \\) [[ ${string:i+1:1} != "$q" ]] || { ((++i)) && c="$q"; } ;;
+            "$q") q='' && c='' ;;
+            esac ;;
+        esac
+        str+="$c"
+    done
+    [[ -z $str ]] || __res_ref+=("$str")
+    [[ -z $q ]] || { log.err "Error parsing '$str'." && return 1; }
+}
+
+# $1: Dotfile name
+# $2: Result variable name
+# shellcheck disable=SC2178
+utils.canonical_pkg_name() {
+    local -n __res_ref="$2"
+    __res_ref="${1//[^a-zA-Z0-9_]/_}"
+}
+
+# $1: path to the file
+# print: file hash
+utils.hash_file() {
+    local md5
+    read -r md5 _ <<<"$(md5sum "$1")"
+    echo "${md5[0]}"
+}
+
+# $1: directory 1
+# $2: directory 2
+# return: 0 if they are the same, 1 otherwise
+utils.compare_directories() {
+    local dir1 dir2 list1 list2
+    dir1="$1"
+    dir2="$2"
+
+    # shellcheck disable=SC2064
+    trap "$(shopt -p globstar); trap - RETURN" RETURN
+    shopt -s globstar
+
+    # Test whether two directories have same files
+    list1="$(cd "$dir1" && printf "%s\n" ** | sort)"
+    list2="$(cd "$dir2" && printf "%s\n" ** | sort)"
+    [[ "$list1" == "$list2" ]] || return 1
+
+    for path1 in "$dir1"/**; do
+        path2="$dir2/$(realpath -ms --relative-to="$dir1" "$path1")"
+        # Test existence of path2, and also type(path1) == type(path2)
+        [[ -f "$path1" && -f "$path2" ]] ||
+            [[ -d "$path1" && -d "$path2" ]] || return 1
+
+        # Test path1 == path2
+        [[ ! -f "$path2" ]] || {
+            local hash_1='' hash_2=''
+            cache.hash_file "$path1" hash_1
+            cache.hash_file "$path2" hash_2
+            [[ "$hash_1" == "$hash_2" ]]
+        } || return 1
+    done
+    return 0
+}
+
+utils.gen_uuid() {
+    [[ ! -f /proc/sys/kernel/random/uuid ]] || {
+        cat /proc/sys/kernel/random/uuid
+        return
+    }
+    C="89ab"
+    for ((N = 0; N < 16; ++N)); do
+        B="$((RANDOM % 256))"
+        case "$N" in
+        6) printf '4%x' "$((B % 16))" ;;
+        8) printf '%c%x' "${C:$RANDOM%${#C}:1}" "$((B % 16))" ;;
+        3 | 5 | 7 | 9)
+            printf '%02x-' "$B"
+            ;;
+        *)
+            printf '%02x' "$B"
+            ;;
+        esac
+    done
+    printf '\n'
+}
+
+# shellcheck disable=SC2064 disable=SC2178
+utils.get_repo_names() {
+    local -n __res_ref="$1"
+    __res_ref=()
+
+    trap "$(shopt -p nullglob dotglob failglob); trap - RETURN" RETURN
+    shopt -s nullglob
+    shopt -u failglob dotglob
+    local -a dotfile_dirs=("$BDM_DOTFILE_ROOT"/*)
+
+    local dir=''
+    for dir in "${dotfile_dirs[@]}"; do
+        [[ -d "$dir" ]] && __res_ref+=("$(basename "$dir")")
+    done
+}
+
+# find the directory of the dotfile
+# $1: name of the dotfile
+# $2: (optional) name of the result string
+# return: 1 if not found, 0 otherwise
+utils.find_dotfile_dir() {
+    [[ -z $2 ]] || local -n __res_path="$2"
+    local -a repo_names=()
+    utils.get_repo_names repo_names
+    local repo_name=''
+    for repo_name in "${repo_names[@]}"; do
+        [[ -d "$BDM_DOTFILE_ROOT/$repo_name/$1" &&
+            -f "$BDM_DOTFILE_ROOT/$repo_name/$1/bootstrap.sh" ]] || continue
+        [[ -z $2 ]] || __res_path="$BDM_DOTFILE_ROOT/$repo_name/$1"
+        return 0
+    done
+    return 1
+}
+
+# find path to the bootstrap.sh of the dotfile
+# $1: name of the dotfile
+# $2: name of the result string
+# return: 1 if not found
+utils.find_bootstrap_sh() {
+    local __bs_dir=''
+    local -n __res_path="$2"
+    utils.find_dotfile_dir "$1" __bs_dir || {
+        log.err "Cannot find bootstrap.sh for $1"
+        return 1
+    }
+    __res_path="$__bs_dir/bootstrap.sh"
+}
+
+# from https://stackoverflow.com/questions/3338030#answer-7287873
+# $1: cmd
+# ${@:2} signals to trap
+utils.trap_add() {
+    trap_add_cmd=$1
+    shift || log.err "${FUNCNAME[0]} usage error"
+    for trap_add_name in "$@"; do
+        trap -- "$( # shellcheck disable=SC2317
+            # get existing trap command from output
+            extract_trap_cmd() { printf '%s\n' "${3:-:}"; }
+            # print existing trap command with newline
+            eval "extract_trap_cmd $(trap -p "${trap_add_name}")"
+            # print the new trap command
+            printf '%s\n' "${trap_add_cmd}"
+        )" "${trap_add_name}" || log.err "cannot add to trap ${trap_add_name}"
+    done
+}
+
+# for debugging
+utils.get_stack() {
+    STACK=""
+    local i message="${1:-""}"
+    local stack_size=${#FUNCNAME[@]}
+    # to avoid noise we start with 1 to skip the get_stack function
+    for ((i = 1; i < stack_size; i++)); do
+        local func="${FUNCNAME[$i]}"
+        [[ "$func" ]] || func=MAIN
+        local linen="${BASH_LINENO[$((i - 1))]}"
+        local src="${BASH_SOURCE[$i]}"
+        [[ "$src" ]] || src=non_file_source
+
+        STACK+="   at: $func $src:$linen"$'\n'
+    done
+    echo -n "${message}${STACK}" >&2
+}
+
+# Read password securely and print it to stdout without '\n' (prompt on stderr)
+# $1: Prompt string
+# $2: Result variable name that stores the password
+# shellcheck disable=SC2178 disable=SC2179
+utils.askpass() {
+    local prompt="$1" c=''
+    local -n __res_ref="$2"
+    while IFS='' read -p "$prompt" -r -s -n 1 c; do
+        [[ $c != $'\0' ]] || break
+        [[ $c != $'\x7f' ]] || {
+            [[ "${#__res_ref}" -gt 0 ]] || { prompt=$'' && continue; }
+            prompt=$'\b \b' && __res_ref="${__res_ref%?}" && continue
+        }
+        prompt='*'
+        __res_ref+="$c"
+    done
+    printf %s $'\033[2K\r' >&2
+}
+
+# Get the parameters for encryption/decryption
+# $1: Name of the variables that store the password
+# $2: Name of the variables that store the iterations
+utils.get_encrypt_params() {
+    local -n __passwd_ref="$1" __iters_ref="$2"
+
+    # Get encryption iterations
+    __iters_ref="${CONF__bdm__openssl_iters:-100000}"
+
+    # Get password
+    __passwd_ref=''
+    [[ -z "$CONF__bdm__openssl_keyfile" ]] || {
+        [[ -f "$CONF__bdm__openssl_keyfile" ]] || {
+            log.err "Keyfile '$CONF__bdm__openssl_keyfile' does not exist."
+            return 1
+        }
+        __passwd_ref="$(cat "$CONF__bdm__openssl_keyfile")"
+    }
+    [[ "$__passwd_ref" ]] || utils.askpass "Encryption password: " "$1"
+}
+
+# $1: Key
+# $2: Input file
+# $3: Output file name
+# $4: Encrypt iters
+# See https://security.stackexchange.com/questions/3959
+utils.encrypt_file() {
+    local key="$1" infile="$2" outfile="$3" iters="$4"
+    command -v openssl >/dev/null || { log.err "openssl not found" && return 1; }
+    [[ -e "$infile" ]] || { log.err "Input file '$infile' does not exist" && return 1; }
+    { echo -n "i=$iters" | base64 -w0 && echo -n ':' &&
+        openssl enc -aes-256-cbc -base64 -A -iter "$iters" -pbkdf2 \
+            -pass file:<(builtin printf %s "$key") \
+            -in "$infile"; } >"$outfile"
+}
+
+# $1: Key
+# $2: Input file
+# $3: Output file name
+# Note: The out file will be overwritten if it exists,
+# and will be deleted if decryption fails, reardless its previous status.
+utils.decrypt_file() {
+    local key="$1" infile="$2" outfile="$3" params='' iters='' fd=''
+    command -v openssl >/dev/null || { log.err "openssl not found" && return 1; }
+    [[ -e "$infile" ]] || { log.err "Input file '$infile' does not exist" && return 1; }
+    # Make a file descriptor to support both file and pipe
+    exec {fd}<"$infile" || { log.err "Cannot read '$infile'" && return 1; }
+    # Readonly necessary params ($fd is a pipe, we cannot read twice)
+    IFS= read -r -d ':' params <&"$fd"
+    { params="$(printf %s "$params" | base64 -d -w0 2>/dev/null)" &&
+        [[ "$params" =~ ^i=([0-9]+)$ ]] && iters="${BASH_REMATCH[1]}"; } ||
+        { log.err "Cannot read encryption parameters" && return 1; }
+    [[ "$iters" -gt 0 ]] || { log.err "Invalid iters '$iters'" && return 1; }
+    openssl enc -d -aes-256-cbc -base64 -A -iter "$iters" -pbkdf2 \
+        -pass file:<(builtin printf %s "$key") \
+        -out "$outfile" <&"$fd" ||
+        { res=$? && { [[ ! -f "${outfile}" ]] || rm -f -- "${outfile:?}"; } && return $res; }
+    exec {fd}<&-
+}
+
+# Run command in a clean non-interactive-login shell
+# $1: Working directory
+# $3: (optional) package name, to import package-specific variables
+# $2: (optional) Fail message
+# input: command to run
+# return: return code of the command
+# See: https://unix.stackexchange.com/a/291910
+# shellcheck disable=SC2064
+utils.clean_run() {
+    pushd "$1" >/dev/null || return 1
+    local return_trap="popd >/dev/null || return 1"
+    trap "$return_trap; trap - RETURN" RETURN
+    [[ -z "$2" ]] || {
+        bootstrap.decrypt_vars_strip_prefix "$2" || return 1
+        return_trap+="; bootstrap.remove_decrypt_vars ${2@Q} || return 1"
+        trap "$return_trap; trap - RETURN" RETURN
+    }
+    local __clean_run_res=0
+    env -i HOME="$HOME" "/proc/$$/exe" - || __clean_run_res="$?"
+    [[ $__clean_run_res -eq 0 || ! "$3" ]] || log.err "$3"
+    return "$__clean_run_res"
+}
+
+# Util functions exposed to post_(un)install(_all) and deps with method=func
+# Print: code to be sourced in the clean_run environment
+# $1: Package name. If provided, will import package-specific variables
+# shellcheck disable=SC2064
+utils.clean_run_prelude() {
+    local pkg_name="$1" c_name=''
+    utils.canonical_pkg_name "$pkg_name" c_name
+    # Prevent recursive sourcing
+    echo "export __BDM_SOURCE='-'"
+    # Construct environment
+    echo "[[ ! -f /etc/profile    ]] || source /etc/profile"
+    echo "[[ ! -f ~/.bash_profile ]] || source ~/.bash_profile"
+    echo "[[ ! -f ~/.bash_login   ]] || source ~/.bash_login"
+    echo "[[ ! -f ~/.profile      ]] || source ~/.profile"
+    echo "[[ ! -f ~/.bashrc       ]] || source ~/.bashrc"
+    local var='' # Import bdm global variables (XDG_* for X11 support)
+    for var in XCHOME DISTRO "${!XDG_@}"; do
+        echo "export $var=${!var@Q}"
+    done
+    # import package_specific variables
+    [[ -z "$pkg_name" ]] || {
+        echo "[[ ! -f ${BDM_RUNTIME_DIR@Q}/dvar/${c_name@Q} ]] ||"
+        echo "    source ${BDM_RUNTIME_DIR@Q}/dvar/${c_name@Q}"
+    }
+    # Import the log functions
+    typeset -fp log.__print log.err log.wrn log.inf
+    # Import user-custom preludes
+    trap "$(shopt -p nullglob dotglob failglob); trap - RETURN" RETURN
+    shopt -s nullglob dotglob
+    shopt -u failglob
+    local -a preludes=("$BDM_DOTFILE_ROOT/.prelude/"*.sh)
+    local prelude=''
+    for prelude in "${preludes[@]}"; do
+        [[ -f "$prelude" ]] || continue
+        echo "source ${prelude@Q} || { log.err 'Failed to load '${prelude@Q}; exit 1; }"
+    done
+}
+
+# Logging ######################################################################
+################################################################################
 # $1: prefix
 # ${@:1} messages
-log:__print() {
-    local prefix="$1"
-    shift
+log.__print() {
+    local prefix="$1" && shift
     local indent=""
-    if [[ ${LOG_INDENT:-x} =~ ^[[:digit:]]+$ ]]; then
-        for _ in $(seq "$LOG_INDENT"); do
-            indent+=" "
-        done
-    fi
+    [[ ! ${LOG_INDENT:-x} =~ ^[[:digit:]]+$ ]] ||
+        for _ in $(seq "$LOG_INDENT"); do indent+=" "; done
 
+    # First line
     echo -n "${indent}${prefix} "
-    echo "$1"
-    shift
-    indent+="    "
+    echo "$1" && shift
 
-    for line in "$@"; do
-        echo "${indent}${line}"
-    done
+    # Following lines
+    indent+="    "
+    for line in "$@"; do echo "${indent}${line}"; done
 }
 
 # env $INDENT: indent width
 # $@: message, printed one per line
-log:error() {
-    log:__print "[1m[91mERR:[0m" "$@" >&2
-}
-
-log:warning() {
-    log:__print "[1m[93mWRN:[0m" "$@" >&2
-}
-
-log:info() {
-    log:__print "[1m[92mINF:[0m" "$@" >&1
-}
+log.err() { log.__print "[1m[91mERR:[0m" "$@" >&2; }
+log.wrn() { log.__print "[1m[93mWRN:[0m" "$@" >&2; }
+log.inf() { log.__print "[1m[92mINF:[0m" "$@" >&1; }

@@ -1,0 +1,345 @@
+#!/bin/bash
+# shellcheck disable=SC2317
+# shellcheck disable=SC2012
+
+source prelude.sh
+
+setup_suite() {
+    :
+}
+teardown_suite() {
+    :
+}
+
+setup() {
+    __test.update_bdmrc <<'EOF'
+    CONF__test__var1=abc
+    CONF__test__var2='$(cat)'
+    CONF__test__cond1=true
+    CONF__test__cond0=false
+EOF
+}
+
+teardown() {
+    __test.update_bdmrc <<<""
+}
+
+# shellcheck disable=SC2016 disable=SC2154
+test_decrypt_vars_strip_prefix() {
+    echo "password" >|/tmp/bdm/keyfile
+
+    __test.update_bdmrc <<'EOF'
+    CONF__bdm__openssl_keyfile=/tmp/bdm/keyfile
+    CONF__aa_bb_cc__var1=abc
+    CONF__aa_bb_cc__var2=123
+    CONF__aa_bb_cc__var3='$(cat)'
+    PRIV__aa_bb_cc__var4='aT0xMDAwMDA=:U2FsdGVkX199WvCpkzcNQZYasY4TIjYkqHi++TYUCwU='
+EOF
+    bootstrap.decrypt_vars_strip_prefix "aa-bb.cc"
+    assert_equals 0 $?
+
+    local dvar_file="$BDM_RUNTIME_DIR/dvar/aa_bb_cc"
+    assert "[[ -f '$dvar_file' ]]"
+
+    ( # shellcheck source=/dev/null
+        source "$dvar_file"
+        assert_equals 'abc' "$var1"
+        assert_equals '123' "$var2"
+        assert_equals '$(cat)' "$var3"
+        assert_equals 'secret' "$var4"
+    )
+    rm -f /tmp/bdm/keyfile
+} 1>&"$_OUT"
+
+test_collect_command_vars() {
+    # Regular vars
+    local -a res=()
+    bootstrap.collect_cmd_vars test 'C src={{var1}} dst={{var2}}' res
+    assert_equals 'var1 var2' "${res[*]}"
+
+    # Non-existing vars
+    local -a res=()
+    bootstrap.collect_cmd_vars test 'C src={{var3}} dst={{var4}}' res
+    assert_equals 'var3 var4' "${res[*]}"
+} 1>&"$_OUT"
+
+test_collect_command_vars_invalid() {
+    local -a res=()
+    local stderr=''
+    exec 3<> <(:)
+    # Invalid command vars
+    bootstrap.collect_cmd_vars test 'X src={{var1 dst={{var2}}' res 2>&3
+    assert_not_equals 0 $?
+    for i in {1..11}; do read -r -t1 -u3 stderr; done
+    exec 3>&-
+    assert_matches '.*Error collecting vars.*' "$stderr"
+} 1>&"$_OUT"
+
+test_parse_install() {
+    local -a res=()
+    __process() { res=("$@"); }
+
+    # Regular copy (abbreviated)
+    bootstrap.parse_install test 'C abc def' __process
+    assert_equals 0 $?
+    assert_equals "C abc def $(id -u) $(id -g)  0 " "${res[*]}"
+
+    # Regular copy
+    bootstrap.parse_install test 'C src=abc tgt=def' __process
+    assert_equals 0 $?
+    assert_equals "C abc def $(id -u) $(id -g)  0 " "${res[*]}"
+
+    # Random order
+    bootstrap.parse_install test 'C tgt=def src=abc' __process
+    assert_equals 0 $?
+    assert_equals "C abc def $(id -u) $(id -g)  0 " "${res[*]}"
+
+    # Link
+    bootstrap.parse_install test 'L tgt=def src=abc' __process
+    assert_equals 0 $?
+    assert_equals "L abc def $(id -u) $(id -g)  0 " "${res[*]}"
+
+    # Template
+    bootstrap.parse_install test 'T tgt=def src=abc' __process
+    assert_equals 0 $?
+    assert_equals "T abc def $(id -u) $(id -g)  0 " "${res[*]}"
+
+    # Args
+    bootstrap.parse_install test 'C src=abc tgt=def uid=123 gid=123 perm=777 bak=2 filter=cat' __process
+    assert_equals 0 $?
+    assert_equals "C abc def 123 123 777 2 cat" "${res[*]}"
+
+    # False condition
+    local -a res=()
+    bootstrap.parse_install test 'C src=abc tgt=def uid=123 gid=123 perm=555 bak=3 cond=false' __process
+    assert_equals 0 $?
+    assert_equals "" "${res[*]}"
+} 1>&"$_OUT"
+
+# shellcheck disable=SC2016
+test_parse_install_with_vars() {
+    local -a res=()
+    __process() { res=("$@"); }
+
+    # Regular copy (abbreviated)
+    bootstrap.parse_install test 'C {{var1}} def' __process
+    assert_equals 0 $?
+    assert_equals "C abc def $(id -u) $(id -g)  0 " "${res[*]}"
+
+    # Regular copy
+    bootstrap.parse_install test 'C src={{var1}} tgt=def' __process
+    assert_equals 0 $?
+    assert_equals "C abc def $(id -u) $(id -g)  0 " "${res[*]}"
+
+    # Regular copy with condition
+    bootstrap.parse_install test 'C src={{var1}} tgt={{var1}} cond={{cond1}} filter={{var1}}' __process
+    assert_equals 0 $?
+    assert_equals "C abc abc $(id -u) $(id -g)  0 abc" "${res[*]}"
+
+    # Regular copy with condition
+    local -a res=()
+    bootstrap.parse_install test 'C src={{var1}} tgt={{var1}} cond={{cond2}}' __process
+    assert_equals 0 $?
+    assert_equals "" "${res[*]}"
+
+    # Non-vars
+    bootstrap.parse_install test 'C src=${abc} tgt=$(def)' __process
+    assert_equals 0 $?
+    assert_equals 'C ${abc} $(def) '"$(id -u) $(id -g)  0 " "${res[*]}"
+
+    # Non-vars with spaces
+    bootstrap.parse_install test 'C src="${abc} def" tgt="$(def) ghi"' __process
+    assert_equals 0 $?
+    assert_equals 'C ${abc} def $(def) ghi '"$(id -u) $(id -g)  0 " "${res[*]}"
+
+    # Escaped non-vars
+    bootstrap.parse_install test 'C src="\${abc}" tgt=\$(def)' __process
+    assert_equals 0 $?
+    assert_equals 'C \${abc} \$(def) '"$(id -u) $(id -g)  0 " "${res[*]}"
+
+    # Obscure vars
+    bootstrap.parse_install test 'C src={{var1}} tgt={{var2}}' __process
+    assert_equals 0 $?
+    assert_equals 'C abc $(cat) '"$(id -u) $(id -g)  0 " "${res[*]}"
+
+    # Obscure vars with quoted brackets
+    bootstrap.parse_install test 'C src={{quote:"{{"}}var1 tgt={{var2}}' __process
+    assert_equals 0 $?
+    assert_equals 'C {{var1 $(cat) '"$(id -u) $(id -g)  0 " "${res[*]}"
+} 1>&"$_OUT"
+
+test_parse_install_invalid() {
+    local stderr=''
+
+    # Invalid command
+    exec 3<> <(:)
+    bootstrap.parse_install test 'X def abc ghi' __process 2>&3
+    assert_not_equals 0 $?
+    read -r -t1 -u3 stderr
+    exec 3>&-
+    assert_matches '.*Unknown command.*' "$stderr"
+
+    # Invalid command
+    exec 3<> <(:)
+    bootstrap.parse_install test 'X tgt=def src=abc' __process 2>&3
+    assert_not_equals 0 $?
+    read -r -t1 -u3 stderr
+    exec 3>&-
+    assert_matches '.*Unknown command.*' "$stderr"
+
+    # Missing src
+    exec 3<> <(:)
+    bootstrap.parse_install test 'C tgt=def' __process 2>&3
+    assert_not_equals 0 $?
+    read -r -t1 -u3 stderr
+    read -r -t1 -u3 stderr
+    exec 3>&-
+    assert_matches '.*Source not specified.*' "$stderr"
+
+    # Missing tgt
+    exec 3<> <(:)
+    bootstrap.parse_install test 'C src=abc' __process 2>&3
+    assert_not_equals 0 $?
+    read -r -t1 -u3 stderr
+    read -r -t1 -u3 stderr
+    exec 3>&-
+    assert_matches '.*Target not specified.*' "$stderr"
+
+    # Link doesn't supporrt permisuion
+    exec 3<> <(:)
+    bootstrap.parse_install test 'L tgt=def src=abc perm=777' __process 2>&3
+    assert_not_equals 0 $?
+    read -r -t1 -u3 stderr
+    read -r -t1 -u3 stderr
+    exec 3>&-
+    assert_matches ".*Link doesn't accept.*" "$stderr"
+} 1>&"$_OUT"
+
+test_parse_install_invalid_vars() {
+    local stderr=''
+
+    # Invalid variables
+    exec 3<> <(:)
+    bootstrap.parse_install test 'C src={{abc tgt=def perm=777' __process 2>&3
+    assert_not_equals 0 $?
+    for i in {1..11}; do read -r -t1 -u3 stderr; done
+    exec 3>&-
+    assert_matches ".*Error parsing command.*" "$stderr"
+} 1>&"$_OUT"
+
+test_parse_tags() {
+    local -a res=()
+    __process() { res=("$@"); }
+
+    # Regular tag
+    bootstrap.parse_tag test 'T tag1' __process
+    assert_equals 0 $?
+    assert_equals "T tag1" "${res[*]}"
+
+    # Regular tags
+    bootstrap.parse_tag test 'T a    b  c' __process
+    assert_equals 0 $?
+    assert_equals "T a b c" "${res[*]}"
+
+    # Regular tags with spaces
+    bootstrap.parse_tag test 'T "a    b  c"' __process
+    assert_equals 0 $?
+    assert_equals "T a    b  c" "${res[*]}"
+
+    # Regular tag with vars
+    bootstrap.parse_tag test 'T {{var1}}' __process
+    assert_equals 0 $?
+    assert_equals "T abc" "${res[*]}"
+} 1>&"$_OUT"
+
+test_parse_tags_invalid() {
+    local stderr=''
+    exec 3<> <(:)
+    # Invalid command
+    bootstrap.parse_tag test 'X tag' __process 2>&3
+    assert_not_equals 0 $?
+    read -r -t1 -u3 stderr
+    exec 3>&-
+    assert_matches '.*Unknown command.*' "$stderr"
+}
+
+test_parse_deps() {
+    local -a res=()
+    __process() { res=("$@"); }
+
+    # Regular dep
+    bootstrap.parse_dep test 'D dep1' __process
+    assert_equals 0 $?
+    assert_equals "D dep1  " "${res[*]}"
+
+    # Regular dep with named args
+    bootstrap.parse_dep test 'D check=dep1' __process
+    assert_equals 0 $?
+    assert_equals "D dep1  " "${res[*]}"
+
+    # Executables
+    bootstrap.parse_dep test 'E dep1' __process
+    assert_equals 0 $?
+    assert_equals "E dep1 sys dep1" "${res[*]}"
+
+    # Executables with named args
+    bootstrap.parse_dep test 'E check=dep1' __process
+    assert_equals 0 $?
+    assert_equals "E dep1 sys dep1" "${res[*]}"
+
+    # Files
+    bootstrap.parse_dep test 'F dep1' __process
+    assert_equals 0 $?
+    assert_equals "F dep1 sys dep1" "${res[*]}"
+
+    # Files with named args
+    bootstrap.parse_dep test 'F check=dep1' __process
+    assert_equals 0 $?
+    assert_equals "F dep1 sys dep1" "${res[*]}"
+
+    # Files with named args 2
+    bootstrap.parse_dep test 'F check=dep1 method=aur' __process
+    assert_equals 0 $?
+    assert_equals "F dep1 aur dep1" "${res[*]}"
+
+    # Files with named args 3
+    bootstrap.parse_dep test 'F check=dep1 method=aur install=abc' __process
+    assert_equals 0 $?
+    assert_equals "F dep1 aur abc" "${res[*]}"
+
+    # False condition
+    local -a res=()
+    bootstrap.parse_dep test 'N dep1 cond=false' __process
+    assert_equals 0 $?
+    assert_equals "" "${res[*]}"
+} 1>&"$_OUT"
+
+test_parse_deps_invalid() {
+    local stderr=''
+
+    # Invalid command
+    exec 3<> <(:)
+    bootstrap.parse_dep test 'X abc' __process 2>&3
+    assert_not_equals 0 $?
+    read -r -t1 -u3 stderr
+    exec 3>&-
+    assert_matches '.*Unknown command.*' "$stderr"
+
+    # Unrecognized argument
+    exec 3<> <(:)
+    bootstrap.parse_dep test 'E abc asdf=abc' __process 2>&3
+    assert_not_equals 0 $?
+    read -r -t1 -u3 stderr
+    read -r -t1 -u3 stderr
+    exec 3>&-
+    assert_matches '.*Unrecognized argument.*' "$stderr"
+
+    # Empty args
+    exec 3<> <(:)
+    bootstrap.parse_dep test 'E' __process 2>&3
+    assert_not_equals 0 $?
+    read -r -t1 -u3 stderr
+    read -r -t1 -u3 stderr
+    exec 3>&-
+    assert_matches '.*cannot be empty.*' "$stderr"
+} 1>&"$_OUT"
