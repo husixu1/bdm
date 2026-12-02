@@ -156,6 +156,39 @@ utils.dict_def() {
     __dd_res="${__dd_res#*=}"
 }
 
+# Lexically normalize a path without forking, like `realpath -ms` (collapse
+# `//`, `.` and `..`, drop trailing `/`). Absolute paths stay absolute;
+# relative paths stay relative to the current directory.
+# $1: Path
+# $2: Result string name
+# Returns 1 (leaving the result untouched) if the result would depend on the
+# current directory, i.e. a relative path escaping it with `..`, or for empty
+# paths and paths containing newlines.
+utils.normalize_path() {
+    local __np_path="$1" __np_part=''
+    local -a __np_parts=() __np_out=()
+    [[ -n "$__np_path" && "$__np_path" != *$'\n'* ]] || return 1
+    IFS=/ read -ra __np_parts <<<"$__np_path"
+    for __np_part in "${__np_parts[@]}"; do
+        case "$__np_part" in
+        '' | .) ;;
+        ..)
+            [[ ${#__np_out[@]} -gt 0 ]] || {
+                [[ "${__np_path:0:1}" == / ]] || return 1
+                continue
+            }
+            unset '__np_out[-1]'
+            ;;
+        *) __np_out+=("$__np_part") ;;
+        esac
+    done
+    local -n __np_res="$2"
+    local IFS=/
+    [[ "${__np_path:0:1}" != / ]] || { __np_res="/${__np_out[*]}" && return 0; }
+    __np_res="${__np_out[*]}"
+    __np_res="${__np_res:-.}"
+}
+
 # Get the body of a function, without the header and braces.
 # $1: Function name
 # $2: Result string name
