@@ -63,6 +63,18 @@ bootstrap.remove_decrypt_vars() {
     rm -f -- "${BDM_RUNTIME_DIR:?}/dvar/$c_name" || return 1
 }
 
+# Write a document to a private file for bpt to read. `bpt.main` reads a file
+# argument directly, but copies stdin with mktemp + cat (2 forks per call).
+# The file is reused by later calls from the same process.
+# $1: Document
+# $2: Result string name (path of the file)
+bootstrap.__bpt_infile() {
+    local -n __infile_ref="$2"
+    __infile_ref="$BDM_RUNTIME_DIR/bpt/in.$BASHPID"
+    [[ -d "$BDM_RUNTIME_DIR/bpt" ]] || mkdir --mode 700 "$BDM_RUNTIME_DIR/bpt" || return 1
+    printf '%s' "$1" >|"$__infile_ref"
+}
+
 # Render multiple commands of a dotfile with a single bpt invocation,
 # and cache results in __bootstrap_rendered, for later bootstrap.__render_cmd
 # $1: Dotfile name
@@ -84,9 +96,11 @@ bootstrap.prerender_cmds() {
     # shellcheck disable=SC2064
     ! $created || trap "bootstrap.remove_decrypt_vars ${df_name@Q}; trap - RETURN" RETURN
     # Ignore errors. Render failure here will be redone individually later.
+    local infile=''
+    bootstrap.__bpt_infile "$doc" infile || return 0
     output="$( # shellcheck source=/dev/null
         source "$BDM_RUNTIME_DIR/dvar/$c_name" &>/dev/null
-        bpt.main generate-eval < <(printf %s "$doc") 2>/dev/null
+        bpt.main generate-eval "$infile" 2>/dev/null
         __ret=$? && echo / && exit "$__ret"
     )" || return 0
     output="${output%/}"
@@ -118,9 +132,11 @@ bootstrap.__render_cmd() {
         utils.canonical_pkg_name "$df_name" c_name
         bootstrap.decrypt_vars_strip_prefix "$df_name" created || return 1
         ! $created || trap "bootstrap.remove_decrypt_vars ${df_name@Q}; trap - RETURN" RETURN
+        local infile=''
+        bootstrap.__bpt_infile "$cmd" infile || return 1
         rendered="$( # shellcheck source=/dev/null
             source "$BDM_RUNTIME_DIR/dvar/$c_name" &>/dev/null
-            bpt.main generate-eval < <(printf %s "$cmd")
+            bpt.main generate-eval "$infile"
         )" || {
             log.err "$df_name: Error parsing command '$cmd' in '$df_name/bootstrap.sh'"
             return 1
@@ -145,10 +161,11 @@ bootstrap.collect_cmd_vars() {
     utils.canonical_pkg_name "$df_name" c_name
     bootstrap.decrypt_vars_strip_prefix "$df_name" created || return 1
     ! $created || trap "bootstrap.remove_decrypt_vars ${df_name@Q}; trap - RETURN" RETURN
-    local output=''
+    local output='' infile=''
+    bootstrap.__bpt_infile "$cmd" infile || return 1
     output="$( # shellcheck source=/dev/null
         source "$BDM_RUNTIME_DIR/dvar/$c_name" &>/dev/null
-        bpt.main collect-vars < <(printf %s "$cmd")
+        bpt.main collect-vars "$infile"
         __ret=$? && echo / && exit "$__ret"
     )" || {
         log.err "$df_name: Error collecting vars from '$cmd' in '$df_name/bootstrap.sh'"

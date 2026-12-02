@@ -52,6 +52,8 @@ bdm.__init_runtime() {
     # | + <pkg>          variable for package <pkg> (canonical name)
     # + dvar/
     # | + <pkg>          decrypted variables for package <pkg> (canonical name)
+    # + bpt/
+    # | + in.<pid>       input documents for bpt (see bootstrap.__bpt_infile)
     # + persist/
     # | + <pkg>/
     # |   + <file>       files to presist for package <pkg> (canonical name).
@@ -299,6 +301,7 @@ bdm.__read_rc_file() {
     # Split other CONF/PRIV__* into separate pkgs, and Export CONF__bdm__*
     mkdir --mode 700 -p "$BDM_RUNTIME_DIR/vars" || return 1
     mkdir --mode 700 -p "$BDM_RUNTIME_DIR/dvar" || return 1
+    mkdir --mode 700 -p "$BDM_RUNTIME_DIR/bpt" || return 1
     global_cfgs_cmd="$( # shellcheck source=/dev/null
         source "$result_file" || exit
         # Load all package vars

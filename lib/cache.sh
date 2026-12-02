@@ -87,6 +87,8 @@ cache.__prelude_fs.hash_file() {
         log.err "Internal Error: Invalid file loader: $3"
         return 1
     }
+    # Empty files need no stat/hashing (e.g. vars files of unconfigured dotfiles)
+    [[ -s "$1" ]] || { cache.__empty_hash "$2" && return 0; }
 
     local -n __assume_ro="${__PFX}_fs_ro"
     __stat="${c_f_stat["$__path"]}"
@@ -126,6 +128,8 @@ cache.__prelude_fs.hash_files() {
     for path in "$@"; do
         [[ -f "$path" && -r "$path" ]] || continue
         [[ "${path:0:1}" == / ]] || path="$PWD/$path"
+        # Empty files need no stat/hashing
+        [[ -s "$path" ]] || { cache.__empty_hash hash && __res_ref["$path"]="$hash" && continue; }
         # Assumed read-only: cached hashes are up to date
         { $__assume_ro && [[ "${c_f_stat["$path"]}" && "${c_f_hash["$path"]}" ]]; } ||
             { paths+=("$path") && continue; }
@@ -686,7 +690,7 @@ cache.__df_parse_meta() (
         local output=''
         output="$( # shellcheck source=/dev/null
             source "$BDM_RUNTIME_DIR/dvar/$c_name" &>/dev/null
-            bpt.main collect-vars <"$df_dir/$1"
+            bpt.main collect-vars "$df_dir/$1"
             __ret=$? && echo / && exit "$__ret"
         )" || {
             log.err "Error collecting vars from '$df_dir/$1'"
@@ -697,21 +701,21 @@ cache.__df_parse_meta() (
         vars+=("${tpl_vars[@]}")
     }
     # Fast path: collect all vars at once.
-    declare all_found=true file='' output=''
+    declare all_found=true file='' output='' doc="$bodies"$'\n' content='' infile=''
     for file in "${template_files[@]}"; do
-        [[ -f "$df_dir/$file" && -r "$df_dir/$file" ]] || all_found=false
+        [[ -f "$df_dir/$file" && -r "$df_dir/$file" ]] || { all_found=false && break; }
+        IFS='' read -r -d '' content <"$df_dir/$file"
+        # Like `awk 1`: terminate the last line with a newline
+        [[ -z "$content" || "$content" == *$'\n' ]] || content+=$'\n'
+        doc+="$content"
     done
     # Fall back to the slow path if either check or collection fails
     # shellcheck disable=SC2015
-    "$all_found" && output="$(
+    "$all_found" && bootstrap.__bpt_infile "$doc" infile && output="$(
         cd "$df_dir" || exit
         # shellcheck source=/dev/null
         source "$BDM_RUNTIME_DIR/dvar/$c_name" &>/dev/null
-        bpt.main collect-vars < <(
-            printf '%s\n' "$bodies"
-            [[ ${#template_files[@]} -eq 0 ]] ||
-                awk 1 "${template_files[@]/#/"$df_dir/"}"
-        ) 2>/dev/null
+        bpt.main collect-vars "$infile" 2>/dev/null
         __ret=$? && echo / && exit "$__ret"
     )" || {
         # Slow path: collect one by one to get precise error messages
@@ -719,7 +723,8 @@ cache.__df_parse_meta() (
         for file in "${template_files[@]}"; do cache.__collect_vars "$file"; done
         output=''
     }
-    [[ -z "$output" ]] || mapfile -t vars < <(printf %s "${output%/}")
+    output="${output%/}" && output="${output%$'\n'}"
+    [[ -z "$output" ]] || mapfile -t vars <<<"$output"
 
     # Deduplicate tags
     declare -A dedup_tags=()
