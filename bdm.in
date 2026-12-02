@@ -48,7 +48,6 @@ bdm.__init_runtime() {
     # /tmp/bdm/          runtime root
     # + __bdm_lock       runtime lock
     # + __bdm_rc_result  result of reading rc file
-    # + libs/            bdm runtime libraries extract location
     # + vars/
     # | + <pkg>          variable for package <pkg> (canonical name)
     # + dvar/
@@ -74,14 +73,16 @@ bdm.__init_runtime() {
         exit 1
     }
 
-    # Library dir and templates dir
-    export BDM_LIBDIR="$BDM_RUNTIME_DIR/libs"
-    mkdir -p "$BDM_LIBDIR/templates" || exit $?
+    # Library dir and templates dir. Extracted libraries are kept across runs
+    # keyed by the hash of the embedded archives. They're re-extracted on change.
+    BDM_CACHE_DIR="$HOME/.cache/bdm"
+    export BDM_LIBDIR="$BDM_CACHE_DIR/libs/@BDM_LIBS_HASH@"
 }
 
-bdm.__import_libraries() {
-    local cur_file='' lineno=0
-    cur_file="${__BDM_SOURCE}"
+# $1: Directory to extract libraries and templates to
+bdm.__extract_libraries() {
+    local out_dir="$1" cur_file="${__BDM_SOURCE}" lineno=0
+    mkdir -p "$out_dir/templates" || return 1
 
     # Build library location map
     local -A lmap=()
@@ -106,38 +107,59 @@ bdm.__import_libraries() {
     }
 
     # $1: name of the archive to extract
+    # $2: output file
     bdm.__extract() {
+        [[ -v lmap["${1}_S"] && -v lmap["${1}_E"] ]] || {
+            echo "ARCHIVE $1 not found" >&2
+            return 1
+        }
         tail -n "+$((${lmap["${1}_S"]} + 1))" "$cur_file" |
             head -n "$((${lmap["${1}_E"]} - ${lmap["${1}_S"]} - 1))" |
-            cut -c3- | base64 -d
+            cut -c3- | base64 -d >|"$2"
     }
 
-    # extract and source library
-    local lib=''
-    for lib in \
-        BPT UTILS DISTRO DB BOOTSTRAP CACHE TRANSACTION DEPS DOTFILE \
-        BDM_NEW BDM_INSTALL BDM_LIST; do
-        [[ -v lmap["LIB_${lib}_S"] && -v lmap["LIB_${lib}_E"] ]] || {
-            echo "ARCHIVE LIB_$lib not found" >&2
-            return 1
-        }
-        [[ -f "$BDM_LIBDIR/${lib,,}" ]] ||
-            bdm.__extract "LIB_$lib" >|"$BDM_LIBDIR/${lib,,}"
-        # Import library
-        source "$BDM_LIBDIR/${lib,,}"
+    local lib='' tpl='' ret=0
+    for lib in "${__BDM_LIBS[@]}"; do
+        bdm.__extract "LIB_$lib" "$out_dir/${lib,,}" || { ret=1 && break; }
     done
-
-    # export templates
-    for tpl in BOOTSTRAP BOOTSTRAP_SHORT; do
-        [[ -v lmap["TPL_${tpl}_S"] && -v lmap["TPL_${tpl}_E"] ]] || {
-            echo "ARCHIVE TPL_$tpl not found" >&2
-            return 1
-        }
-        [[ -f "$BDM_LIBDIR/templates/${tpl,,}" ]] ||
-            bdm.__extract "TPL_$tpl" >|"$BDM_LIBDIR/templates/${tpl,,}"
+    for tpl in "${__BDM_TEMPLATES[@]}"; do
+        ((ret == 0)) || break
+        bdm.__extract "TPL_$tpl" "$out_dir/templates/${tpl,,}" || ret=1
     done
-
     unset -f bdm.__extract
+    return "$ret"
+}
+
+bdm.__import_libraries() {
+    declare -ga __BDM_LIBS=(
+        BPT UTILS DISTRO DB BOOTSTRAP CACHE TRANSACTION DEPS DOTFILE
+        BDM_NEW BDM_INSTALL BDM_LIST)
+    declare -ga __BDM_TEMPLATES=(BOOTSTRAP BOOTSTRAP_SHORT)
+
+    # Extract only if libraries of this build are not extracted yet. Extract
+    # to a temporary dir first, so that an interrupted extraction is not used.
+    local libs_root="${BDM_LIBDIR%/*}" tmp_dir="${BDM_LIBDIR%/*}/.tmp.$$"
+    local extracted=true lib='' tpl=''
+    for lib in "${__BDM_LIBS[@]}"; do
+        [[ -f "$BDM_LIBDIR/${lib,,}" ]] || extracted=false
+    done
+    for tpl in "${__BDM_TEMPLATES[@]}"; do
+        [[ -f "$BDM_LIBDIR/templates/${tpl,,}" ]] || extracted=false
+    done
+    "$extracted" || {
+        # Remove libraries extracted by other builds, and leftovers
+        rm -rf -- "${libs_root:?}"/* "$libs_root"/.tmp.*
+        { bdm.__extract_libraries "$tmp_dir" &&
+            mv -T -- "$tmp_dir" "$BDM_LIBDIR"; } || {
+            rm -rf -- "$tmp_dir"
+            echo "Failed to extract libraries to '$BDM_LIBDIR'." >&2
+            return 1
+        }
+    }
+
+    # Import libraries. Don't check the return value: libraries with include
+    # guards (e.g. bpt) return non-zero when sourced again.
+    for lib in "${__BDM_LIBS[@]}"; do source "$BDM_LIBDIR/${lib,,}"; done
 }
 
 bdm.__add_runtime_cleanup_hook() {
@@ -149,7 +171,6 @@ bdm.__add_runtime_cleanup_hook() {
 # Setup Environments ###########################################################
 ################################################################################
 bdm.__init_directories() {
-    BDM_CACHE_DIR="$HOME/.cache/bdm"
     mkdir -p "$BDM_CACHE_DIR" || {
         log.err "Cannot create $BDM_CACHE_DIR"
         exit 1
@@ -194,7 +215,7 @@ bdm.__init_directories() {
 bdm.__setup() {
     bdm.__prereq_checks
     bdm.__init_runtime
-    bdm.__import_libraries
+    bdm.__import_libraries || exit 1
     bdm.__add_runtime_cleanup_hook
     bdm.__init_directories
     bdm.__read_rc_file ''
