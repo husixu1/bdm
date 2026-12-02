@@ -66,22 +66,27 @@ distro.install_aur_package() {
 
 distro.install_userland_package_pkgsrc() {
     if [[ ! -e "${CONF__pkgsrc__prefix:?}/bin/bmake" ]]; then
-        log.err "command 'bmake' not found. \n" \
-            "Please check the installation of pkgsrc, and make sure \n" \
+        log.err "command 'bmake' not found." \
+            "Please check the installation of pkgsrc, and make sure" \
             "the [pkgsrc] section in the config file is correctly configured."
         return 1
     fi
+    local pkg='' ret=0
     for pkg in "$@"; do
-        pushd "${CONF__pkgsrc__src_root:?}/$pkg" || {
+        pushd "${CONF__pkgsrc__src_root:?}/$pkg" >/dev/null || {
             log.err "Failed to find pkgsrc package: $pkg"
             return 1
         }
-        "${CONF__pkgsrc__prefix:?}/bin/bmake" install &&
-            "${CONF__pkgsrc__prefix:?}/bin/bmake" package
-        popd || {
+        { "${CONF__pkgsrc__prefix:?}/bin/bmake" install &&
+            "${CONF__pkgsrc__prefix:?}/bin/bmake" package; } || {
+            log.err "Failed to build pkgsrc package: $pkg"
+            ret=1
+        }
+        popd >/dev/null || {
             log.err "Internal error: popd"
             return 1
         }
+        [[ $ret -eq 0 ]] || return "$ret"
     done
 }
 
