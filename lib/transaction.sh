@@ -439,7 +439,7 @@ transaction.set_ownership() {
         [[ -e "$1" ]] || return 1
         # chown can only be run by sudo regardless of the ownership
         sudo chown "$2:$3" -- "$1" || {
-            transaction.__error_set_owner "$tgt" "$2:$3"
+            transaction.__error_set_owner "$1" "$2:$3"
             return 1
         }
     }
@@ -461,7 +461,7 @@ transaction.set_permission() {
         local cmd='chmod'
         [[ $(stat -c %u "$1") == "$(id -u)" ]] || cmd='sudo chmod'
         $cmd "$2" -- "$1" || {
-            transaction.__error_set_perm "$tgt" "$perm"
+            transaction.__error_set_perm "$1" "$2"
             return 1
         }
     }
@@ -537,8 +537,11 @@ transaction.__check_management_status() {
     local filter="$6"
 
     # Check if old target is modified externally
-    [[ (-L "$tgt" && "$old_type" == link &&
-        "$(realpath -m "$tgt" == "$BDM_DOTFILE_ROOT/"*"/$txn_name/$old_src")") ]] ||
+    # Note: newlines inside [[ ]] are only allowed after && and ||
+    local link_src='' df_root=''
+    { [[ -L "$tgt" && "$old_type" == link ]] &&
+        link_src="$(realpath -m -- "$tgt")" && df_root="$(realpath -m -- "$BDM_DOTFILE_ROOT")" &&
+        [[ "$link_src" == "$df_root/"*"/$txn_name/$old_src" ]]; } ||
         { [[ (-f "$tgt" && ("$old_type" == file || "$old_type" == template)) ||
             (-d "$tgt" && "$old_type" == dir) ]] &&
             transaction.check_cache "$txn_name" "$tgt" "$old_tgt_cache" "$filter"; } || {
