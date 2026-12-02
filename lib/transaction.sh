@@ -1253,7 +1253,7 @@ transaction.__prelude.uninstall() {
 transaction.__prelude.purge_leftovers() {
     local -a record_defs=()
     transaction.db_non_meta_records "$old_db" record_defs
-    [[ -n "${#record_defs[@]}" ]] || return 0
+    [[ "${#record_defs[@]}" -gt 0 ]] || return 0
 
     local record_def=''
     for record_def in "${record_defs[@]}"; do
@@ -1280,7 +1280,6 @@ transaction.__prelude.purge_leftovers() {
             [[ "${#new_defs[@]}" -eq 0 ]] || continue
         }
 
-        local -A record="${old_defs[*]}"
         log.inf "Removing $tgt ..."
         transaction.remove_managed_tgt_file "$txn_name" \
             "${record[target]}" "${record[type]}" \

@@ -388,10 +388,10 @@ test_uninstall() {
     assert_equals 0 $?
 
     # Verify that files are removed
-    assert_fail "[[ -d $tgt_dir/dst/dir1 ]]"
-    assert_fail "[[ -L $tgt_dir/dst/dir1/link1 ]]"
-    assert_fail "[[ -f $tgt_dir/dst/dir1/copy2 ]]"
-    assert_fail "[[ -f $tgt_dir/dst/dir1/rend3 ]]"
+    assert_fail "[[ -L $tgt_dir/dir1/link1 ]]"
+    assert_fail "[[ -f $tgt_dir/dir1/copy2 ]]"
+    assert_fail "[[ -f $tgt_dir/dir1/rend3 ]]"
+    assert_fail "[[ -d $tgt_dir/dir1 ]]"
 } 1>&"$_OUT"
 
 test_post_uninstall_func() {
@@ -447,13 +447,30 @@ test_uninstall_without_src_dir() {
     sudo rm -rf "$src_dir"
     bdm.main uninstall test
     assert_equals 0 $?
+    assert_fail "[[ -f '$BDM_DB_DIR/test.db' ]]"
 
     # Verify that files are removed
-    assert_fail "[[ -d $tgt_dir/dst/dir1 ]]"
-    assert_fail "[[ -L $tgt_dir/dst/dir1/link1 ]]"
-    assert_fail "[[ -f $tgt_dir/dst/dir1/copy2 ]]"
-    assert_fail "[[ -f $tgt_dir/dst/dir1/rend3 ]]"
-}
+    assert_fail "[[ -L $tgt_dir/dir1/link1 ]]"
+    assert_fail "[[ -f $tgt_dir/dir1/copy2 ]]"
+    assert_fail "[[ -f $tgt_dir/dir1/rend3 ]]"
+    assert_fail "[[ -d $tgt_dir/dir1 ]]"
+} 1>&"$_OUT"
+
+test_uninstall_modified_target() {
+    __init_test_dotfile
+
+    bdm.main install --install-depends test <<<$'Y\n'
+    assert_equals 0 $?
+
+    # A modified target is kept: uninstall fails and is rolled back
+    echo "modified" >>"$tgt_dir/dir1/copy2"
+    bdm.main uninstall test
+    assert_not_equals 0 $?
+    assert "[[ -f '$BDM_DB_DIR/test.db' ]]"
+    assert "[[ -f '$tgt_dir/dir1/copy2' ]]"
+    assert "[[ -L '$tgt_dir/dir1/link1' ]]"
+    assert "[[ -f '$tgt_dir/dir1/rend3' ]]"
+} 1>&"$_OUT"
 
 test_update() {
     __init_test_dotfile

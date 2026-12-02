@@ -75,28 +75,25 @@ dotfile.__install() (
     fi
 )
 
-# $1: package root directory
+# $1: dotfile name. The source dir may be delted, and uninstall will still work.
 # shellcheck disable=SC2031
 dotfile.__uninstall() (
     export LOG_INDENT=4
-    local pkg_root="${1%/}"
-    local pkg_name="${pkg_root##*/}"
+    local pkg_name="$1" pkg_root=''
 
-    # Change to pkg_root if possible
-    [[ ! -d "$pkg_root" ]] ||
+    # Change to pkg_root if it still exists
+    ! utils.find_dotfile_dir "$pkg_name" pkg_root ||
         ! pushd "$pkg_root" >/dev/null 2>&1 ||
         trap "popd >/dev/null || exit 1
             unset LOG_INDENT
             trap - RETURN" RETURN
 
     # Package_root might be missing, but that shouldn't affect unintsall
-    transaction.start "$pkg_name"
-    if transaction.uninstall "$pkg_name"; then
-        transaction.commit "$pkg_name"
-        transaction.purge_leftovers "$pkg_name"
-    else
+    transaction.start "$pkg_name" || return 1
+    transaction.uninstall "$pkg_name" || {
         transaction.rollback "$pkg_name"
-    fi
-
-    unset LOG_INDENT
+        return 1
+    }
+    transaction.commit "$pkg_name" || return 1
+    transaction.purge_leftovers "$pkg_name"
 )

@@ -168,15 +168,20 @@ bdm.uninstall() {
     local -a bootstrap_paths=()
     for dotfile in "${dotfiles[@]}"; do
         log.inf "Uninstalling $dotfile ..."
-        utils.find_bootstrap_sh "$dotfile" bootstrap_path || continue
-        bootstrap_paths+=("$bootstrap_path")
-        bs_dir="${bootstrap_path%/*}"
 
-        # uninstall dotfiles
-        (dotfile.__uninstall "$bs_dir") || {
+        # uninstall dotfiles (also works if the source dir was deleted)
+        dotfile.__uninstall "$dotfile" || {
             log.wrn "Failed uninstalling $dotfile"
             return 1
         }
+
+        # Source dir deleted: no hooks to run
+        utils.find_dotfile_dir "$dotfile" bs_dir || {
+            log.wrn "Source of $dotfile not found, skipped its hooks"
+            continue
+        }
+        bootstrap_path="$bs_dir/bootstrap.sh"
+        bootstrap_paths+=("$bootstrap_path")
 
         { utils.clean_run "$bs_dir" "${bs_dir##*/}" \
             "$dotfile: Failed to run post_uninstall" || return; } < <(
