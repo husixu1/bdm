@@ -27,7 +27,7 @@ bdm.__new_parse_args() {
         case "$1" in
         '-s' | '--short') __options_ref[template]='bootstrap_short' ;;
         '-n' | '--name') shift && __options_ref[name]="$1" ;;
-        '-r' | '--repo-name') shift && __options_ref[repo_name]="$1" ;;
+        '-r' | '--repo' | '--repo-name') shift && __options_ref[repo_name]="$1" ;;
         *)
             [[ -z "${__options_ref[name]}" ]] || {
                 log.err "Name '${__options_ref[name]}' already specified."
@@ -58,7 +58,7 @@ bdm.new() {
     }
 
     local old_dir=''
-    ! utils.find_dotfile_dir "$1" old_dir || {
+    ! utils.find_dotfile_dir "$df_name" old_dir || {
         log.err "$df_name already exists ($old_dir)"
         return 1
     }
@@ -108,7 +108,7 @@ bdm.new() {
             read -r ans
             [[ $ans ]] || break
             [[ $ans != 'q' ]] || return 0
-            [[ -z ${repo_names["$((ans - 1))"]} ]] || {
+            [[ ! $ans =~ ^[0-9]+$ || $ans -lt 1 || -z ${repo_names["$((ans - 1))"]} ]] || {
                 repo_name=${repo_names["$((ans - 1))"]}
                 break
             }
@@ -170,16 +170,21 @@ bdm.collect() {
     # shellcheck disable=SC2064
     trap "rm -f ${tmp_file@Q}; trap - RETURN" RETURN
 
-    while read -r line; do
+    # Keep whitespaces and the last line without trailing newline
+    local found_install=false
+    while IFS= read -r line || [[ -n "$line" ]]; do
         ((++lineno))
-        [[ ! "$line" =~ ^[[:space:]]*dotfile\.install[[:space:]]*\( ]] || break
-        echo "$line" >>"$tmp_file"
+        [[ ! "$line" =~ ^[[:space:]]*dotfile\.install[[:space:]]*\( ]] ||
+            { found_install=true && break; }
+        printf '%s\n' "$line" >>"$tmp_file"
     done <"$df_dir/bootstrap.sh"
+    # If dotfile.install is not found, append to the end
     local start_lineno=$lineno
+    $found_install || start_lineno=$((lineno + 1))
 
     for file in "${collect_files[@]}"; do
         [[ -e "$file" ]] || continue
-        tgt_name="$(basename "$file")"
+        tgt_name="${file%/}" && tgt_name="${tgt_name##*/}"
 
         # Copy the files
         log.inf "Collecting '$file' to '$df_dir/$tgt_name'"
@@ -195,10 +200,10 @@ bdm.collect() {
     done
 
     lineno=0
-    while read -r line; do
+    while IFS= read -r line || [[ -n "$line" ]]; do
         ((++lineno))
         ((lineno >= start_lineno)) || continue
-        echo "$line" >>"$tmp_file"
+        printf '%s\n' "$line" >>"$tmp_file"
     done <"$df_dir/bootstrap.sh"
     cp -f -- "$tmp_file" "$df_dir/bootstrap.sh"
 
