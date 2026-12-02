@@ -920,6 +920,56 @@ EOF
     assert_matches ".*I'm a cat!.*" "$stdout"
 } 1>&"$_OUT"
 
+# A template whose source only exists encrypted: its vars are collected from
+# the decrypted source when parsing the dotfile
+test_install_encrypted_template() {
+    local use_keyfile=''
+    for use_keyfile in true false; do
+        __test.update_bdmrc <<EOF
+CONF__bdm__openssl_keyfile="$src_dir/keyfile"
+CONF__bdm__openssl_iters=1000
+EOF
+        echo "some password" >|"$src_dir/keyfile"
+        echo "Hello {{name}}" >|"$src_dir/file1"
+        bdm.encrypt "$src_dir/file1"
+        rm -f "$src_dir/file1"
+        "$use_keyfile" || {
+            rm -f "$src_dir/keyfile"
+            unset CONF__bdm__openssl_keyfile CONF__bdm__openssl_iters
+        }
+
+        local rc="CONF__test__name=world"
+        ! "$use_keyfile" ||
+            rc+=$'\n'"CONF__bdm__openssl_keyfile=\"$src_dir/keyfile\""
+        __test.update_bdmrc <<<"$rc"
+        # A different target each round: bootstrap.sh changes, so the
+        # dotfile is parsed again
+        cat >|"$src_dir/bootstrap.sh" <<EOF
+#!/bin/bash
+dotfile.install() { T file1 '$tgt_dir'/rend_$use_keyfile; }
+EOF
+
+        # Without keyfile: asked once when parsing (before the confirmation)
+        __UTILS_PASSWD=''
+        local stderr=''
+        stderr="$(bdm.main install test 2>&1 >/dev/null <<<$'some password\nY\n')"
+        assert_equals 0 $? "$stderr"
+        assert_no_diff <(echo "Hello world") "$tgt_dir/rend_$use_keyfile"
+
+        # Vars of the encrypted template are known (bdm.main cleaned the
+        # runtime dir on return, re-create it to query the cache)
+        __test.update_bdmrc <<<"$rc"
+        local -a df_vars=()
+        cache.dotfile_vars "$src_dir" df_vars
+        assert_equals "name" "${df_vars[*]}"
+
+        bdm.main uninstall test >/dev/null 2>&1
+        rm -f "$src_dir/file1" "$src_dir/file1.bdmenc" "$src_dir/keyfile"
+        unset CONF__bdm__openssl_keyfile CONF__bdm__openssl_iters
+        __UTILS_PASSWD=''
+    done
+} 1>&"$_OUT"
+
 # Without a keyfile, the password is asked once per run, even though each
 # dotfile is installed (and its vars and sources decrypted) in a subshell.
 test_decrypt_passwd_once() {

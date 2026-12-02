@@ -593,7 +593,7 @@ cache.__load_df() {
 
     bootstrap.decrypt_vars_strip_prefix "$df_name" created || return 1
     ! $created || trap "bootstrap.remove_decrypt_vars ${df_name@Q}; trap - RETURN" RETURN
-    meta_cmd="$(cache.__df_parse_meta "$df_dir")" || {
+    cache.__df_parse_meta_ask "$df_dir" meta_cmd || {
         cache.__remove_df "$df_name"
         return 1
     }
@@ -623,6 +623,22 @@ cache.__df_outdated() {
 
     # Dotfile is unchanged if neither bdmrc result and bootstrap is changed.
     [[ "$__hash_ref" != "${c_df_hashs["$df_name"]}" ]]
+}
+
+# Exit status of cache.__df_parse_meta when it needs the encryption password
+declare -g __CACHE_NEED_PASSWD=75
+
+# Run cache.__df_parse_meta. If it needs the encryption password, ask for it
+# in the current shell (so it's asked once per run) and parse again.
+# $1: Path to the the dotfile's directory
+# $2: Result string name, stores the metadata
+cache.__df_parse_meta_ask() {
+    local -n __meta_ref="$2"
+    local __ret=0 __passwd='' __iters=''
+    __meta_ref="$(cache.__df_parse_meta "$1")" || __ret=$?
+    [[ $__ret -eq "$__CACHE_NEED_PASSWD" ]] || return "$__ret"
+    utils.get_encrypt_params __passwd __iters || return 1
+    __meta_ref="$(cache.__df_parse_meta "$1")"
 }
 
 # Parse a dotfile's bootstrap.sh and print the metadata (tags, deps, vars and
@@ -704,6 +720,30 @@ cache.__df_parse_meta() (
         bootstrap.parse_install "$df_name" "$line" cache.__read_install_cmds || exit
     done
 
+    # Templates whose source only exists encrypted (`<src>.bdmenc`, decrypted
+    # at install) are decrypted in memory to collect their vars. This may run
+    # in a background job, which must not ask for the password: if it's not
+    # available yet, exit with __CACHE_NEED_PASSWD so that the caller asks
+    # for it and parses again (see cache.__df_parse_meta_ask).
+    declare -A decrypted=()
+    # shellcheck disable=SC2034 # iters: decrypt_file reads them from the file
+    declare file='' passwd='' iters=''
+    for file in "${template_files[@]}"; do
+        [[ ! -f "$df_dir/$file" && -f "$df_dir/$file.bdmenc" &&
+            ! -v decrypted["$file"] ]] || continue
+        [[ -n "$CONF__bdm__openssl_keyfile" || -n "$__UTILS_PASSWD" ]] ||
+            exit "$__CACHE_NEED_PASSWD"
+        [[ -n "$passwd" ]] || utils.get_encrypt_params passwd iters || exit 1
+        decrypted["$file"]="$(
+            utils.decrypt_file "$passwd" "$df_dir/$file.bdmenc" /dev/stdout &&
+                echo /
+        )" || {
+            log.err "$df_name: Failed to decrypt '$df_dir/$file.bdmenc'"
+            exit 1
+        }
+        decrypted["$file"]="${decrypted["$file"]%/}"
+    done
+
     # Collect vars from commands and templates.
     # $1: Template file, or empty to collect from the commands
     cache.__collect_vars() {
@@ -713,14 +753,19 @@ cache.__df_parse_meta() (
             vars+=("${tpl_vars[@]}")
             return
         }
+        local tpl_file="$df_dir/$1"
+        [[ ! -v decrypted["$1"] ]] || {
+            bootstrap.__bpt_infile "${decrypted["$1"]}" tpl_file || exit 1
+        }
         pushd "$df_dir" &>/dev/null || exit
         local output=''
         output="$( # shellcheck source=/dev/null
             source "$BDM_RUNTIME_DIR/dvar/$c_name" &>/dev/null
-            bpt.main collect-vars "$df_dir/$1"
+            bpt.main collect-vars "$tpl_file"
             __ret=$? && echo / && exit "$__ret"
         )" || {
             log.err "Error collecting vars from '$df_dir/$1'"
+            [[ ! -v decrypted["$1"] ]] || log.err "(decrypted from '$df_dir/$1.bdmenc')"
             exit 1
         }
         mapfile -t tpl_vars < <(printf %s "${output%/}")
@@ -728,10 +773,13 @@ cache.__df_parse_meta() (
         vars+=("${tpl_vars[@]}")
     }
     # Fast path: collect all vars at once.
-    declare all_found=true file='' output='' doc="$bodies"$'\n' content='' infile=''
+    declare all_found=true output='' doc="$bodies"$'\n' content='' infile=''
     for file in "${template_files[@]}"; do
-        [[ -f "$df_dir/$file" && -r "$df_dir/$file" ]] || { all_found=false && break; }
-        IFS='' read -r -d '' content <"$df_dir/$file"
+        [[ -v decrypted["$file"] ]] || {
+            [[ -f "$df_dir/$file" && -r "$df_dir/$file" ]] || { all_found=false && break; }
+            IFS='' read -r -d '' content <"$df_dir/$file"
+        }
+        [[ ! -v decrypted["$file"] ]] || content="${decrypted["$file"]}"
         # Like `awk 1`: terminate the last line with a newline
         [[ -z "$content" || "$content" == *$'\n' ]] || content+=$'\n'
         doc+="$content"
@@ -931,12 +979,17 @@ cache.__load_dfs_parallel() {
     wait "${pids[@]}" 2>/dev/null
 
     # Store results in order
-    local ret='' err=''
+    local ret='' err='' meta_cmd=''
     for ((i = 0; i < ${#__dirs_ref[@]}; ++i)); do
         df_name="${__dirs_ref[i]##*/}"
         ret="$(<"$tmp_dir/$i.ret")" || ret=1
         err="$(<"$tmp_dir/$i.err")" || err=''
         [[ -z "$err" ]] || printf '%s\n' "$err" >&2
+        # Needs the password: ask for it here and parse again
+        [[ "$ret" -ne "$__CACHE_NEED_PASSWD" ]] || {
+            cache.__df_parse_meta_ask "${__dirs_ref[i]}" meta_cmd &&
+                printf '%s' "$meta_cmd" >|"$tmp_dir/$i.out" && ret=0
+        }
         [[ "$ret" -eq 0 ]] || {
             cache.__remove_df "$df_name"
             return 1
