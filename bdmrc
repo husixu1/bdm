@@ -25,8 +25,7 @@ declare -A CONF__bdm=(
     [openssl_iters]=100000
 
     # Path to the file that stores the encryption password
-    # If left empty, will ask for password and cache it in runtime directory
-    # ('/tmp/bdm' by default). The cache file will be removed when bdm exits.
+    # If left empty, will ask for password when decrypting is needed.
     [openssl_keyfile]=
 )
 
@@ -42,11 +41,12 @@ declare -A CONF__pkgsrc=(
 
     # Custom additional pkgsrc packages for userland dotfile management
     # use '~' at the beginning of the path to represent $HOME
-    [ackages_dir]="$HOME/.config/bdm/pkgsrc_pkgs"
+    [packages_dir]="$HOME/.config/bdm/pkgsrc_pkgs"
 )
 
 for var_name in "${!CONF__@}"; do
     declare -n var="$var_name"
     [[ "${var@a}" == "A" ]] || continue
-    for key in "${!var[@]}"; do declare "CONF__${key}"="${var[$key]}"; done
+    # e.g. CONF__bdm[depends] -> CONF__bdm__depends
+    for key in "${!var[@]}"; do declare "${var_name}__${key}"="${var[$key]}"; done
 done
