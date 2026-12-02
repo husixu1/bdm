@@ -2110,8 +2110,10 @@ test_create_dir_error() {
     transaction.install_copy pkg file1 "$tgt_dir/dir/tgt1" "$(id -u)" "$(id -g)" 755 2>&3
     assert_not_equals 0 $?
 
-    read -r -t1 -u3 stderr # First line reports cp failure
-    assert_matches '.*cannot create.*' "$stderr"
+    # First line reports mkdir failure (wording differs between GNU coreutils
+    # and uutils)
+    read -r -t1 -u3 stderr
+    assert_matches '.*mkdir.*Permission denied.*' "$stderr"
     read -r -t1 -u3 stderr # Second line raise the expected error
     assert_matches '.*Cannot create directory.*' "$stderr"
     exec 3>&-
@@ -2124,16 +2126,19 @@ test_create_temp_file_error() {
     chmod 500 "$BDM_RUNTIME_DIR"
 
     transaction.install_template pkg tpl1 "$tgt_dir/rendered1" "$(id -u)" "$(id -g)" 755 2>&3
-    assert_not_equals 0 $?
+    local ret=$?
+    # Revert runtime dir permission for other tests before any assertion
+    # (a failed assertion ends the test)
+    chmod 755 "$BDM_RUNTIME_DIR"
+    assert_not_equals 0 "$ret"
 
-    read -r -t1 -u3 stderr # First line reports cp failure
-    assert_matches '.*mktemp.*failed to create.*' "$stderr"
+    # First line reports mktemp failure (wording differs between GNU coreutils
+    # and uutils)
+    read -r -t1 -u3 stderr
+    assert_matches '.*mktemp.*Permission denied.*' "$stderr"
     read -r -t1 -u3 stderr # Second line raise the expected error
     assert_matches '.*Cannot create temporary file.*' "$stderr"
     exec 3>&-
-
-    # Revert runtime dir permission for other tests
-    chmod 755 "$BDM_RUNTIME_DIR"
 } 1>&"$_OUT"
 
 test_installation_failed_error() {
