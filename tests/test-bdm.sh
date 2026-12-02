@@ -919,3 +919,59 @@ EOF
     assert_no_diff <(echo "Secret: I'm a cat!") "$tgt_dir/rend1"
     assert_matches ".*I'm a cat!.*" "$stdout"
 } 1>&"$_OUT"
+
+# Without a keyfile, the password is asked once per run, even though each
+# dotfile is installed (and its vars and sources decrypted) in a subshell.
+test_decrypt_passwd_once() {
+    local src_dir2="${src_dir%/*}/test2"
+    mkdir -p "$src_dir2"
+
+    # Encrypt sources with a keyfile, then remove the keyfile from the config
+    __test.update_bdmrc <<EOF
+CONF__bdm__openssl_keyfile="$src_dir/keyfile"
+CONF__bdm__openssl_iters=1000
+EOF
+    echo "some password" >|"$src_dir/keyfile"
+    echo "Plaintext" >|"$src_dir/file1"
+    echo "Plaintext 2" >|"$src_dir2/file1"
+    bdm.encrypt "$src_dir/file1" "$src_dir2/file1"
+    rm -f "$src_dir/file1" "$src_dir2/file1" "$src_dir/keyfile"
+    unset CONF__bdm__openssl_keyfile CONF__bdm__openssl_iters
+    echo "Secret: {{meow}}" >|"$src_dir/file2"
+
+    __test.update_bdmrc <<EOF
+# Encrypted "I'm a cat!" with key 'some password' with default iters
+PRIV__test__meow='aT0xMDAwMDA=:U2FsdGVkX19EjE/BLknllvoLHLkqQXNaHcPua4sMoTU='
+EOF
+    cat >|"$src_dir/bootstrap.sh" <<EOF
+#!/bin/bash
+dotfile.install() {
+    C file1 '$tgt_dir'/copy1
+    T file2 '$tgt_dir'/rend2
+}
+EOF
+    cat >|"$src_dir2/bootstrap.sh" <<EOF
+#!/bin/bash
+dotfile.install() { C file1 '$tgt_dir'/copy2; }
+EOF
+
+    # Asked when loading the dotfile cache (before the confirmation), then
+    # reused when installing. Only one password on stdin.
+    __UTILS_PASSWD=''
+    local stderr=''
+    stderr="$(bdm.main install test test2 2>&1 >/dev/null <<<$'some password\nY\n')"
+    assert_equals 0 $? "$stderr"
+    assert_no_diff <(echo "Plaintext") "$tgt_dir/copy1"
+    assert_no_diff <(echo "Plaintext 2") "$tgt_dir/copy2"
+    assert_no_diff <(echo "Secret: I'm a cat!") "$tgt_dir/rend2"
+
+    # Cache already loaded: asked by bdm.install before the first dotfile's
+    # subshell, and reused by the second one
+    __UTILS_PASSWD=''
+    rm -f "$src_dir/file1" "$src_dir2/file1"
+    stderr="$(bdm.main install test test2 2>&1 >/dev/null <<<$'Y\nsome password\n')"
+    assert_equals 0 $? "$stderr"
+    assert_no_diff <(echo "Plaintext") "$tgt_dir/copy1"
+    assert_no_diff <(echo "Plaintext 2") "$tgt_dir/copy2"
+    __UTILS_PASSWD=''
+} 1>&"$_OUT"

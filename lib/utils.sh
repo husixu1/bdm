@@ -5,6 +5,10 @@ declare __DEFINED_UTILS_SH=1
 # Effective gid of current user (bash only provides $EUID/$UID builtin)
 declare -g __UTILS_GID='' && __UTILS_GID="$(id -g)"
 
+# Encryption password typed by the user, asked once per run. Subshells inherit
+# it only if it is asked before they start. See bootstrap.prefetch_passwd.
+declare -g __UTILS_PASSWD=''
+
 # Dotfiles Related #############################################################
 ################################################################################
 
@@ -356,7 +360,12 @@ utils.get_encrypt_params() {
         }
         __passwd_ref="$(cat "$CONF__bdm__openssl_keyfile")"
     }
-    [[ "$__passwd_ref" ]] || utils.askpass "Encryption password: " "$1"
+    [[ -z "$__passwd_ref" ]] || return 0
+
+    # Ask only once per run
+    [[ -z "$__UTILS_PASSWD" ]] || { __passwd_ref="$__UTILS_PASSWD" && return 0; }
+    utils.askpass "Encryption password: " "$1"
+    __UTILS_PASSWD="$__passwd_ref"
 }
 
 # $1: Key

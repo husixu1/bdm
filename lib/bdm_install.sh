@@ -118,7 +118,9 @@ bdm.install() {
             }
         }
 
-        # 3. install dotfiles
+        # 3. install dotfiles. Ask for the password (if needed) before the
+        # subshell, so that it is asked once per run, not once per dotfile.
+        bootstrap.prefetch_passwd "$dotfile" "$bs_dir" || return 1
         bootstrap_paths+=("$bootstrap_path")
         ( # shellcheck disable=SC2154
             source "$bootstrap_path" >/dev/null || exit

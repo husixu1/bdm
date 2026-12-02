@@ -51,6 +51,35 @@ EOF
     rm -f /tmp/bdm/keyfile
 } 1>&"$_OUT"
 
+# The password is typed once per run, not once per dotfile
+# shellcheck disable=SC2016 disable=SC2154
+test_decrypt_vars_passwd_once() {
+    # Both encrypted "secret" with password 'password'
+    __test.update_bdmrc <<'EOF'
+    PRIV__aa_bb_cc__var4='aT0xMDAwMDA=:U2FsdGVkX199WvCpkzcNQZYasY4TIjYkqHi++TYUCwU='
+    PRIV__dd__var5='aT0xMDAwMDA=:U2FsdGVkX199WvCpkzcNQZYasY4TIjYkqHi++TYUCwU='
+EOF
+    __UTILS_PASSWD=''
+    bootstrap.remove_decrypt_vars "aa-bb.cc"
+    bootstrap.remove_decrypt_vars "dd"
+
+    # Only one password on stdin: the second dotfile must not ask again
+    local stderr=''
+    stderr="$({ bootstrap.decrypt_vars_strip_prefix "aa-bb.cc" &&
+        bootstrap.decrypt_vars_strip_prefix "dd"; } <<<"password" 2>&1 >/dev/null)"
+    assert_equals 0 $?
+
+    ( # shellcheck source=/dev/null
+        source "$BDM_RUNTIME_DIR/dvar/aa_bb_cc"
+        source "$BDM_RUNTIME_DIR/dvar/dd"
+        assert_equals 'secret' "$var4"
+        assert_equals 'secret' "$var5"
+    )
+    bootstrap.remove_decrypt_vars "aa-bb.cc"
+    bootstrap.remove_decrypt_vars "dd"
+    __UTILS_PASSWD=''
+} 1>&"$_OUT"
+
 test_collect_command_vars() {
     # Regular vars
     local -a res=()

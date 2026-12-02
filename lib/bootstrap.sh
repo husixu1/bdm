@@ -30,6 +30,12 @@ bootstrap.decrypt_vars_strip_prefix() {
     __created_ref=true
     # No vars file means there's no variable for this package
     [[ -f $vars_file ]] || { : >|"$vars_file" && return 0; }
+    # Ask for the password out of the subshell below, so it is asked only once
+    bootstrap.prefetch_passwd "$df_name" || {
+        rm -f -- "$dvar_file"
+        __created_ref=false
+        return 1
+    }
     ( # shellcheck source=/dev/null
         source "$vars_file" || exit
         for var in "${!CONF__@}"; do
@@ -54,6 +60,27 @@ bootstrap.decrypt_vars_strip_prefix() {
         log.err "$df_name: Failed to parse vars for '$1'."
         return 1
     }
+}
+
+# Ask for the encryption password in the current shell if dotfile $1 needs it,
+# so that it is asked once per run. No-op with a keyfile or already asked.
+# $1: Dotfile name
+# $2: (optional) Dotfile directory, to also check for encrypted sources
+bootstrap.prefetch_passwd() {
+    [[ -z "$CONF__bdm__openssl_keyfile" && -z "$__UTILS_PASSWD" ]] || return 0
+    local c_name='' vars='' passwd='' iters=''
+    utils.canonical_pkg_name "$1" c_name
+    local vars_file="$BDM_RUNTIME_DIR/vars/$c_name"
+    [[ ! -f "$vars_file" ]] || IFS= read -r -d '' vars <"$vars_file"
+    [[ "$vars" == *"PRIV__${c_name}__"* ]] || {
+        [[ -n "$2" ]] || return 0
+        local __shopt='' && utils.shopt_save __shopt globstar nullglob dotglob
+        shopt -s globstar nullglob dotglob
+        local -a encs=("$2"/**/*.bdmenc)
+        eval "$__shopt"
+        [[ ${#encs[@]} -gt 0 ]] || return 0
+    }
+    utils.get_encrypt_params passwd iters
 }
 
 # $1: Dotfile name
