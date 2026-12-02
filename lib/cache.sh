@@ -68,10 +68,10 @@ cache.__prelude_fs.save_files() {
     # Save the cache only if changed, atomically
     local -n __fs_dirty="${__PFX}_fs_dirty"
     $__fs_dirty || return 0
-    local cmd='' name='' tmp="$BDM_CACHE_DIR/hashes.cache.$$"
+    local dict='' name='' tmp="$BDM_CACHE_DIR/hashes.cache.$$"
     for name in "${__PFX}_f_stat" "${__PFX}_f_hash"; do
-        cmd="$(typeset -p "$name")"
-        echo "declare -gA $name=${cmd#*"$name"=}"
+        utils.dict_def "$name" dict
+        echo "declare -gA $name=$dict"
     done >|"$tmp" && mv -f -- "$tmp" "$BDM_CACHE_DIR/hashes.cache" &&
         __fs_dirty=false
 }
@@ -273,18 +273,16 @@ cache.__remove_db() {
     unset "c_db_uuid[$db]"
     unset "c_uuid_db[$db_uuid]"
 
-    local -a tgt_uuids=()
-    mapfile -t tgt_uuids < <(printf %s "${c_db_tgts["$db"]}")
-
     local tgt_uuid='' tgt=''
-    for tgt_uuid in "${tgt_uuids[@]}"; do
+    while IFS='' read -r tgt_uuid; do
+        [[ -n "$tgt_uuid" ]] || continue
         tgt="${c_uuid_tgts["$tgt_uuid"]}"
         c_tgts_db["$tgt"]="${c_tgts_db["$tgt"]/"$db_uuid"$'\n'/}"
         [[ -n ${c_tgts_db["$tgt"]} ]] || {
             unset "c_tgts_uuid[$tgt]"
             unset "c_uuid_tgts[$tgt_uuid]"
         }
-    done
+    done <<<"${c_db_tgts["$db"]}"
     unset "c_db_tgts[$db]"
 }
 
@@ -311,40 +309,41 @@ cache.__load_dbs() {
         return 0
     }
 
+    # Current ctimes of all dbs, in one batch
+    local -a ctimes=() changed=()
+    local -A cur_ctimes=() db_hashes=()
+    local db='' db_file='' i=0
+    mapfile -t ctimes < <(stat -Lc '%.9Z' -- "${db_files[@]}")
+    [[ ${#ctimes[@]} -eq ${#db_files[@]} ]] || {
+        log.err "Failed to stat dbs in $BDM_DB_DIR"
+        return 1
+    }
+    for ((i = 0; i < ${#db_files[@]}; ++i)); do
+        cur_ctimes["${db_files[i]%.db}"]="${ctimes[i]}"
+    done
+
     # Delete removed dbs
-    local -a del_dbs=() add_dbs=()
-    mapfile -t del_dbs < <(comm -23 \
-        <([[ "${#c_db_ctime[@]}" -eq 0 ]] ||
-            printf '%s.db\n' "${!c_db_ctime[@]}" | sort -u) \
-        <([[ "${#db_files[@]}" -eq 0 ]] ||
-            printf '%s\n' "${db_files[@]}" | sort -u))
-    for db_file in "${del_dbs[@]}"; do
-        [[ -n "$db_file" ]] || continue
+    for db in "${!c_db_ctime[@]}"; do
+        [[ ! -v cur_ctimes["$db"] ]] || continue
         db_unchanged=false
-        local db="${db_file%.db}"
         cache.__remove_db "$db"
     done
 
     # Load changed and added dbs
-    local old_ctimes='' db='' new_ctimes='' db_file=''
-    for db in "${!c_db_ctime[@]}"; do
-        old_ctimes+="${c_db_ctime["$db"]} $db.db"$'\n'
+    for db in "${!cur_ctimes[@]}"; do
+        [[ "${c_db_ctime["$db"]}" == "${cur_ctimes["$db"]}" ]] ||
+            changed+=("$PWD/$db.db")
     done
-    for db_file in "${db_files[@]}"; do
-        new_ctimes+="$(stat -Lc '%.9Z' "$db_file") $db_file"$'\n'
-    done
-    mapfile -t add_dbs < <(comm -13 \
-        <(sort <<<"$old_ctimes") <(sort <<<"$new_ctimes"))
-    local db_file=''
-    for line in "${add_dbs[@]}"; do
-        [[ -n "$line" ]] || continue
-        db_unchanged=false
-        read -r ctime db_file <<<"$line"
-        local db="${db_file%.db}"
+    [[ ${#changed[@]} -gt 0 ]] || return 0
+    db_unchanged=false
+    cache.hash_files db_hashes "${changed[@]}"
+    for db_file in "${changed[@]}"; do
+        db="${db_file##*/}" && db="${db%.db}"
+        local ctime="${cur_ctimes["$db"]}"
 
         # Get db hash
-        local db_hash=''
-        cache.hash_file "$db_file" db_hash
+        local db_hash="${db_hashes["$db_file"]}"
+        [[ -n "$db_hash" ]] || cache.hash_file "$db_file" db_hash
 
         # Test if db content changed/added. If content not changed,
         # no update other than ctime is needed
@@ -359,7 +358,7 @@ cache.__load_dbs() {
         # udpate everything
         local db_uuid=''
         while
-            db_uuid="$(utils.gen_uuid)"
+            utils.gen_uuid db_uuid
             [[ -n ${c_uuid_db["$db_uuid"]} ]]
         do :; done
         c_uuid_db["$db_uuid"]="$db"
@@ -383,7 +382,7 @@ cache.__load_dbs() {
             local tgt_uuid="${c_tgts_uuid["$tgt"]}"
             [[ -n "$tgt_uuid" ]] || {
                 while
-                    tgt_uuid="$(utils.gen_uuid)"
+                    utils.gen_uuid tgt_uuid
                     [[ -n ${c_uuid_tgts["$tgt_uuid"]} ]]
                 do :; done
             }
@@ -398,16 +397,15 @@ cache.__load_dbs() {
 
 cache.__save_dbs() {
     local __PFX='__bdm_cache'
-    : >|"$BDM_CACHE_DIR/db.cache"
-    local cmd=''
+    local dict='' name='' tmp="$BDM_CACHE_DIR/db.cache.$$"
     for name in \
         "${__PFX}_uuid_d" "${__PFX}_d_uuid" \
         "${__PFX}_uuid_t" "${__PFX}_t_uuid" \
         "${__PFX}_db_c" "${__PFX}_db_h" \
         "${__PFX}_db_t" "${__PFX}_t_db"; do
-        cmd="$(typeset -p "$name")"
-        echo "declare -gA $name=${cmd#*"$name"=}" >>"$BDM_CACHE_DIR/db.cache"
-    done
+        utils.dict_def "$name" dict
+        echo "declare -gA $name=$dict"
+    done >|"$tmp" && mv -f -- "$tmp" "$BDM_CACHE_DIR/db.cache"
 }
 
 # $1: result array name
@@ -645,12 +643,13 @@ cache.__df_parse_meta() (
     done
 
     # Parse deps
+    # shellcheck disable=SC2034
     cache.__read_deps() {
         local -A dep=()
         dep[cmd]="$1" dep[check]="$2" dep[method]="$3" dep[install]="$4"
         local dep_cmd=''
-        dep_cmd="$(typeset -p dep)"
-        deps+=("${dep_cmd#*dep=}")
+        utils.dict_def dep dep_cmd
+        deps+=("$dep_cmd")
     }
     for line in "${dep_lines[@]}"; do
         bootstrap.parse_dep "$df_name" "$line" cache.__read_deps || exit
@@ -664,8 +663,8 @@ cache.__df_parse_meta() (
 
         # Record install command
         local install_cmd=''
-        install_cmd="$(typeset -p install)"
-        install_cmds+=("${install_cmd#*install=}")
+        utils.dict_def install install_cmd
+        install_cmds+=("$install_cmd")
 
         # Record template files to read variables from
         [[ "${install[cmd]}" != T ]] || template_files+=("${install[src]}")

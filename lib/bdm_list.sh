@@ -72,8 +72,8 @@ bdm.__find_changed_vars() {
         for var in "${df_vars[@]}"; do
             [[ -v "$var" ]] || continue
             declare -A state=([state]='native' [old]='' [cur]="${!var}")
-            cmd="$(typeset -p state)"
-            echo "$var:${cmd#*state=}"
+            utils.dict_def state cmd
+            echo "$var:$cmd"
         done
     )
 
@@ -91,15 +91,15 @@ bdm.__find_changed_vars() {
             declare -A state=()
             if [[ -v "$conf_var" ]]; then
                 state=([state]='missing' [old]="${!conf_var}" [cur]='')
-                cmd="$(typeset -p state)"
+                utils.dict_def state cmd
             elif [[ -v "$priv_var" ]]; then
                 state=([state]='missing' [old]="${!priv_var}" [cur]='')
-                cmd="$(typeset -p state)"
+                utils.dict_def state cmd
             else
                 state=([state]='missing' [old]='' [cur]='')
-                cmd="$(typeset -p state)"
+                utils.dict_def state cmd
             fi
-            echo "$var:${cmd#*state=}"
+            echo "$var:$cmd"
         done
     )
 
@@ -123,8 +123,8 @@ bdm.__find_changed_vars() {
                 state=([state]='new' [old]='' [cur]='')
                 [[ ! -v "$conf_var" ]] || state[cur]="${!conf_var}"
                 [[ ! -v "$priv_var" ]] || state[cur]="${!priv_var}"
-                cmd="$(typeset -p state)"
-                echo "$var:${cmd#*state=}" && continue
+                utils.dict_def state cmd
+                echo "$var:$cmd" && continue
             }
             declare -A cache="${__res_ref[$var]}"
             [[ ! -v "$conf_var" ]] || {
@@ -135,8 +135,8 @@ bdm.__find_changed_vars() {
                 state=([state]='unchanged' [old]="${cache[old]}" [cur]="${!priv_var}")
                 [[ "${!priv_var}" == "${cache[old]}" ]] || state[state]='changed'
             }
-            cmd="$(typeset -p state)"
-            echo "$var:${cmd#*state=}"
+            utils.dict_def state cmd
+            echo "$var:$cmd"
         done
     )
 }
@@ -165,8 +165,8 @@ bdm.__find_new_vars() {
         for var in "${df_vars[@]}"; do
             [[ -v "$var" ]] || continue
             declare -A state=([state]='native' [old]='' [cur]="${!var}")
-            cmd="$(typeset -p state)"
-            echo "$var:${cmd#*state=}"
+            utils.dict_def state cmd
+            echo "$var:$cmd"
         done
     )
 
@@ -188,8 +188,8 @@ bdm.__find_new_vars() {
             [[ ! -v "$conf_var" ]] || state[cur]="${!conf_var}"
             [[ ! -v "$priv_var" ]] || state[cur]="${!priv_var}"
             state[old]="${state[cur]}" # pretend that it's unchanged
-            cmd="$(typeset -p state)"
-            echo "$var:${cmd#*state=}" && continue
+            utils.dict_def state cmd
+            echo "$var:$cmd" && continue
         done
     )
 }
@@ -444,8 +444,8 @@ bdm.__check_common_files() {
         }
 
         local state_cmd=''
-        state_cmd="$(typeset -p state)"
-        __res_ref+=("${state_cmd#*state=}")
+        utils.dict_def state state_cmd
+        __res_ref+=("$state_cmd")
     done
 }
 

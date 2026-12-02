@@ -310,7 +310,7 @@ transaction.get_new_uuid() {
     # Generate uuid
     local uuid
     while
-        uuid="$(utils.gen_uuid)"
+        utils.gen_uuid uuid
         [[ -e "$BDM_PERSIST_DIR/$1/$uuid" ||
             -e "$BDM_RUNTIME_DIR/persist/$1/$uuid" ]]
     do :; done
@@ -1322,8 +1322,8 @@ transaction.db_add_meta_record() {
 
     # Add to db
     local record_cmd=''
-    record_cmd="$(typeset -p "$2")"
-    db.add_record "$1" "${__record_ref[id]}" "${record_cmd/*"$2"=/}"
+    utils.dict_def "$2" record_cmd
+    db.add_record "$1" "${__record_ref[id]}" "$record_cmd"
 }
 
 # $1: db name
@@ -1351,16 +1351,21 @@ transaction.db_filter_records() {
     local -n __db_ref="$1"
     local -n __res_ref="$3"
     __res_ref=()
-    [[ "${#__db_ref[@]}" -ge 0 ]] || return
-    while IFS='' read -r id; do
+    # Sort the keys by id without forking: indexed arrays iterate in index
+    # order. Non-numeric keys (e.g. meta) go first, like `sort -n` does.
+    local -a __ids=() __others=()
+    local id=''
+    for id in "${!__db_ref[@]}"; do
+        [[ ! "$id" =~ ^(0|[1-9][0-9]{0,17})$ ]] || { __ids[id]="$id" && continue; }
+        __others+=("$id")
+    done
+    for id in "${__others[@]}" "${__ids[@]}"; do
         local record_def="${__db_ref[$id]}"
         [[ "$record_def" ]] || continue
         local -A record="$record_def"
         [[ "${record[id]}" != meta ]] || continue
         ! "$2" record || __res_ref+=("$record_def")
-    done < <(# Sort the keys
-        for key in "${!__db_ref[@]}"; do printf '%s\n' "$key"; done | sort -n
-    )
+    done
 }
 
 # Find install records with a filter (excluding the meta record)
@@ -1402,8 +1407,8 @@ transaction.db_add_record() {
     }
 
     local record_cmd=''
-    record_cmd="$(typeset -p "$2")"
-    local -A "$2_copy=${record_cmd#*"$2"=}"
+    utils.dict_def "$2" record_cmd
+    local -A "$2_copy=$record_cmd"
 
     local -n __record_ref="$2_copy"
     for key in "${__install_entries[@]}"; do
@@ -1419,8 +1424,8 @@ transaction.db_add_record() {
         __record_ref[id]="$((max_id + 1))"
     }
 
-    record_cmd="$(typeset -p "$2_copy")"
-    db.add_record "$1" "${__record_ref[id]}" "${record_cmd#*"$2_copy"=}"
+    utils.dict_def "$2_copy" record_cmd
+    db.add_record "$1" "${__record_ref[id]}" "$record_cmd"
 }
 
 # Mark record for removal later
@@ -1432,8 +1437,8 @@ transaction.db_mark_record() {
     local record_def="${__db_ref["$2"]}"
     local -A record="$record_def"
     record[del]="$3"
-    record_def="$(typeset -p record)"
-    db.add_record "$1" "$2" "${record_def#*record=}"
+    utils.dict_def record record_def
+    db.add_record "$1" "$2" "$record_def"
 }
 
 transaction.__wrap_functions

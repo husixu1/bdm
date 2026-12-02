@@ -86,26 +86,23 @@ utils.compare_directories() {
     return 0
 }
 
+# Generate a random uuid without forking
+# $1: Result string name
 utils.gen_uuid() {
-    [[ ! -f /proc/sys/kernel/random/uuid ]] || {
-        cat /proc/sys/kernel/random/uuid
-        return
-    }
-    C="89ab"
+    local -n __uuid_ref="$1"
+    [[ ! -r /proc/sys/kernel/random/uuid ]] ||
+        { read -r __uuid_ref </proc/sys/kernel/random/uuid && return 0; }
+    local C='89ab' B=0 N=0 __uuid=''
     for ((N = 0; N < 16; ++N)); do
         B="$((RANDOM % 256))"
         case "$N" in
-        6) printf '4%x' "$((B % 16))" ;;
-        8) printf '%c%x' "${C:$RANDOM%${#C}:1}" "$((B % 16))" ;;
-        3 | 5 | 7 | 9)
-            printf '%02x-' "$B"
-            ;;
-        *)
-            printf '%02x' "$B"
-            ;;
+        6) printf -v __uuid '%s4%x' "$__uuid" "$((B % 16))" ;;
+        8) printf -v __uuid '%s%c%x' "$__uuid" "${C:RANDOM%${#C}:1}" "$((B % 16))" ;;
+        3 | 5 | 7 | 9) printf -v __uuid '%s%02x-' "$__uuid" "$B" ;;
+        *) printf -v __uuid '%s%02x' "$__uuid" "$B" ;;
         esac
     done
-    printf '\n'
+    __uuid_ref="$__uuid"
 }
 
 declare -gA __utils_uids=()
@@ -143,6 +140,20 @@ utils.resolve_gid() {
         __utils_gids["$1"]="$__gid"
     }
     __res_ref="${__utils_gids["$1"]}"
+}
+
+# Get the definition of an array/dict as `([key]="val" ...)`, the same as the
+# part after `name=` in `typeset -p name`, but without forking.
+# $1: Array/dict name
+# $2: Result string name
+# shellcheck disable=SC2178
+utils.dict_def() {
+    local -n __dd_src="$1" __dd_res="$2"
+    # shellcheck disable=SC2124
+    __dd_res="${__dd_src[@]@A}"
+    # A declared but never assigned array prints without `=...`
+    [[ "$__dd_res" == *=* ]] || __dd_res='=()'
+    __dd_res="${__dd_res#*=}"
 }
 
 # Get the body of a function, without the header and braces.
