@@ -459,7 +459,7 @@ transaction.set_permission() {
     transaction.check_permission "$1" "$2" || {
         [[ -e "$1" ]] || return 1
         local cmd='chmod'
-        [[ $(stat -c %u "$1") == "$(id -u)" ]] || cmd='sudo chmod'
+        [[ $(stat -c %u "$1") == "$EUID" ]] || cmd='sudo chmod'
         $cmd "$2" -- "$1" || {
             transaction.__error_set_perm "$1" "$2"
             return 1
@@ -479,7 +479,7 @@ transaction.create_target_dir() {
         }
 
         local cmd='mkdir'
-        [[ "$uid" == "$(id -u)" ]] || cmd='sudo mkdir'
+        [[ "$uid" == "$EUID" ]] || cmd='sudo mkdir'
         $cmd -p -- "$tgt_dir" || {
             transaction.__error_create_dir "$tgt_dir"
             return 1
@@ -494,7 +494,7 @@ transaction.create_target_dir() {
 transaction.make_link() {
     # We cannot directly link $src to $tgt, since $src is relative.
     case $1 in
-    "$(id -u)") ln -s "$(realpath -ms "$2")" "$3" ;;
+    "$EUID") ln -s "$(realpath -ms "$2")" "$3" ;;
     *) sudo ln -s "$(realpath -ms "$2")" "$3" ;;
     esac || {
         transaction.__error_installation_failed "$2" "$3"
@@ -508,7 +508,7 @@ transaction.make_link() {
 # $3: tgt
 transaction.make_copy() {
     case "$1" in
-    "$(id -u)") cp -r "$2" "$3" ;;
+    "$EUID") cp -r "$2" "$3" ;;
     *) sudo cp -r "$2" "$3" ;;
     esac || {
         transaction.__error_installation_failed "$2" "$3"
@@ -554,7 +554,7 @@ transaction.__check_management_status() {
 transaction.remove_tgt_file() {
     local tgt="$1" ret=0
     # Remove old target (still managed by bdm)
-    if [[ "$(stat -c %u "$tgt")" == "$(id -u)" ]]; then
+    if [[ "$(stat -c %u "$tgt")" == "$EUID" ]]; then
         rm -rf "${tgt:?}" &>/dev/null || ret=$?
         [[ $ret -eq 0 || ! -d "$tgt" ]] ||
             { ret=0 && sudo rm -rf "${tgt:?}"; } || ret=$?
@@ -576,7 +576,7 @@ transaction.trash_tgt_file() {
         transaction.__error_create_dir "$trash_dir"
         return 1
     }
-    if [[ "$(stat -c %u "$tgt")" == "$(id -u)" ]]; then
+    if [[ "$(stat -c %u "$tgt")" == "$EUID" ]]; then
         mv -t "$trash_dir/" -- "$tgt" &>/dev/null || ret=$?
         [[ $ret -eq 0 || ! -d "$tgt" ]] ||
             { ret=0 && sudo mv -t "$trash_dir/" -- "$tgt"; } || ret=$?
@@ -659,11 +659,11 @@ transaction.backup_tgt_file() {
         for file in "${old_bks[@]}"; do
             if [[ $i -le "$((${#old_bks[@]} - count + 1))" ]]; then
                 local cmd='rm'
-                [[ "$(stat -c %u "$file")" == "$(id -u)" ]] || cmd='sudo rm'
+                [[ "$(stat -c %u "$file")" == "$EUID" ]] || cmd='sudo rm'
                 $cmd -rf -- "${file:?}"
             else
                 local cmd='mv'
-                [[ "$(stat -c %u "$file")" == "$(id -u)" ]] || cmd='sudo mv'
+                [[ "$(stat -c %u "$file")" == "$EUID" ]] || cmd='sudo mv'
                 $cmd -- "$file" "$tgt.bdm_bak.$((count - ${#old_bks[@]} + i - 1))"
             fi
             ((++i))
@@ -674,7 +674,7 @@ transaction.backup_tgt_file() {
     # Backup target
     log.inf "Backup $tgt --> .../$(basename "$tgt").bdm_bak.$slot ..."
     local cmd='cp -a'
-    [[ "$(stat -c %u "$tgt")" == "$(id -u)" ]] || cmd='sudo cp -a'
+    [[ "$(stat -c %u "$tgt")" == "$EUID" ]] || cmd='sudo cp -a'
     $cmd -- "$tgt" "$tgt.bdm_bak.$slot" || return
     transaction.trash_tgt_file "$txn_name" "$tgt"
 }
@@ -1100,8 +1100,9 @@ transaction.__prelude.install_template() {
 
     # The goal of this block is to get a valid $rendered_file (for the new src)
     # for comparison, and try to avoid rendering/fingerprinting (since it's an expensive operation)
-    local fingerprint='' return_trap="bootstrap.remove_decrypt_vars ${txn_name@Q}"
-    bootstrap.decrypt_vars_strip_prefix "$txn_name" || return 1
+    local fingerprint='' return_trap=':' created=false
+    bootstrap.decrypt_vars_strip_prefix "$txn_name" created || return 1
+    ! $created || return_trap="bootstrap.remove_decrypt_vars ${txn_name@Q}"
     trap "$return_trap; trap - RETURN" RETURN # Auto cleanup decrypted vars
     transaction.fingerprint_template "$txn_name" "$src" fingerprint || {
         transaction.__error_fingerprint_template "$src"

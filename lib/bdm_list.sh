@@ -499,7 +499,8 @@ bdm.list() {
     # preload caches
     cache.refresh_all_files_hash sudo
     cache.assume_ro
-    trap "cache.assume_rw; $(shopt -p nullglob dotglob failglob); trap - RETURN" RETURN
+    local __shopt='' && utils.shopt_save __shopt nullglob dotglob failglob
+    trap "cache.assume_rw; $__shopt trap - RETURN" RETURN
 
     # dotfiles to list
     [[ "${#dotfiles[@]}" -gt 0 ]] || dotfiles=(all)
@@ -518,7 +519,7 @@ bdm.list() {
     local df_name=''
     for db_file in "$BDM_DB_DIR"/*.db; do
         [[ -f "$db_file" ]] || continue
-        df_name="$(basename "${db_file%.db}")"
+        df_name="${db_file%.db}" && df_name="${df_name##*/}"
         local -A tmp_db=()
         db.load "$db_file" tmp_db
         [[ "${#tmp_db[@]}" -gt 0 ]] || continue
@@ -540,7 +541,7 @@ bdm.list() {
         local -a new_files=() comm_states=()
         local -A changed_vars=()
         [[ -z "$bootstrap_file" ]] || {
-            df_dir="$(dirname "$bootstrap_file")"
+            df_dir="${bootstrap_file%/*}"
             # shellcheck disable=SC2034
             local -a similar_recs=() similar_cmds=()
             # List newly added files, and diff common files
@@ -606,7 +607,7 @@ bdm.list() {
         utils.find_bootstrap_sh "$df_name" bootstrap_file || continue
         echo -e "\033[1m[$bootstrap_sh_status] $df_name${N}"
 
-        df_dir="$(dirname "$bootstrap_file")"
+        df_dir="${bootstrap_file%/*}"
 
         # List details: deps, tags, etc
         local -A changed_vars=()

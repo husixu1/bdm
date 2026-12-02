@@ -27,6 +27,10 @@ declare -A CONF__bdm=(
     # Path to the file that stores the encryption password
     # If left empty, will ask for password when decrypting is needed.
     [openssl_keyfile]=
+
+    # Max number of parallel jobs when building the dotfile cache.
+    # (Default: number of CPU cores if not specified)
+    [max_jobs]=
 )
 
 # pkgsrc configs

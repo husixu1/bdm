@@ -344,6 +344,55 @@ test_parse_deps_invalid() {
     assert_matches '.*cannot be empty.*' "$stderr"
 } 1>&"$_OUT"
 
+# shellcheck disable=SC2016
+test_prerender_cmds() {
+    local -a cmds=(
+        'T {{var1}}'
+        'C src={{var1}} tgt="{{var2}}"'
+        'L src=a tgt=b'
+        'C src=a tgt=b cond={{cond0}}'
+        'T {{ if {{cond1}} == "true": "yes" }}'
+        'T {{ if {{cond0}} == "true": "yes" }}'
+    )
+    local -A expected=()
+    local cmd=''
+    __bootstrap_rendered=()
+    for cmd in "${cmds[@]}"; do
+        local -a args=()
+        bootstrap.__render_cmd test "$cmd" args
+        expected["$cmd"]="${args[*]@Q}"
+    done
+
+    # Batch rendering must produce the same results as one-by-one rendering
+    bootstrap.prerender_cmds test "${cmds[@]}"
+    assert_equals 0 $?
+    assert "[[ -v __bootstrap_rendered[\$'test\\x1eL src=a tgt=b'] ]]"
+    for cmd in "${cmds[@]}"; do
+        local -a args=()
+        bootstrap.__render_cmd test "$cmd" args
+        assert_equals "${expected["$cmd"]}" "${args[*]@Q}"
+    done
+    __bootstrap_rendered=()
+
+    # Invalid commands are not pre-rendered, but rendering does not fail
+    bootstrap.prerender_cmds test 'T {{var1}}' 'T {{var1'
+    assert_equals 0 $?
+    assert "[[ ! -v __bootstrap_rendered[\$'test\\x1eT {{var1'] ]]"
+    __bootstrap_rendered=()
+} 1>&"$_OUT"
+
+test_decrypt_vars_created_flag() {
+    local created=''
+    bootstrap.remove_decrypt_vars "aa-bb.cc"
+    bootstrap.decrypt_vars_strip_prefix "aa-bb.cc" created
+    assert_equals true "$created"
+    bootstrap.decrypt_vars_strip_prefix "aa-bb.cc" created
+    assert_equals false "$created"
+    # Removal must use the canonical name
+    bootstrap.remove_decrypt_vars "aa-bb.cc"
+    assert "[[ ! -f '$BDM_RUNTIME_DIR/dvar/aa_bb_cc' ]]"
+} 1>&"$_OUT"
+
 test_resolve_uid_gid() {
     local res=''
     utils.resolve_uid root res

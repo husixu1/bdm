@@ -2,6 +2,9 @@
 if [[ -n $__DEFINED_UTILS_SH ]]; then return; fi
 declare __DEFINED_UTILS_SH=1
 
+# Effective gid of current user (bash only provides $EUID/$UID builtin)
+declare -g __UTILS_GID='' && __UTILS_GID="$(id -g)"
+
 # Dotfiles Related #############################################################
 ################################################################################
 
@@ -141,19 +144,47 @@ utils.resolve_gid() {
     __res_ref="${__utils_gids["$1"]}"
 }
 
+# Get the body of a function, without the header and braces.
+# $1: Function name
+# $2: Result string name
+# shellcheck disable=SC2178
+utils.func_body() {
+    local -n __res_ref="$2"
+    __res_ref="$(declare -f "$1")" || return 1
+    __res_ref="${__res_ref#*$'\n'}" # Remove 'name () '
+    __res_ref="${__res_ref#*$'\n'}" # Remove '{ '
+    __res_ref="${__res_ref%$'\n'*}" # Remove '}'
+}
+
+# Save shell options without forking (unlike `$(shopt -p ...)`).
+# $1: Result string name, stores commands to restore the options, each ends with ';'
+# ${@:2}: shopt option names
+# shellcheck disable=SC2178 disable=SC2179
+utils.shopt_save() {
+    local -n __res_ref="$1" && shift
+    __res_ref=''
+    local __opt=''
+    for __opt in "$@"; do
+        shopt -q "$__opt" || { __res_ref+="shopt -u $__opt;" && continue; }
+        __res_ref+="shopt -s $__opt;"
+    done
+}
+
 # shellcheck disable=SC2064 disable=SC2178
 utils.get_repo_names() {
     local -n __res_ref="$1"
     __res_ref=()
 
-    trap "$(shopt -p nullglob dotglob failglob); trap - RETURN" RETURN
+    local __shopt='' && utils.shopt_save __shopt nullglob dotglob failglob
+    trap "$__shopt trap - RETURN" RETURN
     shopt -s nullglob
     shopt -u failglob dotglob
-    local -a dotfile_dirs=("$BDM_DOTFILE_ROOT"/*)
+    local -a dotfile_dirs=("$BDM_DOTFILE_ROOT"/*/)
 
     local dir=''
     for dir in "${dotfile_dirs[@]}"; do
-        [[ -d "$dir" ]] && __res_ref+=("$(basename "$dir")")
+        dir="${dir%/}"
+        __res_ref+=("${dir##*/}")
     done
 }
 
@@ -317,9 +348,12 @@ utils.clean_run() {
     local return_trap="popd >/dev/null || return 1"
     trap "$return_trap; trap - RETURN" RETURN
     [[ -z "$2" ]] || {
-        bootstrap.decrypt_vars_strip_prefix "$2" || return 1
-        return_trap+="; bootstrap.remove_decrypt_vars ${2@Q} || return 1"
-        trap "$return_trap; trap - RETURN" RETURN
+        local created=false
+        bootstrap.decrypt_vars_strip_prefix "$2" created || return 1
+        ! $created || {
+            return_trap+="; bootstrap.remove_decrypt_vars ${2@Q} || return 1"
+            trap "$return_trap; trap - RETURN" RETURN
+        }
     }
     local __clean_run_res=0
     env -i HOME="$HOME" "/proc/$$/exe" - || __clean_run_res="$?"

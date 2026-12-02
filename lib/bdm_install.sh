@@ -126,7 +126,7 @@ bdm.install() {
                 log.err "In '$bootstrap_path': dotfile.install() not found"
                 exit 1
             }
-            dotfile.__install "$(dirname "$bootstrap_path")" || exit
+            dotfile.__install "$bs_dir" || exit
         ) || {
             log.wrn "Failed installing $dotfile"
             return 1

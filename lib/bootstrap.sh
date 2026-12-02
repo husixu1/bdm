@@ -3,12 +3,20 @@
 # shellcheck source=utils.sh
 # shellcheck source=distro.sh
 
+# Pre-rendered commands. Maps '<dotfile-name>\x1e<raw-command>' to its rendered result.
+# Filled by bootstrap.prerender_cmds to batch template rendering.
+declare -gA __bootstrap_rendered=()
+
 # $1: Dotfile name
-# Generated file will be stored in "BDM_RUNTIME_DIR/vars/$1".
+# $2: (optional) Name of a variable, set to 'true' if this call created the
+# decrypted vars file (caller is responsible to remove it), 'false' otherwise.
+# Generated file will be stored in "BDM_RUNTIME_DIR/dvar/<canonical-name>".
 # We assume BDM_RC_RESULT does not change during a bdm invokation,
 # thus repeated invokation is equivalent to the first invokation.
 bootstrap.decrypt_vars_strip_prefix() {
-    local df_name="$1" c_name='' # Canonical df_name
+    local df_name="$1" c_name='' __dvsp_created=false # Canonical df_name
+    local -n __created_ref="${2:-__dvsp_created}"
+    __created_ref=false
     utils.canonical_pkg_name "$df_name" c_name
     local vars_file="$BDM_RUNTIME_DIR/vars/$c_name"
     local dvar_file="$BDM_RUNTIME_DIR/dvar/$c_name"
@@ -19,6 +27,7 @@ bootstrap.decrypt_vars_strip_prefix() {
         log.err "$df_name: Failed to create dvar file '$dvar_file' with perm=600."
         return 1
     }
+    __created_ref=true
     # No vars file means there's no variable for this package
     [[ -f $vars_file ]] || { : >|"$vars_file" && return 0; }
     ( # shellcheck source=/dev/null
@@ -40,6 +49,8 @@ bootstrap.decrypt_vars_strip_prefix() {
                 { log.err "$df_name: Failed to decrypt '$var'." && exit 1; }
         done >>"$dvar_file"
     ) || {
+        rm -f -- "$dvar_file"
+        __created_ref=false
         log.err "$df_name: Failed to parse vars for '$1'."
         return 1
     }
@@ -49,7 +60,48 @@ bootstrap.decrypt_vars_strip_prefix() {
 bootstrap.remove_decrypt_vars() {
     local df_name="$1" c_name=''
     utils.canonical_pkg_name "$df_name" c_name
-    rm -f "${BDM_RUNTIME_DIR:?}/dvar/$df_name" || return 1
+    rm -f -- "${BDM_RUNTIME_DIR:?}/dvar/$c_name" || return 1
+}
+
+# Render multiple commands of a dotfile with a single bpt invocation,
+# and cache results in __bootstrap_rendered, for later bootstrap.__render_cmd
+# $1: Dotfile name
+# ${@:2}: Commands
+bootstrap.prerender_cmds() {
+    local df_name="$1" c_name='' cmd='' doc='' output='' created=false
+    shift && local -a cmds=("$@")
+    [[ ${#cmds[@]} -gt 0 ]] || return 0
+
+    # Use the ASCII record separator to separate commands
+    local -r RS=$'\x1e'
+    for cmd in "${cmds[@]}"; do
+        [[ "$cmd" != *"$RS"* ]] || return 0
+        doc+="$cmd$RS"
+    done
+
+    utils.canonical_pkg_name "$df_name" c_name
+    bootstrap.decrypt_vars_strip_prefix "$df_name" created || return 0
+    # shellcheck disable=SC2064
+    ! $created || trap "bootstrap.remove_decrypt_vars ${df_name@Q}; trap - RETURN" RETURN
+    # Ignore errors. Render failure here will be redone individually later.
+    output="$( # shellcheck source=/dev/null
+        source "$BDM_RUNTIME_DIR/dvar/$c_name" &>/dev/null
+        bpt.main generate-eval < <(printf %s "$doc") 2>/dev/null
+        __ret=$? && echo / && exit "$__ret"
+    )" || return 0
+    output="${output%/}"
+
+    local -a results=()
+    IFS="$RS" read -r -d '' -a results < <(printf '%s\0' "$output")
+    # Only trust the result if the number of commands matches
+    [[ ${#results[@]} -eq ${#cmds[@]} && "$output" == *"$RS" ]] || return 0
+    local i=0
+    for ((i = 0; i < ${#cmds[@]}; ++i)); do
+        # Mimic the newline-stripping behavior of command substitution
+        cmd="${results[i]}"
+        while [[ "$cmd" == *$'\n' ]]; do cmd="${cmd%$'\n'}"; done
+        __bootstrap_rendered["$df_name$RS${cmds[i]}"]="$cmd"
+    done
 }
 
 # $1: Dotfile name
@@ -57,25 +109,25 @@ bootstrap.remove_decrypt_vars() {
 # $3: Result array name
 # shellcheck disable=SC2064
 bootstrap.__render_cmd() {
-    local df_name="$1" cmd="$2" res_name="$3" c_name=''
-    utils.canonical_pkg_name "$df_name" c_name
+    local df_name="$1" cmd="$2" res_name="$3" c_name='' created=false
 
-    # Stop pathname expansion
-    local cur_opts=''
-    cur_opts="$(set +o)"
-    set +o noglob
-    trap 'eval "$cur_opts"; trap - RETURN' RETURN
-
-    # Generate required variables and render each argument
-    bootstrap.decrypt_vars_strip_prefix "$df_name" || return 1
-    trap "bootstrap.remove_decrypt_vars ${df_name@Q}; trap - RETURN" RETURN
-    cmd="$( # shellcheck source=/dev/null
-        source "$BDM_RUNTIME_DIR/dvar/$c_name" &>/dev/null
-        bpt.main generate-eval < <(printf %s "$cmd")
-    )" || {
-        log.err "$df_name: Error parsing command '$cmd' in '$df_name/bootstrap.sh'"
-        return 1
+    # Render with bpt if not pre-rendered
+    local key="$df_name"$'\x1e'"$cmd" rendered=''
+    [[ -v __bootstrap_rendered["$key"] ]] || {
+        # Generate required variables and render the command
+        utils.canonical_pkg_name "$df_name" c_name
+        bootstrap.decrypt_vars_strip_prefix "$df_name" created || return 1
+        ! $created || trap "bootstrap.remove_decrypt_vars ${df_name@Q}; trap - RETURN" RETURN
+        rendered="$( # shellcheck source=/dev/null
+            source "$BDM_RUNTIME_DIR/dvar/$c_name" &>/dev/null
+            bpt.main generate-eval < <(printf %s "$cmd")
+        )" || {
+            log.err "$df_name: Error parsing command '$cmd' in '$df_name/bootstrap.sh'"
+            return 1
+        }
+        __bootstrap_rendered["$key"]="$rendered"
     }
+    cmd="${__bootstrap_rendered["$key"]}"
 
     # Remove trailing ';'
     cmd="${cmd%;}"
@@ -83,16 +135,16 @@ bootstrap.__render_cmd() {
 }
 
 # $1: Dotfile name
-# $2: Command
+# $2: Command (or any template text)
 # $3: Result array name
 # shellcheck disable=SC2064
 bootstrap.collect_cmd_vars() {
-    local df_name="$1" cmd="$2" c_name=''
-    utils.canonical_pkg_name "$df_name" c_name
+    local df_name="$1" cmd="$2" c_name='' created=false
     local -n __res_ref="$3"
     __res_ref=()
-    bootstrap.decrypt_vars_strip_prefix "$df_name" || return 1
-    trap "bootstrap.remove_decrypt_vars ${df_name@Q}; trap - RETURN" RETURN
+    utils.canonical_pkg_name "$df_name" c_name
+    bootstrap.decrypt_vars_strip_prefix "$df_name" created || return 1
+    ! $created || trap "bootstrap.remove_decrypt_vars ${df_name@Q}; trap - RETURN" RETURN
     local output=''
     output="$( # shellcheck source=/dev/null
         source "$BDM_RUNTIME_DIR/dvar/$c_name" &>/dev/null
@@ -159,8 +211,8 @@ bootstrap.parse_install() {
         return 1
     }
 
-    uid="${uid:-$(id -u)}"
-    gid="${gid:-$(id -g)}"
+    uid="${uid:-$EUID}"
+    gid="${gid:-$__UTILS_GID}"
     bak="${bak:-0}"
     cond="${cond:-true}"
 
