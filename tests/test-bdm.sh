@@ -763,18 +763,155 @@ test_edit() {
     assert_equals "$src_dir/file3" "$stdout"
 } 1>&"$_OUT"
 
-test_collect() {
+test_collect_add() {
     __init_test_dotfile
 
     : >|"$tgt_dir/new-file"
     export EDITOR=echo
 
     local stdout=''
-    stdout=$(bdm.main collect -n test "$tgt_dir/new-file")
+    stdout=$(bdm.main collect -a -n test "$tgt_dir/new-file")
     assert_equals 0 $?
     assert "[[ -f '$src_dir/new-file' ]]"
     assert "grep -q 'new-file' '$src_dir/bootstrap.sh'"
     assert_matches ".*$src_dir/bootstrap.sh.*" "$stdout"
+
+    # An existing source file is not overwritten
+    echo "changed" >|"$tgt_dir/new-file"
+    bdm.main collect -a -n test "$tgt_dir/new-file" >/dev/null 2>&1
+    assert_not_equals 0 $?
+    assert_equals "" "$(cat "$src_dir/new-file")"
+
+    # The dotfile must exist; -n is required with --add
+    bdm.main collect -a -n nonexist "$tgt_dir/new-file" >/dev/null 2>&1
+    assert_not_equals 0 $?
+    assert_fail "[[ -d '${src_dir%/*}/nonexist' ]]"
+    bdm.main collect -a "$tgt_dir/new-file" >/dev/null 2>&1
+    assert_not_equals 0 $?
+} 1>&"$_OUT"
+
+# A changed copy is collected back to its source; templates are not
+test_collect() {
+    __init_test_dotfile
+    bdm.main install --install-depends test <<<$'Y\n'
+    assert_equals 0 $?
+
+    # Nothing changed
+    local out=''
+    out="$(bdm.main collect -y test 2>&1)"
+    assert_equals 0 $?
+    assert_matches ".*Nothing to collect.*" "$out"
+
+    echo "changed 2" >|"$tgt_dir/dir1/copy2"
+    echo "changed 3" >|"$tgt_dir/dir1/rend3"
+    echo "changed 1" >|"$src_dir/file1" # through the link
+
+    # Declining (or not answering) the confirmation changes nothing
+    bdm.main collect test <<<$'n\n' >/dev/null 2>&1
+    assert_equals "test file 2" "$(cat "$src_dir/file2")"
+    bdm.main collect test <<<$'\n' >/dev/null 2>&1
+    assert_equals "test file 2" "$(cat "$src_dir/file2")"
+    bdm.main collect test </dev/null >/dev/null 2>&1
+    assert_equals "test file 2" "$(cat "$src_dir/file2")"
+
+    # No dotfile given: nothing is collected
+    out="$(bdm.main collect -y 2>&1)"
+    assert_equals 0 $?
+    assert_matches ".*No dotfile specified.*" "$out"
+    assert_equals "test file 2" "$(cat "$src_dir/file2")"
+
+    out="$(bdm.main collect test 2>&1 <<<$'y\n')"
+    assert_equals 0 $?
+    assert_equals "changed 2" "$(cat "$src_dir/file2")"
+    assert_equals "test file 3 {{a}}" "$(cat "$src_dir/file3")"
+    assert_matches ".*rend3.*template.*" "$out"
+    assert_equals "changed 1" "$(cat "$src_dir/file1")"
+
+    # Collected as if installed: nothing more to collect, update is a no-op
+    out="$(bdm.main collect -y test 2>&1)"
+    assert_matches ".*Nothing to collect.*" "$out"
+    assert_not_matches ".*copy2.*" "$out"
+    out="$(bdm.main list -f test 2>&1)"
+    assert_matches ".*copy2.*" "$out"
+    assert_not_matches $'.*\\*[^\n]*copy2.*' "$out"
+} 1>&"$_OUT"
+
+# Targets whose source also changed are not collected
+test_collect_conflict() {
+    __init_test_dotfile
+    bdm.main install --install-depends test <<<$'Y\n'
+
+    echo "changed tgt" >|"$tgt_dir/dir1/copy2"
+    echo "changed src" >|"$src_dir/file2"
+    local out=''
+    out="$(bdm.main collect -y test 2>&1)"
+    assert_equals 0 $?
+    assert_matches ".*both.*copy2.*changed.*" "$out"
+    assert_equals "changed src" "$(cat "$src_dir/file2")"
+    assert_equals "changed tgt" "$(cat "$tgt_dir/dir1/copy2")"
+
+    # A missing target is skipped
+    rm -f "$tgt_dir/dir1/rend3"
+    out="$(bdm.main collect -y test 2>&1)"
+    assert_matches ".*rend3.*missing.*" "$out"
+} 1>&"$_OUT"
+
+# Directories are copied back as a whole
+test_collect_dir() {
+    mkdir -p "$src_dir/dir"
+    echo "a" >|"$src_dir/dir/a"
+    cat >|"$src_dir/bootstrap.sh" <<EOF
+#!/bin/bash
+dotfile.install() { C dir '$tgt_dir'/dir; }
+EOF
+    bdm.main install test <<<$'Y\n'
+    assert_equals 0 $?
+
+    echo "b" >|"$tgt_dir/dir/b"
+    rm -f "$tgt_dir/dir/a"
+    bdm.main collect -y test
+    assert_equals 0 $?
+    assert "[[ -f '$src_dir/dir/b' ]]"
+    assert_fail "[[ -e '$src_dir/dir/a' ]]"
+    assert_matches ".*Nothing to collect.*" "$(bdm.main collect -y test 2>&1)"
+} 1>&"$_OUT"
+
+# An encrypted source is re-encrypted
+test_collect_encrypted() {
+    __test.update_bdmrc <<EOF
+CONF__bdm__openssl_keyfile="$tgt_dir/keyfile"
+CONF__bdm__openssl_iters=1000
+EOF
+    echo "some password" >|"$tgt_dir/keyfile"
+    echo "secret 1" >|"$src_dir/file1"
+    echo "secret 2" >|"$src_dir/file2"
+    bdm.encrypt "$src_dir/file1" "$src_dir/file2"
+    rm -f "$src_dir/file1" "$src_dir/file2"
+    cat >|"$src_dir/bootstrap.sh" <<EOF
+#!/bin/bash
+dotfile.install() {
+    C file1 '$tgt_dir'/copy1
+    C file2 '$tgt_dir'/copy2
+}
+EOF
+    bdm.main install test <<<$'Y\n'
+    assert_equals 0 $?
+
+    # file1 keeps its decrypted plaintext, file2's is removed
+    rm -f "$src_dir/file2"
+    echo "new secret 1" >|"$tgt_dir/copy1"
+    echo "new secret 2" >|"$tgt_dir/copy2"
+    bdm.main collect -y test
+    assert_equals 0 $?
+
+    local dec=''
+    dec="$(bdm.decrypt <<<"$(cat "$src_dir/file1.bdmenc")"$'\x04' 2>/dev/null)"
+    assert_equals "new secret 1" "$dec"
+    assert_equals "new secret 1" "$(cat "$src_dir/file1")"
+    dec="$(bdm.decrypt <<<"$(cat "$src_dir/file2.bdmenc")"$'\x04' 2>/dev/null)"
+    assert_equals "new secret 2" "$dec"
+    assert_fail "[[ -e '$src_dir/file2' ]]"
+    unset CONF__bdm__openssl_keyfile CONF__bdm__openssl_iters
 } 1>&"$_OUT"
 
 test_prune() {

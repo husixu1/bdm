@@ -340,10 +340,10 @@ bdm.__print_help() {
     local -r B=$'\033[1m' N=$'\033[0m' U=$'\033[4m'
     echo "${B}SYNOPSIS${N}"
     echo "  ${__BDM_SOURCE} ${U}CMD1${N} [OPTIONS] ${U}<name>|[t:]<tag>|all${N} ..."
-    echo "    ${U}CMD1${N} = (un)install | update | list | new | prune"
+    echo "    ${U}CMD1${N} = (un)install | update | list | new | prune | collect"
     echo
     echo "  ${__BDM_SOURCE} ${U}CMD2${N} [OPTIONS] ${U}<file>${N} ..."
-    echo "    ${U}CMD2${N} = collect | info | edit | encrypt | decrypt"
+    echo "    ${U}CMD2${N} = info | edit | encrypt | decrypt | collect --add"
     echo
     echo "${B}EXAMPLES${N}"
     echo "  ${__BDM_SOURCE} install -i t:all"
@@ -351,6 +351,8 @@ bdm.__print_help() {
     echo "  ${__BDM_SOURCE} uninstall git"
     echo "  ${__BDM_SOURCE} list -f t:all"
     echo "  ${__BDM_SOURCE} new zsh"
+    echo "  ${__BDM_SOURCE} collect vim"
+    echo "  ${__BDM_SOURCE} collect -a -n vim ~/.vim/after"
     echo "  ..."
     echo
     echo "${B}CMD1 & OPTIONS${N}"
@@ -384,6 +386,13 @@ bdm.__print_help() {
     echo "  prune"
     echo "    -y, --yes"
     echo
+    echo "  collect"
+    echo "    -y, --yes"
+    echo "    -a, --add"
+    echo "      Add files to an existing dotfile."
+    echo "    -n <NAME>, --name <NAME>"
+    echo "      Name of the dotfile to add files to."
+    echo
     echo "  list"
     echo "    -i, --installed"
     echo "      List only installed dotfiles."
@@ -401,10 +410,6 @@ bdm.__print_help() {
     echo "${B}CMD2 & OPTIONS${N}"
     echo "  info | edit | encrypt | decrypt"
     echo "    No options available"
-    echo
-    echo "  collect"
-    echo "    -n, --name"
-    echo "      Name of the dotfile to collect to."
 }
 
 # Return 0 if sourced, otherwise run main function

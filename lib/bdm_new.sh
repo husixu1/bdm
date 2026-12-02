@@ -129,42 +129,48 @@ bdm.new() {
     bdm.__edit_file "$ROOT/$repo_name/$df_name/bootstrap.sh"
 }
 
-# $1: Name of new options directory
-# ${@:2}: new options
+# $1: Name of the collect options dict
+# $2: Name of the result array of dotfiles (or files with --add)
+# ${@:3}: collect options and arguments
 # shellcheck disable=SC2178
 bdm.__collect_parse_args() {
-    local -n __options_ref="$1" __files_ref="$2" && shift 2
-
-    __options_ref=(
-        [name]=''
-    )
+    local -n __options_ref="$1" __args_ref="$2" && shift 2
+    __options_ref=([add]=false [name]='' [yes]=false)
 
     while [[ $# -gt 0 ]]; do
         case "$1" in
-        '-n' | '--name') shift && __options_ref[name]="$1" ;;
-        *) __files_ref+=("$1") ;;
+        -a | --add) __options_ref[add]=true ;;
+        -n | --name) shift && __options_ref[name]="$1" ;;
+        -y | --yes) __options_ref[yes]=true ;;
+        -*) log.err "Option $1 unrecognized" && return 1 ;;
+        *) __args_ref+=("$1") ;;
         esac
         shift
     done
 
-    [[ "${__options_ref[name]}" ]] || {
-        log.err "Please specify the dotfile name."
+    ! "${__options_ref[add]}" || [[ "${__options_ref[name]}" ]] || {
+        log.err "--add needs the dotfile to add files to (-n <name>)."
+        return 1
+    }
+    "${__options_ref[add]}" || [[ -z "${__options_ref[name]}" ]] || {
+        log.err "-n/--name is only used with --add."
         return 1
     }
 }
 
-bdm.collect() {
-    local -A collect_options=()
-    local -a collect_files=()
-    bdm.__collect_parse_args collect_options collect_files "$@" || return
-
-    local df_dir=''
-    utils.find_dotfile_dir "${collect_options[name]}" df_dir || {
-        log.err "Dotfile '${collect_options[name]}' not found."
+# Add files to an existing dotfile: copy them into its source dir, and add
+# a (commented out) copy command for each of them to its bootstrap.sh.
+# $1: Dotfile name
+# ${@:2}: Files to add
+bdm.__collect_add() {
+    local df_name="$1" df_dir='' && shift
+    utils.find_dotfile_dir "$df_name" df_dir || {
+        log.err "Dotfile '$df_name' not found, create it with \`bdm new\` first."
         return 1
     }
+    [[ $# -gt 0 ]] || { log.err "No file to add." && return 1; }
 
-    local tgt_name='' tmp_file='' lineno=0
+    local tmp_file='' lineno=0
     tmp_file="$(mktemp)" || {
         log.err "Failed to create a temporary file."
         return 1
@@ -173,8 +179,7 @@ bdm.collect() {
     trap "rm -f ${tmp_file@Q}; trap - RETURN" RETURN
 
     # Keep whitespaces and the last line without trailing newline
-    local found_install=false
-    local line=''
+    local found_install=false line=''
     while IFS= read -r line || [[ -n "$line" ]]; do
         ((++lineno))
         [[ ! "$line" =~ ^[[:space:]]*dotfile\.install[[:space:]]*\( ]] ||
@@ -185,22 +190,22 @@ bdm.collect() {
     local start_lineno=$lineno
     $found_install || start_lineno=$((lineno + 1))
 
-    local file=''
-    for file in "${collect_files[@]}"; do
-        [[ -e "$file" ]] || continue
-        tgt_name="${file%/}" && tgt_name="${tgt_name##*/}"
-
-        # Copy the files
-        log.inf "Collecting '$file' to '$df_dir/$tgt_name'"
-        cp -n -r -f -- "$file" "$df_dir/$tgt_name" || {
-            log.err "Failed to copy '$file' to '$df_dir/$tgt_name'."
+    local file='' src_name='' file_path=''
+    for file in "$@"; do
+        [[ -e "$file" ]] || { log.err "'$file' does not exist." && return 1; }
+        src_name="${file%/}" && src_name="${src_name##*/}"
+        [[ ! -e "$df_dir/$src_name" ]] || {
+            log.err "'$df_dir/$src_name' already exists, not overwriting it."
             return 1
         }
 
-        # Add the files to bootstrap.sh
-        local file_path=''
+        log.inf "Adding '$file' to '$df_dir/$src_name'"
+        cp -r -- "$file" "$df_dir/$src_name" || {
+            log.err "Failed to copy '$file' to '$df_dir/$src_name'."
+            return 1
+        }
         file_path="$(realpath "$file")"
-        echo "# C src=${tgt_name@Q} tgt=${file_path@Q}" >>"$tmp_file"
+        echo "# C src=${src_name@Q} tgt=${file_path@Q}" >>"$tmp_file"
     done
 
     lineno=0
@@ -212,6 +217,203 @@ bdm.collect() {
     cp -f -- "$tmp_file" "$df_dir/bootstrap.sh"
 
     bdm.__edit_file "$df_dir/bootstrap.sh"
+}
+
+# Whether the source of a copied file or dir is unchanged since installation.
+# An encrypted source (`<src>.bdmenc`) without its is decrypted to compare it.
+# $1: Dotfile name
+# $2: Source path
+# $3: Source cache uuid
+# $4: Filter
+bdm.__collect_src_unchanged() {
+    local df_name="$1" src="$2" uuid="$3" filter="$4"
+    [[ ! -e "$src" ]] || {
+        transaction.check_cache "$df_name" "$src" "$uuid" "$filter"
+        return
+    }
+    [[ -f "$src.bdmenc" ]] || return 1
+
+    local dec="$BDM_RUNTIME_DIR/collect.$BASHPID" passwd='' iters='' ret=0
+    { : >|"$dec" && chmod 600 "$dec"; } || return 1
+    { utils.get_encrypt_params passwd iters &&
+        utils.decrypt_file "$passwd" "$src.bdmenc" "$dec"; } || {
+        log.err "Failed to decrypt '$src.bdmenc'."
+        rm -f -- "$dec"
+        return 1
+    }
+    transaction.check_cache "$df_name" "$dec" "$uuid" "$filter" || ret=1
+    rm -f -- "$dec"
+    return "$ret"
+}
+
+# Find the installed targets of a dotfile that can be collected, i.e. copies
+# whose target changed while their source did not. Warns about the others
+# that changed (templates, replaced links, conflicts).
+# $1: Dotfile name
+# $2: Dotfile dir
+# $3: Result array name, stores the records (dict definitions) to collect
+# shellcheck disable=SC2178
+bdm.__collect_plan() {
+    local df_name="$1" df_dir="$2"
+    local -n __plan_ref="$3"
+    # shellcheck disable=SC2034 # db: read by transaction.db_non_meta_records
+    local -A db=()
+    db.load "$BDM_DB_DIR/$df_name.db" db || return 1
+    local -a defs=()
+    transaction.db_non_meta_records db defs
+
+    local def='' src='' tgt=''
+    for def in "${defs[@]}"; do
+        local -A rec="$def"
+        tgt="${rec[target]}" src="${rec[source]}"
+        [[ "$src" == /* ]] || src="$df_dir/$src"
+        [[ -e "$tgt" || -L "$tgt" ]] ||
+            { log.wrn "$df_name: '$tgt' is missing, skipped." && continue; }
+
+        case "${rec[type]}" in
+        link) # Edits through a link already go to the source
+            transaction.link_correctly_installed "$src" "$tgt" ||
+                log.wrn "$df_name: '$tgt' is no longer a link to '$src', skipped."
+            ;;
+        template)
+            transaction.check_cache \
+                "$df_name" "$tgt" "${rec[tgt_cache]}" "${rec[filter]}" ||
+                log.wrn "$df_name: '$tgt' changed, but it is rendered from a" \
+                    "template, which cannot be collected. Edit '$src' instead."
+            ;;
+        file | dir)
+            ! transaction.check_cache \
+                "$df_name" "$tgt" "${rec[tgt_cache]}" "${rec[filter]}" ||
+                continue
+            bdm.__collect_src_unchanged \
+                "$df_name" "$src" "${rec[src_cache]}" "${rec[filter]}" || {
+                # Both changed: nothing to do if they are the same again
+                [[ ! -e "$src" ]] ||
+                    ! transaction.copy_correctly_installed \
+                        "$src" "$tgt" "${rec[filter]}" ||
+                    continue
+                log.wrn "$df_name: both '$tgt' and its source '$src' changed" \
+                    "(or the source is missing), skipped."
+                continue
+            }
+            __plan_ref+=("$def")
+            ;;
+        esac
+    done
+}
+
+# Copy a changed target back to its source, re-encrypt the source if it is
+# encrypted, and update the persisted cache, as if it had been installed.
+# $1: Dotfile name
+# $2: Dotfile dir
+# $3: Record (dict definition)
+bdm.__collect_one() {
+    local df_name="$1" df_dir="$2"
+    local -A rec="$3"
+    local tgt="${rec[target]}" src="${rec[source]}" uuid="${rec[src_cache]}"
+    [[ "$src" == /* ]] || src="$df_dir/$src"
+    local cache="$BDM_PERSIST_DIR/$df_name/$uuid" sudo=''
+    [[ -r "$tgt" ]] || sudo=sudo
+    log.inf "Collecting '$tgt' --> '$src' ..."
+
+    # Directories: replace the source dir with a copy of the target
+    [[ "${rec[type]}" != dir ]] || {
+        local tmp="$BDM_RUNTIME_DIR/collect.$BASHPID"
+        rm -rf -- "$tmp"
+        $sudo cp -rT -- "$tgt" "$tmp" ||
+            { log.err "Failed to copy '$tgt'." && return 1; }
+        [[ -z "$sudo" ]] ||
+            sudo chown -R "$EUID:${GROUPS[0]}" -- "$tmp" || return 1
+        { rm -rf -- "$src" && cp -rT -- "$tmp" "$src" &&
+            rm -rf -- "$cache" && cp -rT -- "$tmp" "$cache"; } || {
+            log.err "Failed to update '$src'."
+            rm -rf -- "$tmp"
+            return 1
+        }
+        rm -rf -- "$tmp"
+        return 0
+    }
+
+    # Files. Write the source in place (keeps its mode and owner)
+    local tmp="$BDM_RUNTIME_DIR/collect.$BASHPID"
+    { : >|"$tmp" && chmod 600 "$tmp" && $sudo cat -- "$tgt" >|"$tmp"; } || {
+        log.err "Failed to read '$tgt'."
+        rm -f -- "$tmp"
+        return 1
+    }
+    [[ ! -f "$src.bdmenc" ]] || {
+        local passwd='' iters=''
+        log.inf "Re-encrypting '$src.bdmenc' ..."
+        { utils.get_encrypt_params passwd iters &&
+            utils.encrypt_file "$passwd" "$tmp" "$src.bdmenc.tmp" "$iters" &&
+            mv -f -- "$src.bdmenc.tmp" "$src.bdmenc"; } || {
+            log.err "Failed to encrypt '$tgt' to '$src.bdmenc'."
+            rm -f -- "$src.bdmenc.tmp" "$tmp"
+            return 1
+        }
+    }
+    # An encrypted source's plaintext is only updated if it exists
+    local ret=0
+    [[ -f "$src.bdmenc" && ! -e "$src" ]] || cat -- "$tmp" >|"$src" || ret=1
+    [[ $ret -ne 0 ]] || cp -f -- "$tmp" "$cache" || ret=1
+    [[ $ret -eq 0 ]] || log.err "Failed to update '$src'."
+    rm -f -- "$tmp"
+    return "$ret"
+}
+
+# Collect changes made to installed targets back into their sources (the
+# reverse of install). Targets whose source also changed are skipped, and
+# templates cannot be collected. With --add, add files to a dotfile instead.
+bdm.collect() {
+    local -A collect_options=()
+    local -a args=()
+    bdm.__collect_parse_args collect_options args "$@" || return
+    ! "${collect_options[add]}" || {
+        bdm.__collect_add "${collect_options[name]}" "${args[@]}"
+        return
+    }
+
+    # Collect only the given dotfiles ('all' must be explicit)
+    local -a dotfiles=()
+    [[ ${#args[@]} -gt 0 ]] ||
+        { log.wrn "No dotfile specified, nothing to collect." && return 0; }
+    cache.filter_valid_installed_dbs dotfiles "${args[@]}"
+    [[ ${#dotfiles[@]} -gt 0 ]] ||
+        { log.wrn "No installed dotfile to collect." && return 0; }
+
+    # Find what to collect
+    local dotfile='' df_dir='' def=''
+    local -a plan=() plan_dfs=() plan_dirs=()
+    for dotfile in "${dotfiles[@]}"; do
+        utils.find_dotfile_dir "$dotfile" df_dir ||
+            { log.wrn "Source of $dotfile not found, skipped." && continue; }
+        local -a df_plan=()
+        bdm.__collect_plan "$dotfile" "$df_dir" df_plan || return 1
+        for def in "${df_plan[@]}"; do
+            plan+=("$def") plan_dfs+=("$dotfile") plan_dirs+=("$df_dir")
+        done
+    done
+    [[ ${#plan[@]} -gt 0 ]] || { log.inf "Nothing to collect." && return 0; }
+
+    local i=0 src=''
+    log.inf "Targets to collect (target --> source):"
+    for ((i = 0; i < ${#plan[@]}; ++i)); do
+        local -A rec="${plan[i]}"
+        src="${rec[source]}"
+        [[ "$src" == /* ]] || src="${plan_dirs[i]}/$src"
+        log.inf "  ${plan_dfs[i]}: ${rec[target]} --> $src"
+    done
+    # Sources are overwritten: proceed only if explicitly confirmed
+    "${collect_options[yes]}" || {
+        local ans=''
+        read -r -p "Proceed? [y/N]: " ans
+        [[ $ans == [yY] ]] || { log.inf "Nothing collected." && return 0; }
+    }
+
+    for ((i = 0; i < ${#plan[@]}; ++i)); do
+        bdm.__collect_one \
+            "${plan_dfs[i]}" "${plan_dirs[i]}" "${plan[i]}" || return 1
+    done
 }
 
 # shellcheck disable=SC2034 disable=SC2178 disable=SC2317
