@@ -44,15 +44,16 @@ bootstrap.decrypt_vars_strip_prefix() {
             (declare "$dvar"="${!var}" && typeset -p "$dvar")
         done >>"$dvar_file"
 
-        passwd='' iters='' dvar=''
+        passwd='' iters='' dvar='' value=''
         for var in "${!PRIV__@}"; do
             [[ $var =~ ^PRIV__${c_name}__ ]] || continue
             [[ "$passwd" ]] || utils.get_encrypt_params passwd iters || exit
             dvar="${var#"PRIV__${c_name}__"}"
-            utils.decrypt_file "$passwd" <(printf '%s' "${!var}") \
-                >(c="$(cat)" && declare "$dvar"="$c" && typeset -p "$dvar") \
-                "$iters" ||
+            value="$(utils.decrypt_file "$passwd" \
+                <(printf '%s' "${!var}") /dev/stdout)" ||
                 { log.err "$df_name: Failed to decrypt '$var'." && exit 1; }
+            # In a subshell: $dvar may be named like the variables above
+            (declare "$dvar"="$value" && typeset -p "$dvar")
         done >>"$dvar_file"
     ) || {
         rm -f -- "$dvar_file"
@@ -68,6 +69,7 @@ bootstrap.decrypt_vars_strip_prefix() {
 # $2: (optional) Dotfile directory, to also check for encrypted sources
 bootstrap.prefetch_passwd() {
     [[ -z "$CONF__bdm__openssl_keyfile" && -z "$__BDM_PASSWD" ]] || return 0
+    # shellcheck disable=SC2034 # iters: only filled by get_encrypt_params
     local c_name='' vars='' passwd='' iters=''
     utils.canonical_pkg_name "$1" c_name
     local vars_file="$BDM_RUNTIME_DIR/vars/$c_name"

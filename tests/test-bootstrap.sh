@@ -80,6 +80,32 @@ EOF
     __BDM_PASSWD=''
 } 1>&"$_OUT"
 
+# R1: decrypted vars must be complete as soon as the function returns
+# shellcheck disable=SC2154
+test_decrypt_vars_complete_on_return() {
+    echo "password" >|/tmp/bdm/keyfile
+    __test.update_bdmrc <<'EOF'
+    CONF__bdm__openssl_keyfile=/tmp/bdm/keyfile
+    PRIV__aa_bb_cc__var4='aT0xMDAwMDA=:U2FsdGVkX199WvCpkzcNQZYasY4TIjYkqHi++TYUCwU='
+    PRIV__aa_bb_cc__passwd='aT0xMDAwMDA=:U2FsdGVkX199WvCpkzcNQZYasY4TIjYkqHi++TYUCwU='
+EOF
+    local i=0 dvar_file="$BDM_RUNTIME_DIR/dvar/aa_bb_cc"
+    for ((i = 0; i < 10; ++i)); do
+        bootstrap.remove_decrypt_vars "aa-bb.cc"
+        bootstrap.decrypt_vars_strip_prefix "aa-bb.cc"
+        assert_equals 0 $?
+        ( # shellcheck source=/dev/null
+            source "$dvar_file"
+            assert_equals 'secret' "$var4"
+            # A var named like a helper variable of the decryption loop
+            assert_equals 'secret' "$passwd"
+        )
+    done
+    bootstrap.remove_decrypt_vars "aa-bb.cc"
+    rm -f /tmp/bdm/keyfile
+    unset CONF__bdm__openssl_keyfile
+} 1>&"$_OUT"
+
 test_collect_command_vars() {
     # Regular vars
     local -a res=()

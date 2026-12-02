@@ -301,10 +301,14 @@ bdm.encrypt() {
     utils.get_encrypt_params passwd iters || return
 
     # If no files provided, read from stdin
+    # (Don't use `>(...)` since it is not waited by bash)
     [[ "${#files[@]}" -gt 0 ]] || {
-        utils.encrypt_file "$passwd" \
-            <(IFS= read -er -p "Cleartext (^D to finish):"$'\n' -d $'\04' c && printf '%s' "$c") \
-            >(c="$(cat)" && echo "$c") "$iters"
+        local out=''
+        out="$(utils.encrypt_file "$passwd" <(
+            IFS= read -er -p "Cleartext (^D to finish):"$'\n' -d $'\04' c &&
+                printf '%s' "$c"
+        ) /dev/stdout "$iters")" || return
+        echo "$out"
         return
     }
 
@@ -342,10 +346,13 @@ bdm.decrypt() {
     utils.get_encrypt_params passwd iters || return
 
     # If no files provided, read from stdin
+    # (Output captured synchronously, see bdm.encrypt)
     [[ "${#files[@]}" -gt 0 ]] || {
-        utils.decrypt_file "$passwd" \
+        local out=''
+        out="$(utils.decrypt_file "$passwd" \
             <(IFS= read -er -p "Cyphertext (^D to finish):"$'\n' -d $'\04' c && printf '%s' "$c") \
-            >(c="$(cat)" && echo "$c")
+            /dev/stdout)" || return
+        echo "$out"
         return
     }
 

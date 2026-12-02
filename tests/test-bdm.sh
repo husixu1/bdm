@@ -849,6 +849,25 @@ EOF
     assert_no_diff "$tgt_dir/file1" "$tgt_dir/file3"
 } 1>&"$_OUT"
 
+# Encrypt/decrypt stdin (no files): output is printed before returning
+test_encrypt_decrypt_stdin() {
+    __test.update_bdmrc <<EOF
+CONF__bdm__openssl_keyfile="$tgt_dir/keyfile"
+CONF__bdm__openssl_iters=1000
+EOF
+    echo "some password" >|"$tgt_dir/keyfile"
+
+    local enc='' dec=''
+    enc="$(bdm.encrypt 2>/dev/null < <(printf 'multi\nline secret\x04'))"
+    assert_equals 0 $?
+    assert_matches '^aT0xMDAw:.+$' "$enc"
+
+    dec="$(bdm.decrypt 2>/dev/null < <(printf '%s\x04' "$enc"))"
+    assert_equals 0 $?
+    assert_equals $'multi\nline secret' "$dec"
+    unset CONF__bdm__openssl_keyfile CONF__bdm__openssl_iters
+} 1>&"$_OUT"
+
 test_install_uninstall_decrypt() {
     __test.update_bdmrc <<EOF
 CONF__bdm__openssl_keyfile="$src_dir/keyfile"
