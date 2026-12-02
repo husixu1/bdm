@@ -814,10 +814,10 @@ test_collect() {
     bdm.main collect test </dev/null >/dev/null 2>&1
     assert_equals "test file 2" "$(cat "$src_dir/file2")"
 
-    # No dotfile given: nothing is collected
+    # Nothing given: nothing is collected
     out="$(bdm.main collect -y 2>&1)"
     assert_equals 0 $?
-    assert_matches ".*No dotfile specified.*" "$out"
+    assert_matches ".*Nothing specified.*" "$out"
     assert_equals "test file 2" "$(cat "$src_dir/file2")"
 
     out="$(bdm.main collect test 2>&1 <<<$'y\n')"
@@ -854,6 +854,57 @@ test_collect_conflict() {
     rm -f "$tgt_dir/dir1/rend3"
     out="$(bdm.main collect -y test 2>&1)"
     assert_matches ".*rend3.*missing.*" "$out"
+} 1>&"$_OUT"
+
+# Installed files are collected alone (in the dotfile owning them); a dotfile
+# name wins over a file of the same name, paths with a '/' are always files
+test_collect_files() {
+    mkdir -p "$src_dir/dir"
+    echo "1" >|"$src_dir/file1"
+    echo "2" >|"$src_dir/file2"
+    echo "a" >|"$src_dir/dir/a"
+    cat >|"$src_dir/bootstrap.sh" <<EOF
+#!/bin/bash
+dotfile.install() {
+    C file1 '$tgt_dir'/copy1
+    C file2 '$tgt_dir'/copy2
+    C dir '$tgt_dir'/dir
+    C file1 '$tgt_dir'/test
+}
+EOF
+    bdm.main install test <<<$'Y\n'
+    assert_equals 0 $?
+    echo "new 1" >|"$tgt_dir/copy1"
+    echo "new 2" >|"$tgt_dir/copy2"
+    echo "new a" >|"$tgt_dir/dir/a"
+
+    # Only copy1 (a relative path)
+    (cd "$tgt_dir" && bdm.main collect -y copy1)
+    assert_equals 0 $?
+    assert_equals "new 1" "$(cat "$src_dir/file1")"
+    assert_equals "2" "$(cat "$src_dir/file2")"
+    assert_equals "a" "$(cat "$src_dir/dir/a")"
+
+    # A file inside an installed dir collects that dir
+    bdm.main collect -y "$tgt_dir/dir/a"
+    assert_equals 0 $?
+    assert_equals "new a" "$(cat "$src_dir/dir/a")"
+    assert_equals "2" "$(cat "$src_dir/file2")"
+
+    # In $tgt_dir, `test` is the dotfile (all of it), `./test` the file
+    echo "new t" >|"$tgt_dir/test"
+    local out=''
+    out="$(cd "$tgt_dir" && bdm.main collect test <<<$'n\n' 2>&1)"
+    assert_matches ".*copy2.*" "$out"
+    out="$(cd "$tgt_dir" && bdm.main collect ./test <<<$'n\n' 2>&1)"
+    assert_not_matches ".*copy2.*" "$out"
+    assert_matches ".*$tgt_dir/test.*" "$out"
+
+    # Anything else is skipped
+    out="$(bdm.main collect -y "$tgt_dir/unmanaged" no-such-name 2>&1)"
+    assert_equals 0 $?
+    assert_matches ".*unmanaged.*neither.*no-such-name.*neither.*" "$out"
+    assert_equals "2" "$(cat "$src_dir/file2")"
 } 1>&"$_OUT"
 
 # Directories are copied back as a whole

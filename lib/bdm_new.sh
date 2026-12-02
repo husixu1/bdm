@@ -130,7 +130,7 @@ bdm.new() {
 }
 
 # $1: Name of the collect options dict
-# $2: Name of the result array of dotfiles (or files with --add)
+# $2: Name of the result array of arguments (dotfiles, tags or files)
 # ${@:3}: collect options and arguments
 # shellcheck disable=SC2178
 bdm.__collect_parse_args() {
@@ -252,9 +252,11 @@ bdm.__collect_src_unchanged() {
 # $1: Dotfile name
 # $2: Dotfile dir
 # $3: Result array name, stores the records (dict definitions) to collect
+# $4: (optional) Only consider the record installing this (absolute) path, or
+#     the directory containing it
 # shellcheck disable=SC2178
 bdm.__collect_plan() {
-    local df_name="$1" df_dir="$2"
+    local df_name="$1" df_dir="$2" only="${4:-}"
     local -n __plan_ref="$3"
     # shellcheck disable=SC2034 # db: read by transaction.db_non_meta_records
     local -A db=()
@@ -266,6 +268,7 @@ bdm.__collect_plan() {
     for def in "${defs[@]}"; do
         local -A rec="$def"
         tgt="${rec[target]}" src="${rec[source]}"
+        [[ -z "$only" || "$only" == "$tgt" || "$only" == "$tgt"/* ]] || continue
         [[ "$src" == /* ]] || src="$df_dir/$src"
         [[ -e "$tgt" || -L "$tgt" ]] ||
             { log.wrn "$df_name: '$tgt' is missing, skipped." && continue; }
@@ -372,30 +375,60 @@ bdm.collect() {
         bdm.__collect_add "${collect_options[name]}" "${args[@]}"
         return
     }
-
-    # Collect only the given dotfiles ('all' must be explicit)
-    local -a dotfiles=()
     [[ ${#args[@]} -gt 0 ]] ||
-        { log.wrn "No dotfile specified, nothing to collect." && return 0; }
-    cache.filter_valid_installed_dbs dotfiles "${args[@]}"
+        { log.wrn "Nothing specified, nothing to collect." && return 0; }
+
+    # Each argument is a dotfile name, a tag ('all' must be explicit), or an
+    # installed file/dir (collected alone, in the dotfile owning it). Names
+    # win over files of the same name; anything with a '/' is a path.
+    local -a dotfiles=() onlys=()
+    local arg='' path='' dotfile=''
+    for arg in "${args[@]}"; do
+        local -a matched=() installed=()
+        [[ "$arg" == */* ]] || cache.filter_valid_dotfiles matched "$arg"
+        [[ ${#matched[@]} -eq 0 ]] || {
+            cache.filter_valid_installed_dbs installed "${matched[@]}"
+            [[ ${#installed[@]} -gt 0 ]] ||
+                log.wrn "'$arg': no installed dotfile, skipped."
+            for dotfile in "${installed[@]}"; do
+                dotfiles+=("$dotfile") onlys+=('')
+            done
+            continue
+        }
+        path="$(realpath -ms -- "$arg")"
+        cache.find_installed_dbs_by_tgts installed "$path" || {
+            log.wrn "'$arg' is neither a dotfile nor installed by one, skipped."
+            continue
+        }
+        [[ ${#installed[@]} -eq 1 ]] || {
+            log.wrn "Multiple dotfiles own '$path' (${installed[*]}), skipped."
+            continue
+        }
+        dotfiles+=("${installed[0]}") onlys+=("$path")
+    done
     [[ ${#dotfiles[@]} -gt 0 ]] ||
         { log.wrn "No installed dotfile to collect." && return 0; }
 
-    # Find what to collect
-    local dotfile='' df_dir='' def=''
+    # Find what to collect (each record once)
+    local df_dir='' def='' i=0
     local -a plan=() plan_dfs=() plan_dirs=()
-    for dotfile in "${dotfiles[@]}"; do
+    local -A planned=()
+    for ((i = 0; i < ${#dotfiles[@]}; ++i)); do
+        dotfile="${dotfiles[i]}"
         utils.find_dotfile_dir "$dotfile" df_dir ||
             { log.wrn "Source of $dotfile not found, skipped." && continue; }
         local -a df_plan=()
-        bdm.__collect_plan "$dotfile" "$df_dir" df_plan || return 1
+        bdm.__collect_plan "$dotfile" "$df_dir" df_plan "${onlys[i]:-}" || return 1
         for def in "${df_plan[@]}"; do
+            local -A rec="$def"
+            [[ ! -v planned["$dotfile/${rec[id]}"] ]] || continue
+            planned["$dotfile/${rec[id]}"]=1
             plan+=("$def") plan_dfs+=("$dotfile") plan_dirs+=("$df_dir")
         done
     done
     [[ ${#plan[@]} -gt 0 ]] || { log.inf "Nothing to collect." && return 0; }
 
-    local i=0 src=''
+    local src=''
     log.inf "Targets to collect (target --> source):"
     for ((i = 0; i < ${#plan[@]}; ++i)); do
         local -A rec="${plan[i]}"

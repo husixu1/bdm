@@ -352,6 +352,7 @@ bdm.__print_help() {
     echo "  ${__BDM_SOURCE} list -f t:all"
     echo "  ${__BDM_SOURCE} new zsh"
     echo "  ${__BDM_SOURCE} collect vim"
+    echo "  ${__BDM_SOURCE} collect ~/.vimrc"
     echo "  ${__BDM_SOURCE} collect -a -n vim ~/.vim/after"
     echo "  ..."
     echo
