@@ -75,7 +75,7 @@ bdm.install() {
     }
 
     # Dotfile installation #####################################################
-    local bootstrap_path='' bs_dir=''
+    local bootstrap_path='' bs_dir='' dotfile=''
     local -a bootstrap_paths=()
     for dotfile in "${dotfiles[@]}"; do
         log.inf "Installing $dotfile ..."
@@ -144,8 +144,8 @@ bdm.install() {
 
     # Post-install-all functions
     for bootstrap_path in "${bootstrap_paths[@]}"; do
-        local bs_dir="${bootstrap_path%/*}"
-        { utils.clean_run "$bs_dir" "${bs_dir##*/}" \
+        bs_dir="${bootstrap_path%/*}" dotfile="${bs_dir##*/}"
+        { utils.clean_run "$bs_dir" "$dotfile" \
             "$dotfile: Failed to run post_install_all" || return; } < <(
                 utils.clean_run_prelude "$dotfile"
                 echo "source ${bootstrap_path@Q} || exit 1"
@@ -164,7 +164,7 @@ bdm.uninstall() {
         return 0
     }
 
-    local bootstrap_path=''
+    local bootstrap_path='' bs_dir='' dotfile=''
     local -a bootstrap_paths=()
     for dotfile in "${dotfiles[@]}"; do
         log.inf "Uninstalling $dotfile ..."
@@ -189,8 +189,8 @@ bdm.uninstall() {
 
     # Post-uninstall-all functions
     for bootstrap_path in "${bootstrap_paths[@]}"; do
-        local bs_dir="${bootstrap_path%/*}"
-        { utils.clean_run "$bs_dir" "${bs_dir##*/}" \
+        bs_dir="${bootstrap_path%/*}" dotfile="${bs_dir##*/}"
+        { utils.clean_run "$bs_dir" "$dotfile" \
             "$dotfile: Failed to run post_uninstall_all" || return; } < <(
                 utils.clean_run_prelude "$dotfile"
                 echo "source ${bootstrap_path@Q} || exit 0"
