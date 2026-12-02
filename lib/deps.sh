@@ -151,7 +151,7 @@ deps.check_depends() {
             ! "$count_virtual" || __m_deps_ref+=("$dep_def") ;;
         'N') # Item is a function, run the function in a clean environment
             local _ret=0
-            { utils.clean_run "$bs_dir" "${bs_dir##*/}" || _ret="$?"; } < <(
+            { utils.clean_run "$dotfile_dir" "${dotfile_dir##*/}" || _ret="$?"; } < <(
                 utils.clean_run_prelude "${dotfile_dir##*/}"
                 echo "source ${bootstrap_path@Q} >/dev/null || exit 1"
                 echo "typeset -fp ${dep[check]@Q} >/dev/null 2>&1 || {"
@@ -172,7 +172,7 @@ deps.check_depends() {
     done
 
     [[ ${#__m_deps_ref[@]} -eq 0 ]] || {
-        log.wrn "$dotfile: Dependency missing:"
+        log.wrn "$1: Dependency missing:"
         for dep_def in "${__m_deps_ref[@]}"; do log.wrn "  $dep_def"; done
     }
 
@@ -181,7 +181,7 @@ deps.check_depends() {
         # Check whether this dependency can be met
         local -A dep="$dep_def"
         [[ ${dep[method]} ]] || {
-            log.err "$dotfile: Dependency '$dep_def': installation method not specified."
+            log.err "$1: Dependency '$dep_def': installation method not specified."
             able_to_meet_dependency=false
         }
     done
