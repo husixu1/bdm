@@ -54,23 +54,24 @@ utils.hash_file() {
 # $1: directory 1
 # $2: directory 2
 # return: 0 if they are the same, 1 otherwise
+# shellcheck disable=SC2064
 utils.compare_directories() {
-    local dir1 dir2 list1 list2
-    dir1="$1"
-    dir2="$2"
-
-    # shellcheck disable=SC2064
-    trap "$(shopt -p globstar); trap - RETURN" RETURN
+    local dir1="${1%/}" dir2="${2%/}" path1='' path2='' rel=''
+    local __shopt='' && utils.shopt_save __shopt globstar
+    trap "$__shopt trap - RETURN" RETURN
     shopt -s globstar
 
-    # Test whether two directories have same files
-    list1="$(cd "$dir1" && printf "%s\n" ** | sort)"
-    list2="$(cd "$dir2" && printf "%s\n" ** | sort)"
-    [[ "$list1" == "$list2" ]] || return 1
+    # Test whether two directories have same files ('dir/**' includes 'dir/')
+    local -a list1=("$dir1"/**) list2=("$dir2"/**)
+    [[ ${#list1[@]} -eq ${#list2[@]} ]] || return 1
+    local -A rels2=()
+    for path2 in "${list2[@]}"; do rels2["_${path2#"$dir2"/}"]=1; done
 
-    for path1 in "$dir1"/**; do
-        path2="$dir2/$(realpath -ms --relative-to="$dir1" "$path1")"
-        # Test existence of path2, and also type(path1) == type(path2)
+    for path1 in "${list1[@]}"; do
+        rel="${path1#"$dir1"/}"
+        [[ -v rels2["_$rel"] ]] || return 1
+        path2="$dir2/$rel"
+        # Test type(path1) == type(path2)
         [[ -f "$path1" && -f "$path2" ]] ||
             [[ -d "$path1" && -d "$path2" ]] || return 1
 

@@ -42,7 +42,7 @@ cache.__prelude_wrapper_fs() {
 
         typeset -p "${__PFX}_f_stat" &>/dev/null || declare -gA "${__PFX}_f_stat=()"
         typeset -p "${__PFX}_f_hash" &>/dev/null || declare -gA "${__PFX}_f_hash=()"
-        declare -g "${__PFX}_fs_ro=false"
+        declare -g "${__PFX}_fs_ro=false" "${__PFX}_fs_dirty=false"
     }
 
     # map file path to their ctime:size
@@ -56,20 +56,24 @@ cache.__remove_file() {
     local file="$1"
     unset "c_f_stat[$file]"
     unset "c_f_hash[$file]"
+    declare -g "${__PFX}_fs_dirty=true"
 }
 
 cache.__prelude_fs.save_files() {
-    : >|"$BDM_CACHE_DIR/hashes.cache"
     # Remove non-existing files
+    local file=''
     for file in "${!c_f_stat[@]}"; do
         [[ -L "$file" || -e "$file" ]] || cache.__remove_file "$file"
     done
-    # Save the cache
-    local cmd=''
+    # Save the cache only if changed, atomically
+    local -n __fs_dirty="${__PFX}_fs_dirty"
+    $__fs_dirty || return 0
+    local cmd='' name='' tmp="$BDM_CACHE_DIR/hashes.cache.$$"
     for name in "${__PFX}_f_stat" "${__PFX}_f_hash"; do
         cmd="$(typeset -p "$name")"
-        echo "declare -gA $name=${cmd#*"$name"=}" >>"$BDM_CACHE_DIR/hashes.cache"
-    done
+        echo "declare -gA $name=${cmd#*"$name"=}"
+    done >|"$tmp" && mv -f -- "$tmp" "$BDM_CACHE_DIR/hashes.cache" &&
+        __fs_dirty=false
 }
 
 # $1: File path
@@ -91,6 +95,7 @@ cache.__prelude_fs.hash_file() {
     [[ -v c_f_stat["$__path"] && "${c_f_stat["$__path"]}" == "$__stat" ]] || {
         c_f_stat["$__path"]="$__stat"
         c_f_hash["$__path"]="$(${3:-command} cat "$__path" | utils.hash_file -)"
+        declare -g "${__PFX}_fs_dirty=true"
     }
     local -n __res_ref="$2"
     __res_ref="${c_f_hash["$__path"]}"
@@ -109,21 +114,26 @@ cache.__empty_hash() {
 
 # Hash multiple files at once, with minimal process creation.
 # $1: Result dict name, maps file path to its hash. Non-existing files are omitted.
-# ${@:2}: File paths (absolute)
+# ${@:2}: File paths. Relative paths are resolved against $PWD, and the result
+#        is keyed by absolute paths. Unreadable files and non-files are omitted.
 cache.__prelude_fs.hash_files() {
     local -n __res_ref="$1" && shift
-    local -a paths=() stats=() miss=() md5s=()
+    local -a paths=() stats=() miss=() miss_stats=() md5s=()
     local path='' fstat='' hash='' i=0
-    for path in "$@"; do [[ ! -e "$path" ]] || paths+=("$path"); done
+    local -n __assume_ro="${__PFX}_fs_ro"
+    # Only readable regular files can be batch hashed; keys are absolute
+    # paths, same as cache.__prelude_fs.hash_file
+    for path in "$@"; do
+        [[ -f "$path" && -r "$path" ]] || continue
+        [[ "${path:0:1}" == / ]] || path="$PWD/$path"
+        # Assumed read-only: cached hashes are up to date
+        { $__assume_ro && [[ "${c_f_stat["$path"]}" && "${c_f_hash["$path"]}" ]]; } ||
+            { paths+=("$path") && continue; }
+        __res_ref["$path"]="${c_f_hash["$path"]}"
+    done
     [[ ${#paths[@]} -gt 0 ]] || return 0
 
-    local -n __assume_ro="${__PFX}_fs_ro"
-    ! $__assume_ro || for path in "${paths[@]}"; do
-        [[ -n "${c_f_stat["$path"]}" ]] || { stats=() && break; }
-        stats+=("${c_f_stat["$path"]}")
-    done
-    [[ ${#stats[@]} -gt 0 ]] ||
-        mapfile -t stats < <(stat -Lc '%.9Z:%s' -- "${paths[@]}" 2>/dev/null)
+    mapfile -t stats < <(stat -Lc '%.9Z:%s' -- "${paths[@]}" 2>/dev/null)
     # Fallback to one-by-one hashing if anything went wrong
     [[ ${#stats[@]} -eq ${#paths[@]} ]] || {
         for path in "${paths[@]}"; do
@@ -141,20 +151,21 @@ cache.__prelude_fs.hash_files() {
             continue
         }
         # Cache miss
-        c_f_stat["$path"]="$fstat"
-        miss+=("$path")
+        miss+=("$path") miss_stats+=("$fstat")
     done
     [[ ${#miss[@]} -gt 0 ]] || return 0
 
     # md5sum prints one line per file in order. Lines are prefixed with '\'
     # if the file name contains special characters.
-    mapfile -t md5s < <(md5sum -- "${miss[@]}")
+    mapfile -t md5s < <(md5sum -- "${miss[@]}" 2>/dev/null)
     [[ ${#md5s[@]} -eq ${#miss[@]} ]] || return 1
     for ((i = 0; i < ${#miss[@]}; ++i)); do
         hash="${md5s[i]#\\}" && hash="${hash:0:32}"
+        c_f_stat["${miss[i]}"]="${miss_stats[i]}"
         c_f_hash["${miss[i]}"]="$hash"
         __res_ref["${miss[i]}"]="$hash"
     done
+    declare -g "${__PFX}_fs_dirty=true"
 }
 
 # Refresh all file's hash that is already in fs cache.
@@ -166,25 +177,32 @@ cache.__prelude_fs.refresh_all_files_hash() {
     }
 
     # Filter out existing files
-    local -a __paths=() __path=''
-    for __path in "${!c_f_stat[@]}"; do
-        [[ -e "$__path" ]] || continue
-        __paths+=("$__path")
+    local -a paths=() stats=() changed=() md5s=()
+    local path='' hash='' i=0
+    for path in "${!c_f_stat[@]}"; do [[ ! -e "$path" ]] || paths+=("$path"); done
+    [[ ${#paths[@]} -gt 0 ]] || return 0
+
+    # Batch stat existing files, then batch hash changed ones
+    mapfile -t stats < <($1 stat -Lc '%.9Z:%s' -- "${paths[@]}")
+    [[ ${#stats[@]} -eq ${#paths[@]} ]] || return 1
+    for ((i = 0; i < ${#paths[@]}; ++i)); do
+        [[ "${c_f_stat["${paths[i]}"]}" != "${stats[i]}" ]] || continue
+        c_f_stat["${paths[i]}"]="${stats[i]}"
+        changed+=("${paths[i]}")
     done
-    [[ ${#__paths[@]} -gt 0 ]] || return 0
+    [[ ${#changed[@]} -gt 0 ]] || return 0
+    declare -g "${__PFX}_fs_dirty=true"
 
-    # Batch stat existing files
-    local -a __stats=()
-    mapfile -t __stats < <(${1:-command} stat -Lc '%.9Z:%s' "${__paths[@]}")
-
-    # Update cache
-    for i in $(seq ${#__paths[@]}); do
-        local __stat="${__stats[$((i - 1))]}"
-        local __path="${__paths[$((i - 1))]}"
-        [[ "${c_f_stat["$__path"]}" == "$__stat" ]] || {
-            c_f_stat["$__path"]="$__stat"
-            c_f_hash["$__path"]="$(${1:-command} cat "$__path" | utils.hash_file -)"
-        }
+    mapfile -t md5s < <($1 md5sum -- "${changed[@]}" 2>/dev/null)
+    [[ ${#md5s[@]} -eq ${#changed[@]} ]] || {
+        # Fallback to one-by-one hashing (e.g. some are directories)
+        for path in "${changed[@]}"; do
+            c_f_hash["$path"]="$($1 cat "$path" | utils.hash_file -)"
+        done
+        return 0
+    }
+    for ((i = 0; i < ${#changed[@]}; ++i)); do
+        hash="${md5s[i]#\\}" && c_f_hash["${changed[i]}"]="${hash:0:32}"
     done
 }
 

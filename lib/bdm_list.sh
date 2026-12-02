@@ -297,41 +297,64 @@ bdm.__list_deps() {
 bdm.__check_new_files() {
     local df_dir="$1" db="$2"
     local -n __res_ref="$3" __similar_recs_ref="$4" __similar_cmds_ref="$5"
-    local -r G=$'\033[92m' Y=$'\033[93m' N=$'\033[0m'
+    local -r G=$'\033[92m' Y=$'\033[93m' N=$'\033[0m' RS=$'\x1e'
     __res_ref=()
 
-    # Show newly added files
-    local entry=''
-    local -a install_cmds=()
+    local -a install_cmds=() srcs=() tgts=() rel_srcs=() abs_tgts=()
+    local entry='' i=0
     cache.dotfile_install_cmds "$df_dir" install_cmds
+    [[ ${#install_cmds[@]} -gt 0 ]] || return 0
     for entry in "${install_cmds[@]}"; do
         local -A cmd="$entry"
+        srcs+=("${cmd[src]}") tgts+=("${cmd[tgt]}")
+    done
 
-        # shellcheck disable=SC2317 disable=SC2329
-        bdm.__list_filter_similar() {
-            local -n rec="$1"
-            local type_match=true rel_src=''
-            case "${rec[type]}" in
+    # Resolve paths in batch, the same way as transaction.install_*
+    mapfile -t rel_srcs < <(realpath -ms --relative-base=. -- "${srcs[@]}")
+    mapfile -t abs_tgts < <(realpath -ms -- "${tgts[@]}")
+    # Fallback to one-by-one resolving (e.g. paths containing newlines)
+    [[ ${#rel_srcs[@]} -eq ${#srcs[@]} && ${#abs_tgts[@]} -eq ${#tgts[@]} ]] || {
+        rel_srcs=() abs_tgts=()
+        for ((i = 0; i < ${#srcs[@]}; ++i)); do
+            rel_srcs+=("$(realpath -ms --relative-base=. -- "${srcs[i]}")")
+            abs_tgts+=("$(realpath -ms -- "${tgts[i]}")")
+        done
+    }
+
+    # Index installed records by '<source>\x1e<target>' (in record id order)
+    local -a rec_defs=()
+    local -A rec_index=()
+    local j=0
+    transaction.db_non_meta_records "$db" rec_defs
+    for ((j = 0; j < ${#rec_defs[@]}; ++j)); do
+        local -A record="${rec_defs[j]}"
+        rec_index["${record[source]}$RS${record[target]}"]+="$j "
+    done
+
+    local key='' remaining='' found=false
+    for ((i = 0; i < ${#install_cmds[@]}; ++i)); do
+        entry="${install_cmds[i]}"
+        local -A cmd="$entry"
+        key="${rel_srcs[i]}$RS${abs_tgts[i]}"
+        remaining='' found=false
+
+        # Move similar records from db to similar_recs
+        for j in ${rec_index["$key"]}; do
+            local -A record="${rec_defs[j]}"
+            case "${record[type]}" in
             template) [[ ${cmd[cmd]} == T ]] ;;
             link) [[ ${cmd[cmd]} == L ]] ;;
             file) [[ ${cmd[cmd]} == C && -f "${cmd[src]}" ]] ;;
             dir) [[ ${cmd[cmd]} == C && -d "${cmd[src]}" ]] ;;
-            esac || type_match=false
-            rel_src="$(realpath -ms --relative-base=. "${cmd[src]}")"
-            $type_match && [[ "${rec[source]}" == "$rel_src" &&
-                "${rec[target]}" == "$(realpath -ms "${cmd[tgt]}")" ]]
-        }
-        local -a defs=()
-        transaction.db_filter_records "$db" bdm.__list_filter_similar defs
-        # Move recs from db to similar_recs
-        local def=''
-        for def in "${defs[@]}"; do
-            __similar_recs_ref+=("$def")
+            *) ;; # Unknown types are not filtered (same as before)
+            esac || { remaining+="$j " && continue; }
+            found=true
+            __similar_recs_ref+=("${rec_defs[j]}")
             __similar_cmds_ref+=("$entry")
-            local -A record="$def"
             db.remove_record "$db" "${record[id]}"
         done
-        [[ "${#defs[@]}" -eq 0 ]] || continue
+        rec_index["$key"]="$remaining"
+        "$found" && continue
 
         __res_ref+=("  ${G}[!?]${N} ${cmd[cmd]}: ${cmd[src]}${cmd[src]:+ --> }${cmd[tgt]}")
     done
@@ -478,6 +501,33 @@ bdm.__list_common_files() {
     done
 }
 
+# Hash all files that listing a dotfile may compare in one batch, so the later
+# per-file checks hit the fs cache instead of forking stat/md5sum per file.
+# $1: Dotfile name
+# $2: Dotfile dir (may be empty)
+# $3: Name of the loaded db dict
+# shellcheck disable=SC2034 disable=SC2064
+bdm.__list_prehash() {
+    local df_name="$1" df_dir="$2" def=''
+    local -n __prehash_db="$3"
+    local -a paths=()
+    local -A hashes=()
+    local __shopt='' && utils.shopt_save __shopt globstar nullglob dotglob
+    trap "$__shopt trap - RETURN" RETURN
+    shopt -s globstar nullglob dotglob
+
+    paths=("$BDM_DB_DIR/$df_name.db" "$BDM_PERSIST_DIR/$df_name"/**)
+    [[ -z "$df_dir" ]] || paths+=("$df_dir"/**)
+    # Order does not matter here, so skip sorting (forks) the records
+    for def in "${__prehash_db[@]}"; do
+        local -A record="$def"
+        [[ "${record[id]}" != meta ]] || continue
+        paths+=("${record[target]}")
+        [[ ! -d "${record[target]}" ]] || paths+=("${record[target]}"/**)
+    done
+    cache.hash_files hashes "${paths[@]}"
+}
+
 # For package, status shows [bootstrap_status package_status]
 # For files, status shows [src_status tgt_status]
 # Status icons: ! - new, * - updated, ? - missing, ✔ - good, ✗ - (to be) removed
@@ -530,7 +580,9 @@ bdm.list() {
         local record_def='' bootstrap_file='' bootstrap_sh_status='?' df_dir=''
         transaction.db_get_meta_record tmp_db record_def
         local -A record="$record_def"
-        ! utils.find_bootstrap_sh "$df_name" bootstrap_file || {
+        utils.find_bootstrap_sh "$df_name" bootstrap_file || bootstrap_file=''
+        bdm.__list_prehash "$df_name" "${bootstrap_file%/*}" tmp_db
+        [[ -z "$bootstrap_file" ]] || {
             local bootstrap_sh_status="✔" bootstrap_hash=''
             cache.hash_file "$bootstrap_file" bootstrap_hash
             [[ "${record[hash]}" == "$bootstrap_hash" ]] || bootstrap_sh_status="*"
