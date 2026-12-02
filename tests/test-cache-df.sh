@@ -127,6 +127,26 @@ EOF
     assert_equals 'test1' "$(printf '%s\n' "${res[@]}" | sort)"
 } 1>&"$_OUT"
 
+# Dotfile names that are suffixes of each other must not interfere
+test_find_df_by_tags_name_suffix() {
+    mkdir -p "$BDM_DOTFILE_ROOT/test/vim" "$BDM_DOTFILE_ROOT/test/nvim"
+    printf 'dotfile.tags(){\n    T editor\n}\n' \
+        >|"$BDM_DOTFILE_ROOT/test/nvim/bootstrap.sh"
+    printf 'dotfile.tags(){\n    T editor\n}\n' \
+        >|"$BDM_DOTFILE_ROOT/test/vim/bootstrap.sh"
+
+    local -a res=()
+    cache.find_dotfiles_by_tags res 'editor'
+    assert_equals $'nvim\nvim' "$(printf '%s\n' "${res[@]}" | sort)"
+
+    # Removing 'vim' from the tag must not affect 'nvim'
+    printf 'dotfile.tags(){\n    T other\n}\n' \
+        >|"$BDM_DOTFILE_ROOT/test/vim/bootstrap.sh"
+    local -a res=()
+    cache.find_dotfiles_by_tags res 'editor'
+    assert_equals 'nvim' "$(printf '%s\n' "${res[@]}" | sort)"
+} 1>&"$_OUT"
+
 test_get_all_dotfiles() {
     # Test get all dotfiles
     local -a res=()

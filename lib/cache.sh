@@ -468,8 +468,12 @@ cache.__remove_df() {
     # Update tags and deps
     local tags=()
     mapfile -t tags < <(printf %s "${c_df_tags["$df_name"]}")
+    local tag='' list=''
     for tag in "${tags[@]}"; do
-        c_tags_df["$tag"]="${c_tags_df["$tag"]/"$df_name"$'\n'/}"
+        list=$'\n'"${c_tags_df["$tag"]}"
+        list="${list/$'\n'"$df_name"$'\n'/$'\n'}"
+        c_tags_df["$tag"]="${list#$'\n'}"
+        [[ -n "${c_tags_df["$tag"]}" ]] || unset "c_tags_df[$tag]"
     done
     unset "c_df_tags[$df_name]"
     unset "c_df_deps[$df_name]"
@@ -618,7 +622,7 @@ cache.__load_df() {
 
     # Add tags -> df map
     for tag in "${tags[@]}"; do
-        [[ ${c_tags_df["$tag"]} == *${df_name}$'\n'* ]] ||
+        [[ $'\n'${c_tags_df["$tag"]} == *$'\n'${df_name}$'\n'* ]] ||
             c_tags_df["$tag"]+="$df_name"$'\n'
     done
 
