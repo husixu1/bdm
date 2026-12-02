@@ -433,7 +433,6 @@ utils.clean_run() {
 # Util functions exposed to post_(un)install(_all) and deps with method=func
 # Print: code to be sourced in the clean_run environment
 # $1: Package name. If provided, will import package-specific variables
-# shellcheck disable=SC2064
 utils.clean_run_prelude() {
     local pkg_name="$1" c_name=''
     utils.canonical_pkg_name "$pkg_name" c_name
@@ -457,10 +456,10 @@ utils.clean_run_prelude() {
     # Import the log functions
     typeset -fp log.__print log.err log.wrn log.inf
     # Import user-custom preludes
-    trap "$(shopt -p nullglob dotglob failglob); trap - RETURN" RETURN
-    shopt -s nullglob dotglob
-    shopt -u failglob
+    local __shopt='' && utils.shopt_save __shopt nullglob dotglob failglob
+    shopt -s nullglob dotglob && shopt -u failglob
     local -a preludes=("$BDM_DOTFILE_ROOT/.prelude/"*.sh)
+    eval "$__shopt"
     local prelude=''
     for prelude in "${preludes[@]}"; do
         [[ -f "$prelude" ]] || continue

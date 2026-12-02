@@ -233,7 +233,7 @@ bdm.__prune_parse_options() {
     done
 }
 
-# shellcheck disable=SC2064 disable=SC2034
+# shellcheck disable=SC2034
 bdm.prune() {
     local -A prune_options=(
         [yes]=false
@@ -241,10 +241,10 @@ bdm.prune() {
     bdm.__prune_parse_options prune_options "$@" || return
 
     # Iterate all cache, find all deleted and not installed dotfiles
-    trap "$(shopt -p nullglob dotglob failglob); trap - RETURN" RETURN
-    shopt -s nullglob dotglob
-    shopt -u failglob
+    local __shopt='' && utils.shopt_save __shopt nullglob dotglob failglob
+    shopt -s nullglob dotglob && shopt -u failglob
     local -a dbs=("$BDM_DB_DIR"/*)
+    eval "$__shopt"
 
     local db=''
     for db in "${dbs[@]}"; do

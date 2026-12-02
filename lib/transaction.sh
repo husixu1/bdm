@@ -125,11 +125,10 @@ transaction.__prelude.commit() {
     }
 
     # Commit persist files
-    # shellcheck disable=SC2064
-    trap "$(shopt -p nullglob dotglob failglob); trap - RETURN" RETURN
-    shopt -s nullglob dotglob
-    shopt -u failglob
+    local __shopt='' && utils.shopt_save __shopt nullglob dotglob failglob
+    shopt -s nullglob dotglob && shopt -u failglob
     local -a files=("$BDM_RUNTIME_DIR/persist/$txn_name/"*)
+    eval "$__shopt"
     [[ "${#files[@]}" -eq 0 ]] ||
         mv -t "$BDM_PERSIST_DIR/$txn_name" -- "${files[@]}" ||
         transaction.__error_cache_failed "${files[*]}"
@@ -645,13 +644,11 @@ transaction.backup_tgt_file() {
         return 1
     }
 
-    # shellcheck disable=SC2064
-    trap "$(shopt -p nullglob dotglob failglob); trap - RETURN" RETURN
-    shopt -s nullglob dotglob
-    shopt -u failglob
-
     # Find backup slot, cleanup old backups if necessary
-    local old_bks=("$tgt.bdm_bak."*)
+    local __shopt='' && utils.shopt_save __shopt nullglob dotglob failglob
+    shopt -s nullglob dotglob && shopt -u failglob
+    local -a old_bks=("$tgt.bdm_bak."*)
+    eval "$__shopt"
     [[ "${#old_bks[@]}" -eq 0 ]] ||
         mapfile -t old_bks < <(printf '%s\n' "${old_bks[@]}" | sort -V)
     local slot="$((${#old_bks[@]} + 1))" i=''
