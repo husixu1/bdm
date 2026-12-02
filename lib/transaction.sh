@@ -550,11 +550,25 @@ transaction.__check_management_status() {
     }
 }
 
+# Decide whether creating/moving/removing a directory entry needs root: it
+# does when the entry is not owned by us (to preserve its ownership) or its
+# parent directory is not writable (e.g. a user-owned file in /etc).
+# $1: result var, set to 'sudo' or ''
+# $2: path (absolute)
+transaction.__sudo_for_entry() {
+    local -n __sudo_ref="$1"
+    local __parent="${2%/*}"
+    __sudo_ref=''
+    [[ -w "${__parent:-/}" && "$(stat -c %u -- "$2")" == "$EUID" ]] ||
+        __sudo_ref='sudo'
+}
+
 # $1: tgt (to remove)
 transaction.remove_tgt_file() {
-    local tgt="$1" ret=0
+    local tgt="$1" ret=0 sudo=''
     # Remove old target (still managed by bdm)
-    if [[ "$(stat -c %u "$tgt")" == "$EUID" ]]; then
+    transaction.__sudo_for_entry sudo "$tgt"
+    if [[ -z "$sudo" ]]; then
         rm -rf "${tgt:?}" &>/dev/null || ret=$?
         [[ $ret -eq 0 || ! -d "$tgt" ]] ||
             { ret=0 && sudo rm -rf "${tgt:?}"; } || ret=$?
@@ -576,7 +590,8 @@ transaction.trash_tgt_file() {
         transaction.__error_create_dir "$trash_dir"
         return 1
     }
-    if [[ "$(stat -c %u "$tgt")" == "$EUID" ]]; then
+    local sudo='' && transaction.__sudo_for_entry sudo "$tgt"
+    if [[ -z "$sudo" ]]; then
         mv -t "$trash_dir/" -- "$tgt" &>/dev/null || ret=$?
         [[ $ret -eq 0 || ! -d "$tgt" ]] ||
             { ret=0 && sudo mv -t "$trash_dir/" -- "$tgt"; } || ret=$?
@@ -653,28 +668,24 @@ transaction.backup_tgt_file() {
         mapfile -t old_bks < <(printf '%s\n' "${old_bks[@]}" | sort -V)
     local slot="$((${#old_bks[@]} + 1))" i=''
     [[ "${#old_bks[@]}" -lt "$count" ]] || {
-        local i=1
-        local file=''
+        local i=1 file='' sudo=''
         for file in "${old_bks[@]}"; do
+            transaction.__sudo_for_entry sudo "$file"
             if [[ $i -le "$((${#old_bks[@]} - count + 1))" ]]; then
-                local cmd='rm'
-                [[ "$(stat -c %u "$file")" == "$EUID" ]] || cmd='sudo rm'
-                $cmd -rf -- "${file:?}"
+                $sudo rm -rf -- "${file:?}"
             else
-                local cmd='mv'
-                [[ "$(stat -c %u "$file")" == "$EUID" ]] || cmd='sudo mv'
-                $cmd -- "$file" "$tgt.bdm_bak.$((count - ${#old_bks[@]} + i - 1))"
+                $sudo mv -- "$file" "$tgt.bdm_bak.$((count - ${#old_bks[@]} + i - 1))"
             fi
             ((++i))
         done
         slot="$count"
     }
 
-    # Backup target
-    log.inf "Backup $tgt --> .../$(basename "$tgt").bdm_bak.$slot ..."
-    local cmd='cp -a'
-    [[ "$(stat -c %u "$tgt")" == "$EUID" ]] || cmd='sudo cp -a'
-    $cmd -- "$tgt" "$tgt.bdm_bak.$slot" || return
+    # Backup target (the backup is created next to the target, so the parent
+    # directory must be writable too)
+    log.inf "Backup $tgt --> .../${tgt##*/}.bdm_bak.$slot ..."
+    local sudo='' && transaction.__sudo_for_entry sudo "$tgt"
+    $sudo cp -a -- "$tgt" "$tgt.bdm_bak.$slot" || return
     transaction.trash_tgt_file "$txn_name" "$tgt"
 }
 

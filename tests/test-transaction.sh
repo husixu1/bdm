@@ -40,6 +40,7 @@ ABC
 }
 
 teardown() {
+    unset -f sudo # some tests stub it
     sudo rm -rf "$tgt_dir"
     sudo rm -rf "${root_dir:?}"
     __test.clear_bdm_storage
@@ -1585,6 +1586,41 @@ test_backup_changed_file() {
     assert_no_diff <(echo "some paprika") "$tgt_dir/tgt1.bdm_bak.2"
 } 1>&"$_OUT" 2>&1
 
+test_backup_user_file_in_root_dir() {
+    # A user-owned file inside a root-owned directory (e.g. /etc/pacman.conf
+    # owned by the user): the backup and removal need root even though the
+    # file itself is ours
+    local ro_dir="$tgt_dir/ro_dir"
+    sudo mkdir -p "$ro_dir" && sudo chown 0:0 "$ro_dir" && sudo chmod 755 "$ro_dir"
+    echo "user text" | sudo tee "$ro_dir/tgt1" >/dev/null
+    sudo chown "$(id -u):$(id -g)" "$ro_dir/tgt1"
+
+    transaction.start pkg
+    transaction.install_copy pkg file1 "$ro_dir/tgt1" 0 0 644 2
+    assert_equals 0 $?
+    transaction.commit pkg
+    assert_equals 0 $?
+    assert_no_diff file1 "$ro_dir/tgt1"
+    assert "[[ -f '$ro_dir/tgt1.bdm_bak.1' ]]"
+    assert_no_diff <(echo "user text") "$ro_dir/tgt1.bdm_bak.1"
+
+    # Rotating backups also works there
+    sudo chown "$(id -u):$(id -g)" "$ro_dir/tgt1.bdm_bak.1"
+    local text=""
+    for text in "text 2" "text 3"; do
+        echo "$text" | sudo tee "$ro_dir/tgt1" >/dev/null
+        transaction.start pkg
+        transaction.install_copy pkg file1 "$ro_dir/tgt1" 0 0 644 2
+        assert_equals 0 $?
+        transaction.commit pkg
+    done
+    assert_fail "[[ -e '$ro_dir/tgt1.bdm_bak.3' ]]"
+    assert_no_diff <(echo "text 2") "$ro_dir/tgt1.bdm_bak.1"
+    assert_no_diff <(echo "text 3") "$ro_dir/tgt1.bdm_bak.2"
+
+    sudo rm -rf "${ro_dir:?}"
+} 1>&"$_OUT" 2>&1
+
 test_backup_rollback() {
     echo "some cat" >>"$tgt_dir/tgt1"
     echo "some dog" >>"$tgt_dir/tgt2"
@@ -2052,6 +2088,9 @@ test_remove_old_tgt_error() {
 
     echo "some spice" >>"$tgt_dir/tgt1"
     chmod 500 "$tgt_dir"
+    # A non-writable parent dir is handled with sudo, so make sudo fail too
+    # shellcheck disable=SC2317
+    sudo() { echo "sudo: a password is required" >&2 && return 1; }
 
     local stderr=''
     exec 3<> <(:)
@@ -2059,7 +2098,9 @@ test_remove_old_tgt_error() {
     transaction.install_copy pkg file1 "$tgt_dir/tgt1" "$(id -u)" "$(id -g)" 755 -1 2>&3
     assert_not_equals 0 $?
 
-    read -r -t1 -u3 stderr # Second line raise the expected error
+    read -r -t1 -u3 stderr # First lines report sudo failures
+    assert_matches '.*sudo:.*' "$stderr"
+    while [[ "$stderr" == *sudo:* ]]; do read -r -t1 -u3 stderr; done
     assert_matches '.*Cannot remove old target.*tgt1.*' "$stderr"
     exec 3>&-
 } 1>&"$_OUT"
@@ -2073,6 +2114,9 @@ test_backup_old_tgt_error() {
 
     echo "some spice" >>"$tgt_dir/tgt1"
     chmod 500 "$tgt_dir"
+    # A non-writable parent dir is handled with sudo, so make sudo fail too
+    # shellcheck disable=SC2317
+    sudo() { echo "sudo: a password is required" >&2 && return 1; }
 
     local stderr=''
     exec 3<> <(:)
@@ -2080,8 +2124,8 @@ test_backup_old_tgt_error() {
     transaction.install_copy pkg file1 "$tgt_dir/tgt1" "$(id -u)" "$(id -g)" 755 2 2>&3
     assert_not_equals 0 $?
 
-    read -r -t1 -u3 stderr # First line reports cp failure
-    assert_matches '.*cp:.*Permission denied' "$stderr"
+    read -r -t1 -u3 stderr # First line reports sudo failure
+    assert_matches '.*sudo:.*' "$stderr"
     read -r -t1 -u3 stderr
     assert_matches '.*Cannot backup old target.*tgt1.*' "$stderr"
     exec 3>&-
