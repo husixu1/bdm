@@ -146,7 +146,8 @@ bdm.__find_changed_vars() {
 # $2: Result dict name, the same as __find_changed_vars
 # shellcheck disable=SC2178
 bdm.__find_new_vars() {
-    local df_dir="$1" c_name=''
+    local df_dir="${1%/}" c_name=''
+    local df_name="${df_dir##*/}"
     local -n __res_ref="$2"
     __res_ref=(['/count']=0)
     utils.canonical_pkg_name "$df_name" c_name
@@ -353,8 +354,6 @@ bdm.__check_common_files() {
     local -r G=$'\033[92m' Y=$'\033[93m' N=$'\033[0m' D=$'\033[90m'
     __res_ref=()
 
-    local -a install_cmds=()
-    cache.dotfile_install_cmds "$df_dir" install_cmds
     local i=0
     for ((i = 0; i < "${#__similar_recs_ref[@]}"; ++i)); do
         local rec_def="${__similar_recs_ref[$i]}" entry="${__similar_cmds_ref[$i]}"
@@ -432,7 +431,7 @@ bdm.__list_common_files() {
     # Test whether diff exists
     local has_diff=false
     ! command -v diff >/dev/null 2>&1 || has_diff=true
-    $has_diff || "'diff' not found, not showing file diffs"
+    $has_diff || log.wrn "'diff' not found, not showing file diffs"
 
     bdm.__show_diff() {
         local diff_cmd="$1" left="$BDM_PERSIST_DIR/$df_name/$2" right="$3"
@@ -440,7 +439,7 @@ bdm.__list_common_files() {
         [[ ! -f "$left" || ! -f "$right" ]] || {
             [[ -r "$right" ]] || loader="sudo cat"
             $diff_cmd <(eval "$filter" <"$left") \
-                <(eval "${state[filter]}" < <($loader "$right"))
+                <(eval "$filter" < <($loader "$right"))
         }
         [[ -f "$left" && -f "$right" ]] || {
             [[ $diff_cmd != diff ]] || diff_cmd="diff -qr"
@@ -496,7 +495,7 @@ bdm.list() {
     # preload caches
     cache.refresh_all_files_hash sudo
     cache.assume_ro
-    trap 'cache.assume_rw; trap - RETURN' RETURN
+    trap "cache.assume_rw; $(shopt -p nullglob dotglob failglob); trap - RETURN" RETURN
 
     # dotfiles to list
     [[ "${#dotfiles[@]}" -gt 0 ]] || dotfiles=(all)
@@ -510,7 +509,6 @@ bdm.list() {
     for dotfile in "${dbs[@]}"; do dotfiles_set["$dotfile"]=1; done
 
     # list all entries of installed dotfiles
-    trap "$(shopt -p nullglob dotglob failglob); trap - RETURN" RETURN
     shopt -s nullglob dotglob
     shopt -u failglob
     local df_name=''
@@ -558,7 +556,7 @@ bdm.list() {
             local status="?✗" type=${record[type]:0:1}
             # For remaining files, we still need to calculate status for target
             [[ -e "${record[target]}" ]] || status="??"
-            local src="${record[src]}" tgt="${record[target]}"
+            local src="${record[source]}" tgt="${record[target]}"
             del_files+=("  ${R}[$status]${N} ${type^^}: $src${src:+ --> }$tgt")
         done
 
