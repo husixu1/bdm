@@ -343,3 +343,19 @@ test_parse_deps_invalid() {
     exec 3>&-
     assert_matches '.*cannot be empty.*' "$stderr"
 } 1>&"$_OUT"
+
+test_resolve_uid_gid() {
+    local res=''
+    utils.resolve_uid root res
+    assert_equals 0 "$res"
+    utils.resolve_uid 0 res
+    assert_equals 0 "$res"
+    utils.resolve_gid root res
+    assert_equals 0 "$res"
+    utils.resolve_gid 0 res
+    assert_equals 0 "$res"
+    utils.resolve_gid "$(id -gn)" res
+    assert_equals "$(id -g)" "$res"
+    utils.resolve_gid '__no_such_group__' res
+    assert_not_equals 0 $?
+} 1>&"$_OUT"

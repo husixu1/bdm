@@ -780,8 +780,10 @@ transaction.__prelude.install_link() {
     local src tgt uid gid perm uuid conflict
     src="$(realpath --relative-base=. "$2")"
     tgt="$(realpath -ms "$3")"
-    uid="$(id -u "$4")" || { transaction.__error_uid_not_found "$4" && return 1; }
-    gid="$(id -g "$5")" || { transaction.__error_gid_not_found "$5" && return 1; }
+    utils.resolve_uid "$4" uid ||
+        { transaction.__error_uid_not_found "$4" && return 1; }
+    utils.resolve_gid "$5" gid ||
+        { transaction.__error_gid_not_found "$5" && return 1; }
     conflict="$6"
     filter="$7"
 
@@ -904,8 +906,10 @@ transaction.__prelude.install_copy() {
     local src tgt uid gid perm uuid src_type conflict
     src="$(realpath --relative-base=. "$2")"
     tgt="$(realpath -ms "$3")"
-    uid="$(id -u "$4")" || { transaction.__error_uid_not_found "$4" && return 1; }
-    gid="$(id -g "$5")" || { transaction.__error_gid_not_found "$5" && return 1; }
+    utils.resolve_uid "$4" uid ||
+        { transaction.__error_uid_not_found "$4" && return 1; }
+    utils.resolve_gid "$5" gid ||
+        { transaction.__error_gid_not_found "$5" && return 1; }
     perm="$6"
     conflict="$7"
     filter="$8"
@@ -1045,8 +1049,10 @@ transaction.__prelude.install_template() {
     local src tgt uid gid perm conflict
     src="$(realpath --relative-base=. "$2")"
     tgt="$(realpath -ms "$3")"
-    uid="$(id -u "$4")" || { transaction.__error_uid_not_found "$4" && return 1; }
-    gid="$(id -g "$5")" || { transaction.__error_gid_not_found "$5" && return 1; }
+    utils.resolve_uid "$4" uid ||
+        { transaction.__error_uid_not_found "$4" && return 1; }
+    utils.resolve_gid "$5" gid ||
+        { transaction.__error_gid_not_found "$5" && return 1; }
     perm="$6"
     conflict="$7"
     filter="$8"

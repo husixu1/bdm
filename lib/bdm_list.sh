@@ -392,11 +392,15 @@ bdm.__check_common_files() {
         }
 
         # Check metadatas (permission, owner, group, etc)
-        local uid='' gid='' perm='' cperm=''
+        local uid='' gid='' perm='' cperm='' cuid='' cgid=''
+        utils.resolve_uid "${cmd[uid]}" cuid || cuid="${cmd[uid]}"
+        utils.resolve_gid "${cmd[gid]}" cgid || cgid="${cmd[gid]}"
         [[ ! -e "$tgt" ]] || {
-            transaction.check_ownership "$tgt" \
-                "$(id -u "${cmd[uid]}")" "$(id -u "${cmd[gid]}")" ||
-                { uid=$(stat -c %u "$tgt") && gid=$(stat -c %g "$tgt") && C="$Y"; }
+            transaction.check_ownership "$tgt" "$cuid" "$cgid" || {
+                local owner='' &&
+                    owner="$(stat -c %u:%g "$tgt")" &&
+                    uid="${owner%:*}" gid="${owner#*:}" && C="$Y"
+            }
             [[ ! -f "$tgt" ]] || cperm="${cmd[perm]:-${CONF__bdm__file_copy_default_perm:-644}}"
             [[ ! -d "$tgt" ]] || cperm="${cmd[perm]:-${CONF__bdm__dir_copy_default_perm:-755}}"
             transaction.check_permission "$tgt" "$cperm" ||
@@ -411,8 +415,8 @@ bdm.__check_common_files() {
             state[state]+="${gid:+" ${D}gid=${N}$gid"}"
             state[state]+="${perm:+" ${D}perm=${N}$perm"}"
             state[state]+=", should be:"
-            state[state]+="${uid:+" ${D}uid=${N}$(id -u "${cmd[uid]}")"}"
-            state[state]+="${gid:+" ${D}gid=${N}$(id -g "${cmd[gid]}")"}"
+            state[state]+="${uid:+" ${D}uid=${N}$cuid"}"
+            state[state]+="${gid:+" ${D}gid=${N}$cgid"}"
             state[state]+="${perm:+" ${D}perm=${N}$cperm"}"
         }
 

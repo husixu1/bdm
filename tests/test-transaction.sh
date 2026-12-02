@@ -2235,9 +2235,7 @@ test_set_uid_error() {
     transaction.install_copy pkg file1 "$tgt_dir/copy1" spice "$(id -g)" 755 2>&3
     assert_not_equals 0 $?
 
-    read -r -t1 -u3 stderr # First line reports id error
-    assert_matches '.*id.*spice.*no such user.*' "$stderr"
-    read -r -t1 -u3 stderr # Second line raises expected error
+    read -r -t1 -u3 stderr
     assert_matches '.*Cannot get uid of.*spice.*' "$stderr"
     echo "$stderr"
     exec 3>&-
@@ -2250,9 +2248,7 @@ test_set_gid_error() {
     transaction.install_copy pkg file1 "$tgt_dir/copy1" "$(id -u)" wolf 755 2>&3
     assert_not_equals 0 $?
 
-    read -r -t1 -u3 stderr # First line reports id error
-    assert_matches '.*id.*wolf.*no such user.*' "$stderr"
-    read -r -t1 -u3 stderr # Second line raises expected error
+    read -r -t1 -u3 stderr
     assert_matches '.*Cannot get gid of.*wolf.*' "$stderr"
     echo "$stderr"
     exec 3>&-

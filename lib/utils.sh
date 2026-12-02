@@ -104,6 +104,43 @@ utils.gen_uuid() {
     printf '\n'
 }
 
+declare -gA __utils_uids=()
+
+# Resolve user name or uid to a numeric uid, results are memoized.
+# $1: User name or uid
+# $2: Result variable name
+# return: 1 if user not found
+# shellcheck disable=SC2178 disable=SC2179
+utils.resolve_uid() {
+    local -n __res_ref="$2"
+    [[ -v __utils_uids["$1"] ]] || {
+        local __uid=''
+        __uid="$(id -u -- "$1" 2>/dev/null)" || return 1
+        __utils_uids["$1"]="$__uid"
+    }
+    __res_ref="${__utils_uids["$1"]}"
+}
+
+declare -gA __utils_gids=()
+
+# Resolve group name or gid to a numeric gid, results are memoized.
+# $1: Group name or gid
+# $2: Result variable name
+# return: 1 if group not found
+# shellcheck disable=SC2178 disable=SC2179
+utils.resolve_gid() {
+    local -n __res_ref="$2"
+    [[ -v __utils_gids["$1"] ]] || {
+        local __gid='' __entry=''
+        # getent resolves both group names and numeric gids
+        __entry="$(getent group -- "$1" 2>/dev/null)" || return 1
+        __gid="${__entry#*:*:}" && __gid="${__gid%%:*}"
+        [[ "$__gid" =~ ^[0-9]+$ ]] || return 1
+        __utils_gids["$1"]="$__gid"
+    }
+    __res_ref="${__utils_gids["$1"]}"
+}
+
 # shellcheck disable=SC2064 disable=SC2178
 utils.get_repo_names() {
     local -n __res_ref="$1"
