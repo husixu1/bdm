@@ -2,12 +2,9 @@
 if [[ -n $__DEFINED_UTILS_SH ]]; then return; fi
 declare __DEFINED_UTILS_SH=1
 
-# Effective gid of current user (bash only provides $EUID/$UID builtin)
-declare -g __UTILS_GID='' && __UTILS_GID="$(id -g)"
-
 # Encryption password typed by the user, asked once per run. Subshells inherit
 # it only if it is asked before they start. See bootstrap.prefetch_passwd.
-declare -g __UTILS_PASSWD=''
+declare -g __BDM_PASSWD=''
 
 # Dotfiles Related #############################################################
 ################################################################################
@@ -127,7 +124,7 @@ utils.gen_uuid() {
     __uuid_ref="$__uuid"
 }
 
-declare -gA __utils_uids=()
+declare -gA __BDM_UIDS=()
 
 # Resolve user name or uid to a numeric uid, results are memoized.
 # $1: User name or uid
@@ -136,15 +133,15 @@ declare -gA __utils_uids=()
 # shellcheck disable=SC2178 disable=SC2179
 utils.resolve_uid() {
     local -n __res_ref="$2"
-    [[ -v __utils_uids["$1"] ]] || {
+    [[ -v __BDM_UIDS["$1"] ]] || {
         local __uid=''
         __uid="$(id -u -- "$1" 2>/dev/null)" || return 1
-        __utils_uids["$1"]="$__uid"
+        __BDM_UIDS["$1"]="$__uid"
     }
-    __res_ref="${__utils_uids["$1"]}"
+    __res_ref="${__BDM_UIDS["$1"]}"
 }
 
-declare -gA __utils_gids=()
+declare -gA __BDM_GIDS=()
 
 # Resolve group name or gid to a numeric gid, results are memoized.
 # $1: Group name or gid
@@ -153,15 +150,15 @@ declare -gA __utils_gids=()
 # shellcheck disable=SC2178 disable=SC2179
 utils.resolve_gid() {
     local -n __res_ref="$2"
-    [[ -v __utils_gids["$1"] ]] || {
+    [[ -v __BDM_GIDS["$1"] ]] || {
         local __gid='' __entry=''
         # getent resolves both group names and numeric gids
         __entry="$(getent group -- "$1" 2>/dev/null)" || return 1
         __gid="${__entry#*:*:}" && __gid="${__gid%%:*}"
         [[ "$__gid" =~ ^[0-9]+$ ]] || return 1
-        __utils_gids["$1"]="$__gid"
+        __BDM_GIDS["$1"]="$__gid"
     }
-    __res_ref="${__utils_gids["$1"]}"
+    __res_ref="${__BDM_GIDS["$1"]}"
 }
 
 # Get the definition of an array/dict as `([key]="val" ...)`, the same as the
@@ -291,7 +288,7 @@ utils.find_bootstrap_sh() {
 # $1: cmd
 # ${@:2} signals to trap
 utils.trap_add() {
-    trap_add_cmd=$1
+    local trap_add_cmd="$1" trap_add_name=''
     shift || log.err "${FUNCNAME[0]} usage error"
     for trap_add_name in "$@"; do
         trap -- "$( # shellcheck disable=SC2317
@@ -363,9 +360,9 @@ utils.get_encrypt_params() {
     [[ -z "$__passwd_ref" ]] || return 0
 
     # Ask only once per run
-    [[ -z "$__UTILS_PASSWD" ]] || { __passwd_ref="$__UTILS_PASSWD" && return 0; }
+    [[ -z "$__BDM_PASSWD" ]] || { __passwd_ref="$__BDM_PASSWD" && return 0; }
     utils.askpass "Encryption password: " "$1"
-    __UTILS_PASSWD="$__passwd_ref"
+    __BDM_PASSWD="$__passwd_ref"
 }
 
 # $1: Key
@@ -487,6 +484,7 @@ log.__print() {
 
     # Following lines
     indent+="    "
+    local line=''
     for line in "$@"; do echo "${indent}${line}"; done
 }
 

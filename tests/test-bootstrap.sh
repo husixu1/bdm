@@ -59,7 +59,7 @@ test_decrypt_vars_passwd_once() {
     PRIV__aa_bb_cc__var4='aT0xMDAwMDA=:U2FsdGVkX199WvCpkzcNQZYasY4TIjYkqHi++TYUCwU='
     PRIV__dd__var5='aT0xMDAwMDA=:U2FsdGVkX199WvCpkzcNQZYasY4TIjYkqHi++TYUCwU='
 EOF
-    __UTILS_PASSWD=''
+    __BDM_PASSWD=''
     bootstrap.remove_decrypt_vars "aa-bb.cc"
     bootstrap.remove_decrypt_vars "dd"
 
@@ -77,7 +77,7 @@ EOF
     )
     bootstrap.remove_decrypt_vars "aa-bb.cc"
     bootstrap.remove_decrypt_vars "dd"
-    __UTILS_PASSWD=''
+    __BDM_PASSWD=''
 } 1>&"$_OUT"
 
 test_collect_command_vars() {
@@ -385,7 +385,7 @@ test_prerender_cmds() {
     )
     local -A expected=()
     local cmd=''
-    __bootstrap_rendered=()
+    __BDM_RENDERED=()
     for cmd in "${cmds[@]}"; do
         local -a args=()
         bootstrap.__render_cmd test "$cmd" args
@@ -395,19 +395,19 @@ test_prerender_cmds() {
     # Batch rendering must produce the same results as one-by-one rendering
     bootstrap.prerender_cmds test "${cmds[@]}"
     assert_equals 0 $?
-    assert "[[ -v __bootstrap_rendered[\$'test\\x1eL src=a tgt=b'] ]]"
+    assert "[[ -v __BDM_RENDERED[\$'test\\x1eL src=a tgt=b'] ]]"
     for cmd in "${cmds[@]}"; do
         local -a args=()
         bootstrap.__render_cmd test "$cmd" args
         assert_equals "${expected["$cmd"]}" "${args[*]@Q}"
     done
-    __bootstrap_rendered=()
+    __BDM_RENDERED=()
 
     # Invalid commands are not pre-rendered, but rendering does not fail
     bootstrap.prerender_cmds test 'T {{var1}}' 'T {{var1'
     assert_equals 0 $?
-    assert "[[ ! -v __bootstrap_rendered[\$'test\\x1eT {{var1'] ]]"
-    __bootstrap_rendered=()
+    assert "[[ ! -v __BDM_RENDERED[\$'test\\x1eT {{var1'] ]]"
+    __BDM_RENDERED=()
 } 1>&"$_OUT"
 
 test_decrypt_vars_created_flag() {

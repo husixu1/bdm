@@ -82,6 +82,7 @@ bdm.__init_runtime() {
 }
 
 # $1: Directory to extract libraries and templates to
+# Uses the caller's `libs` and `templates` arrays (see bdm.__import_libraries)
 bdm.__extract_libraries() {
     local out_dir="$1" cur_file="${__BDM_SOURCE}" lineno=0
     mkdir -p "$out_dir/templates" || return 1
@@ -101,6 +102,7 @@ bdm.__extract_libraries() {
 
     # Fallback to read line by line if grep is not available
     [[ "${#lmap[@]}" -gt 0 ]] || {
+        local line=''
         while read -r line; do
             ((++lineno))
             [[ ! $line =~ ^'##___ARCHIVE__'([[:alnum:]_]+_[SE])'___##'$ ]] ||
@@ -121,10 +123,10 @@ bdm.__extract_libraries() {
     }
 
     local lib='' tpl='' ret=0
-    for lib in "${__BDM_LIBS[@]}"; do
+    for lib in "${libs[@]}"; do
         bdm.__extract "LIB_$lib" "$out_dir/${lib,,}" || { ret=1 && break; }
     done
-    for tpl in "${__BDM_TEMPLATES[@]}"; do
+    for tpl in "${templates[@]}"; do
         ((ret == 0)) || break
         bdm.__extract "TPL_$tpl" "$out_dir/templates/${tpl,,}" || ret=1
     done
@@ -133,19 +135,19 @@ bdm.__extract_libraries() {
 }
 
 bdm.__import_libraries() {
-    declare -ga __BDM_LIBS=(
+    local -a libs=(
         BPT UTILS DISTRO DB BOOTSTRAP CACHE TRANSACTION DEPS DOTFILE
         BDM_NEW BDM_INSTALL BDM_LIST)
-    declare -ga __BDM_TEMPLATES=(BOOTSTRAP BOOTSTRAP_SHORT)
+    local -a templates=(BOOTSTRAP BOOTSTRAP_SHORT)
 
     # Extract only if libraries of this build are not extracted yet. Extract
     # to a temporary dir first, so that an interrupted extraction is not used.
     local libs_root="${BDM_LIBDIR%/*}" tmp_dir="${BDM_LIBDIR%/*}/.tmp.$$"
     local extracted=true lib='' tpl=''
-    for lib in "${__BDM_LIBS[@]}"; do
+    for lib in "${libs[@]}"; do
         [[ -f "$BDM_LIBDIR/${lib,,}" ]] || extracted=false
     done
-    for tpl in "${__BDM_TEMPLATES[@]}"; do
+    for tpl in "${templates[@]}"; do
         [[ -f "$BDM_LIBDIR/templates/${tpl,,}" ]] || extracted=false
     done
     "$extracted" || {
@@ -161,7 +163,7 @@ bdm.__import_libraries() {
 
     # Import libraries. Don't check the return value: libraries with include
     # guards (e.g. bpt) return non-zero when sourced again.
-    for lib in "${__BDM_LIBS[@]}"; do source "$BDM_LIBDIR/${lib,,}"; done
+    for lib in "${libs[@]}"; do source "$BDM_LIBDIR/${lib,,}"; done
 }
 
 bdm.__add_runtime_cleanup_hook() {
@@ -202,16 +204,13 @@ bdm.__init_directories() {
     # Termux Support ###########################################################
     # Fake a `sudo' command, since termux does not have a sudo command
     # shellcheck disable=SC2317
-    [[ $DISTRO == "termux" ]] && {
+    [[ $DISTRO != "termux" ]] || {
         sudo() {
             while [[ $1 =~ ^- ]]; do shift; done
             "$@"
         }
         export -f sudo
     }
-
-    # FUNCTIONS ################################################################
-    _OPTION_PATTERN='^--?[[:alnum:]][[:alnum:]-]*$'
 }
 
 bdm.__setup() {
@@ -281,6 +280,7 @@ bdm.__read_rc_file() {
     : >|"$result_file"
     [[ "$__BDM_DEBUG" ]] || utils.trap_add "rm -rf -- ${result_file@Q}" EXIT
 
+    local f=''
     for f in "${bdm_rc_paths[@]}"; do
         [[ -f "$f" ]] || continue
         bdm_rc="$f"

@@ -5,7 +5,7 @@
 
 # Pre-rendered commands. Maps '<dotfile-name>\x1e<raw-command>' to its rendered result.
 # Filled by bootstrap.prerender_cmds to batch template rendering.
-declare -gA __bootstrap_rendered=()
+declare -gA __BDM_RENDERED=()
 
 # $1: Dotfile name
 # $2: (optional) Name of a variable, set to 'true' if this call created the
@@ -67,7 +67,7 @@ bootstrap.decrypt_vars_strip_prefix() {
 # $1: Dotfile name
 # $2: (optional) Dotfile directory, to also check for encrypted sources
 bootstrap.prefetch_passwd() {
-    [[ -z "$CONF__bdm__openssl_keyfile" && -z "$__UTILS_PASSWD" ]] || return 0
+    [[ -z "$CONF__bdm__openssl_keyfile" && -z "$__BDM_PASSWD" ]] || return 0
     local c_name='' vars='' passwd='' iters=''
     utils.canonical_pkg_name "$1" c_name
     local vars_file="$BDM_RUNTIME_DIR/vars/$c_name"
@@ -103,7 +103,7 @@ bootstrap.__bpt_infile() {
 }
 
 # Render multiple commands of a dotfile with a single bpt invocation,
-# and cache results in __bootstrap_rendered, for later bootstrap.__render_cmd
+# and cache results in __BDM_RENDERED, for later bootstrap.__render_cmd
 # $1: Dotfile name
 # ${@:2}: Commands
 bootstrap.prerender_cmds() {
@@ -141,7 +141,7 @@ bootstrap.prerender_cmds() {
         # Mimic the newline-stripping behavior of command substitution
         cmd="${results[i]}"
         while [[ "$cmd" == *$'\n' ]]; do cmd="${cmd%$'\n'}"; done
-        __bootstrap_rendered["$df_name$RS${cmds[i]}"]="$cmd"
+        __BDM_RENDERED["$df_name$RS${cmds[i]}"]="$cmd"
     done
 }
 
@@ -154,7 +154,7 @@ bootstrap.__render_cmd() {
 
     # Render with bpt if not pre-rendered
     local key="$df_name"$'\x1e'"$cmd" rendered=''
-    [[ -v __bootstrap_rendered["$key"] ]] || {
+    [[ -v __BDM_RENDERED["$key"] ]] || {
         # Generate required variables and render the command
         utils.canonical_pkg_name "$df_name" c_name
         bootstrap.decrypt_vars_strip_prefix "$df_name" created || return 1
@@ -168,9 +168,9 @@ bootstrap.__render_cmd() {
             log.err "$df_name: Error parsing command '$cmd' in '$df_name/bootstrap.sh'"
             return 1
         }
-        __bootstrap_rendered["$key"]="$rendered"
+        __BDM_RENDERED["$key"]="$rendered"
     }
-    cmd="${__bootstrap_rendered["$key"]}"
+    cmd="${__BDM_RENDERED["$key"]}"
 
     # Remove trailing ';'
     cmd="${cmd%;}"
@@ -219,6 +219,7 @@ bootstrap.parse_install() {
         return 1
     }
 
+    local arg=''
     for arg in "${cmd_args[@]:1}"; do
         case "$arg" in
         'src='*) src="${arg#src=}" ;;
@@ -256,7 +257,7 @@ bootstrap.parse_install() {
     }
 
     uid="${uid:-$EUID}"
-    gid="${gid:-$__UTILS_GID}"
+    gid="${gid:-${GROUPS[0]}}" # Primary gid (bash builtin, no `id -g` fork)
     bak="${bak:-0}"
     cond="${cond:-true}"
 
@@ -303,6 +304,7 @@ bootstrap.parse_dep() {
         return 1
     }
 
+    local arg=''
     for arg in "${cmd_args[@]:1}"; do
         case "$arg" in
         'check='*) check="${arg#check=}" ;;

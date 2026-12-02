@@ -70,6 +70,7 @@ bdm.install() {
 
     echo "dotfiles to install: ${dotfiles[*]}"
     "${install_options[yes]}" || {
+        local ans=''
         read -r -p "Proceed? [Y/n]: " ans
         [[ $ans != n ]] || return 0
     }
@@ -245,6 +246,7 @@ bdm.prune() {
     shopt -u failglob
     local -a dbs=("$BDM_DB_DIR"/*)
 
+    local db=''
     for db in "${dbs[@]}"; do
         local db_name="${db##*/}"
         db_name="${db_name%.db}"
@@ -262,6 +264,7 @@ bdm.prune() {
         log.wrn "Pruning '$db_name' ..."
         # Interactive prune. --yes to skip confirmation
         "${prune_options[yes]}" || {
+            local ans=''
             read -r -p "Proceed? [y/N]: " ans
             [[ $ans == y ]] || continue
         }

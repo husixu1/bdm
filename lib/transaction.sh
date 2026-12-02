@@ -22,8 +22,8 @@ transaction.__prelude_wrapper() {
     utils.canonical_pkg_name "$txn_name" c_name
     local txn_db_file="$BDM_DB_DIR/$txn_name.db"
     # name of in-memory database for handling transaction
-    local old_db="${c_name}_old_db"
-    local new_db="${c_name}_new_db"
+    local old_db="__BDM_TXN_${c_name}_old"
+    local new_db="__BDM_TXN_${c_name}_new"
     unset c_name
     "$@"
 }
@@ -159,6 +159,7 @@ transaction.__prelude.rollback() {
     transaction.db_non_meta_records "$new_db" record_defs
 
     # Remove newly installed targets
+    local record_def=''
     for record_def in "${record_defs[@]}"; do
         local -A record="$record_def"
         local tgt="${record[target]}" res=''
@@ -656,6 +657,7 @@ transaction.backup_tgt_file() {
     local slot="$((${#old_bks[@]} + 1))" i=''
     [[ "${#old_bks[@]}" -lt "$count" ]] || {
         local i=1
+        local file=''
         for file in "${old_bks[@]}"; do
             if [[ $i -le "$((${#old_bks[@]} - count + 1))" ]]; then
                 local cmd='rm'
@@ -1308,9 +1310,10 @@ transaction.db_add_meta_record() {
     local -n __record_ref="$2"
 
     # Sanity check
-    for key in "${__meta_entries[@]}"; do
-        [[ -v __record_ref["$key"] ]] || {
-            log.err "$key must exist in meta record"
+    local __key=''
+    for __key in "${__meta_entries[@]}"; do
+        [[ -v __record_ref["$__key"] ]] || {
+            log.err "$__key must exist in meta record"
             return 1
         }
     done
@@ -1331,11 +1334,12 @@ transaction.db_get_meta_record() {
     local -n __db_ref="$1"
     local -n __res_ref="$2"
     [[ "${#__db_ref[@]}" -ge 0 ]] || return
-    for record_def in "${__db_ref[@]}"; do
-        [[ -n $record_def ]] || continue
-        local -A record="$record_def"
-        [[ "${record[id]}" == meta ]] || continue
-        __res_ref="$record_def"
+    local __rec_def=''
+    for __rec_def in "${__db_ref[@]}"; do
+        [[ -n $__rec_def ]] || continue
+        local -A __rec="$__rec_def"
+        [[ "${__rec[id]}" == meta ]] || continue
+        __res_ref="$__rec_def"
         return 0
     done
     return 1
@@ -1410,14 +1414,16 @@ transaction.db_add_record() {
     local -A "$2_copy=$record_cmd"
 
     local -n __record_ref="$2_copy"
-    for key in "${__install_entries[@]}"; do
-        [[ -v __record_ref["$key"] ]] || {
-            log.err "$key must exist in record"
+    local __key=''
+    for __key in "${__install_entries[@]}"; do
+        [[ -v __record_ref["$__key"] ]] || {
+            log.err "$__key must exist in record"
             return 1
         }
     done
 
     [[ "${__record_ref[id]}" ]] || {
+        local max_id=''
         max_id="$(printf '%s\n' "${!__db_ref[@]}" | sort -n | tail -n 1)"
         max_id="${max_id:-0}"
         __record_ref[id]="$((max_id + 1))"

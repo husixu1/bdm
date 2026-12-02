@@ -4,7 +4,7 @@
 SOURCE=bdm.in
 TARGET=bdm
 declare -A MACROS=(
-    [BDM_VERSION]=0.3
+    [BDM_VERSION]=1.0
 )
 
 # Compiler ####################################################################

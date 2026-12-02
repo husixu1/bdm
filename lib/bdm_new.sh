@@ -85,6 +85,7 @@ bdm.new() {
         # ... if not, report error and exit
         [[ -n "$repo_name" ]] || {
             log.err "'${new_options[repo_name]}' invalid. Please use one of the following:"
+            local dir=''
             for dir in "${repo_names[@]}"; do log.err "  - $dir"; done
             return 1
         }
@@ -99,6 +100,7 @@ bdm.new() {
     # If target dir not specified, ask interactively
     [[ "$repo_name" ]] || {
         log.inf "Select one of the following directories to put the new dotfile package:"
+        local i=''
         for i in $(seq "${#repo_names[@]}"); do
             echo "$i: ${repo_names[$((i - 1))]}"
         done
@@ -172,6 +174,7 @@ bdm.collect() {
 
     # Keep whitespaces and the last line without trailing newline
     local found_install=false
+    local line=''
     while IFS= read -r line || [[ -n "$line" ]]; do
         ((++lineno))
         [[ ! "$line" =~ ^[[:space:]]*dotfile\.install[[:space:]]*\( ]] ||
@@ -182,6 +185,7 @@ bdm.collect() {
     local start_lineno=$lineno
     $found_install || start_lineno=$((lineno + 1))
 
+    local file=''
     for file in "${collect_files[@]}"; do
         [[ -e "$file" ]] || continue
         tgt_name="${file%/}" && tgt_name="${tgt_name##*/}"
@@ -288,6 +292,7 @@ bdm.encrypt() {
         for file in "${existing_files[@]}"; do
             log.wrn "File '$file' already exists."
         done
+        local ans=''
         read -r -p "Overwrite? [y/N] " ans
         [[ $ans == [yY] ]] || return
     }
@@ -328,6 +333,7 @@ bdm.decrypt() {
         for file in "${existing_files[@]}"; do
             log.wrn "File '$file' already exists."
         done
+        local ans=''
         read -r -p "Overwrite? [y/N] " ans
         [[ $ans == [yY] ]] || { log.inf "Not decrypting anything." && return; }
     }

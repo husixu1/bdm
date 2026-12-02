@@ -950,7 +950,7 @@ dotfile.install() { T file1 '$tgt_dir'/rend_$use_keyfile; }
 EOF
 
         # Without keyfile: asked once when parsing (before the confirmation)
-        __UTILS_PASSWD=''
+        __BDM_PASSWD=''
         local stderr=''
         stderr="$(bdm.main install test 2>&1 >/dev/null <<<$'some password\nY\n')"
         assert_equals 0 $? "$stderr"
@@ -966,7 +966,7 @@ EOF
         bdm.main uninstall test >/dev/null 2>&1
         rm -f "$src_dir/file1" "$src_dir/file1.bdmenc" "$src_dir/keyfile"
         unset CONF__bdm__openssl_keyfile CONF__bdm__openssl_iters
-        __UTILS_PASSWD=''
+        __BDM_PASSWD=''
     done
 } 1>&"$_OUT"
 
@@ -1007,7 +1007,7 @@ EOF
 
     # Asked when loading the dotfile cache (before the confirmation), then
     # reused when installing. Only one password on stdin.
-    __UTILS_PASSWD=''
+    __BDM_PASSWD=''
     local stderr=''
     stderr="$(bdm.main install test test2 2>&1 >/dev/null <<<$'some password\nY\n')"
     assert_equals 0 $? "$stderr"
@@ -1017,11 +1017,11 @@ EOF
 
     # Cache already loaded: asked by bdm.install before the first dotfile's
     # subshell, and reused by the second one
-    __UTILS_PASSWD=''
+    __BDM_PASSWD=''
     rm -f "$src_dir/file1" "$src_dir2/file1"
     stderr="$(bdm.main install test test2 2>&1 >/dev/null <<<$'Y\nsome password\n')"
     assert_equals 0 $? "$stderr"
     assert_no_diff <(echo "Plaintext") "$tgt_dir/copy1"
     assert_no_diff <(echo "Plaintext 2") "$tgt_dir/copy2"
-    __UTILS_PASSWD=''
+    __BDM_PASSWD=''
 } 1>&"$_OUT"

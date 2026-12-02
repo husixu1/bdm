@@ -232,6 +232,7 @@ bdm.__list_meta() {
     cache.dotfile_vars "$df_dir" vars
     [[ "${#vars[@]}" -eq 0 ]] || {
         echo "  vars:"
+        local var=''
         for var in "${vars[@]}"; do
             local C='' was=false
             local -A state=()
@@ -591,6 +592,7 @@ bdm.list() {
     local -A dotfiles_set=()
     cache.filter_valid_dotfiles dotfiles "${dotfiles[@]}"
     cache.filter_valid_installed_dbs dbs "${dbs[@]}"
+    local dotfile=''
     for dotfile in "${dotfiles[@]}"; do dotfiles_set["$dotfile"]=1; done
     for dotfile in "${dbs[@]}"; do dotfiles_set["$dotfile"]=1; done
 
@@ -598,6 +600,7 @@ bdm.list() {
     shopt -s nullglob dotglob
     shopt -u failglob
     local df_name=''
+    local db_file=''
     for db_file in "$BDM_DB_DIR"/*.db; do
         [[ -f "$db_file" ]] || continue
         df_name="${db_file%.db}" && df_name="${df_name##*/}"
@@ -639,6 +642,7 @@ bdm.list() {
         # Find leftovers (to be removed)
         local -a remaining_defs=() del_files=()
         transaction.db_non_meta_records tmp_db remaining_defs
+        local def=''
         for def in "${remaining_defs[@]}"; do
             local -A record="$def"
             local status="?✗" type=${record[type]:0:1}
@@ -724,6 +728,7 @@ bdm.info() {
     done
 
     # For each file, find its belonging dotfile
+    local file='' db='' && local -a dbs=() all_dbs=()
     cache.find_installed_dbs_by_tgts dbs "${files[@]}" || {
         for file in "${files[@]}"; do
             log.inf "File '$file' is not owned by any dotfile."
@@ -731,9 +736,8 @@ bdm.info() {
         return 1
     }
 
-    local all_dbs=()
     for file in "${files[@]}"; do
-        local dbs=()
+        dbs=()
         cache.find_installed_dbs_by_tgts dbs "$file" || {
             log.inf "File '$file' is not owned by any dotfile."
             return 1

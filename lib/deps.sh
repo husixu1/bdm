@@ -13,6 +13,7 @@
 deps.dependency_loop_detection() {
     local -a exam_queue
     local -a exam_queue_level
+    local dotfile=''
     for dotfile in "$@"; do
         exam_queue+=("$dotfile")
         exam_queue_level+=("1")
@@ -36,6 +37,7 @@ deps.dependency_loop_detection() {
         # check for dependency loop
         [[ -z ${deps_set[$cur_dotfile]} ]] || {
             local loop=''
+            local depend=''
             for depend in "${deps_stack[@]}"; do
                 [[ "$depend" != "$cur_dotfile" ]] ||
                     loop+="$(printf '%b' "\033[1m\033[31m")"
@@ -62,6 +64,7 @@ deps.dependency_loop_detection() {
 
         [[ ${#depends[@]} -eq 0 ]] || {
             exam_queue=("${depends[@]}" "${exam_queue[@]}")
+            local i=''
             for ((i = 0; i < ${#depends[@]}; ++i)); do
                 exam_queue_level=(
                     "$((cur_dotfile_level + 1))" "${exam_queue_level[@]}")
@@ -82,6 +85,7 @@ deps.list_and_sort_dependencies() {
     # Use BFS to get the topological order.
     # Yeah I know this function can be merged with dependency_loop_detection,
     # but for the sake of simplicity and readability I'll just use BFS here.
+    local i=''
     for ((i = 0; i < ${#exam_queue[@]}; ++i)); do
         local cur_dotfile="${exam_queue[$i]}"
         local -a depends=()

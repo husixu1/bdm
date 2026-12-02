@@ -30,7 +30,7 @@ cache.__wrap_functions() {
 # $1: function name
 # ${@:1} function args
 cache.__prelude_wrapper_fs() {
-    local __PFX='__bdm_cache'
+    local __PFX='__BDM_CACHE'
 
     # Load cache only once (at the first call)
     [[ -v ${__PFX}_fs_loaded ]] || {
@@ -104,14 +104,14 @@ cache.__prelude_fs.hash_file() {
 }
 
 # Hash of empty content, computed once on first use
-declare -g __cache_empty_hash=''
+declare -g __BDM_EMPTY_HASH=''
 
 # $1: Result string name, stores the hash of empty content
 cache.__empty_hash() {
     local -n __res_ref="$1"
-    [[ -n "$__cache_empty_hash" ]] ||
-        __cache_empty_hash="$(utils.hash_file /dev/null)" || return 1
-    __res_ref="$__cache_empty_hash"
+    [[ -n "$__BDM_EMPTY_HASH" ]] ||
+        __BDM_EMPTY_HASH="$(utils.hash_file /dev/null)" || return 1
+    __res_ref="$__BDM_EMPTY_HASH"
 }
 
 # Hash multiple files at once, with minimal process creation.
@@ -230,26 +230,22 @@ cache.__prelude_fs.__refresh_files_hash() {
 # be combined with cache.refresh_all_files_hash to preload hashes into memory.
 # At the end of the routine, we must call cache.assume_rw to unset the assumption.
 cache.assume_ro() {
-    local __PFX='__bdm_cache'
+    local __PFX='__BDM_CACHE'
     declare -g "${__PFX}_fs_ro=true"
-    declare -gA __cache_df_fresh=()
+    declare -gA "${__PFX}_df_fresh=()"
 }
 
 # Unset the assume_ro bit
 cache.assume_rw() {
-    local __PFX='__bdm_cache'
+    local __PFX='__BDM_CACHE'
     declare -g "${__PFX}_fs_ro=false"
-    declare -gA __cache_df_fresh=()
+    declare -gA "${__PFX}_df_fresh=()"
 }
-
-# Dotfiles checked up-to-date while files are assumed read-only (see
-# cache.__load_df). Cleared by cache.assume_ro / cache.assume_rw.
-declare -gA __cache_df_fresh=()
 
 # $1: function name
 # ${@:1} function args
 cache.__prelude_wrapper_db() {
-    local __PFX='__bdm_cache'
+    local __PFX='__BDM_CACHE'
 
     # Load cache only once (at the first call)
     [[ -v ${__PFX}_db_loaded ]] || {
@@ -420,7 +416,7 @@ cache.__load_dbs() {
 }
 
 cache.__save_dbs() {
-    local __PFX='__bdm_cache'
+    local __PFX='__BDM_CACHE'
     local dict='' name='' tmp="$BDM_CACHE_DIR/db.cache.$$"
     for name in \
         "${__PFX}_uuid_d" "${__PFX}_d_uuid" \
@@ -441,8 +437,9 @@ cache.__prelude_db.find_installed_dbs_by_tgts() {
     local -n __res_ref="$1" && shift
 
     __res_ref=()
-    while read -r uuid; do
-        [[ -z "$uuid" ]] || __res_ref+=("${c_uuid_db["$uuid"]}")
+    local __uuid=''
+    while read -r __uuid; do
+        [[ -z "$__uuid" ]] || __res_ref+=("${c_uuid_db["$__uuid"]}")
     done < <(
         # Print unique results
         for file in "$@"; do
@@ -480,21 +477,24 @@ cache.__prelude_db.filter_valid_installed_dbs() {
     done
 }
 
-# Dotfile cache file. The version suffix must be bumped whenever the cache
-# format changes, so that caches of older format are discarded.
-declare -g __BDM_DF_CACHE_NAME='dotfiles.v2.cache'
+# Dotfile cache file, versioned by bdm's major version: a cache format change
+# needs a major version bump, so that caches of older formats are discarded.
+declare -g __BDM_DF_CACHE_NAME="dotfiles.v${BDM_VERSION%%.*}.cache"
 
 # shellcheck disable=SC2034
 cache.__prelude_wrapper_df() {
-    local __PFX='__bdm_cache'
+    local __PFX='__BDM_CACHE'
 
     # Load cache only once (at the first call)
     [[ -v ${__PFX}_df_loaded ]] || {
         [[ ! -f "$BDM_CACHE_DIR/$__BDM_DF_CACHE_NAME" ]] ||
             source "$BDM_CACHE_DIR/$__BDM_DF_CACHE_NAME"
-        # Remove caches of older formats
-        [[ ! -f "$BDM_CACHE_DIR/dotfiles.cache" ]] ||
-            rm -f -- "$BDM_CACHE_DIR/dotfiles.cache"
+        # Remove caches of other formats
+        local __old=''
+        for __old in "$BDM_CACHE_DIR"/dotfiles.cache "$BDM_CACHE_DIR"/dotfiles.v*.cache; do
+            [[ "$__old" == "$BDM_CACHE_DIR/$__BDM_DF_CACHE_NAME" || ! -f "$__old" ]] ||
+                rm -f -- "$__old"
+        done
         declare -g "${__PFX}_df_loaded=true"
         declare -g "${__PFX}_df_dirty=false"
         # Only save once on exit since saving takes relatively long time
@@ -584,10 +584,12 @@ cache.__load_df() {
     local df_dir="${1%/}" new_hash='' meta_cmd='' created=false
     local df_name="${df_dir##*/}"
     # While files are assumed read-only, a dotfile checked once stays valid
-    local -n __df_ro="${__PFX}_fs_ro"
-    [[ ${__df_ro:-} != true || ! -v __cache_df_fresh["$df_name"] ]] || return 0
+    # (${__PFX}_df_fresh: dotfiles checked up-to-date while files are assumed
+    # read-only. Cleared by cache.assume_ro / cache.assume_rw.)
+    local -n __df_ro="${__PFX}_fs_ro" __df_fresh="${__PFX}_df_fresh"
+    [[ ${__df_ro:-} != true || ! -v __df_fresh["$df_name"] ]] || return 0
     cache.__df_outdated "$df_dir" "$2" "$3" new_hash || {
-        [[ ${__df_ro:-} != true ]] || __cache_df_fresh["$df_name"]=1
+        [[ ${__df_ro:-} != true ]] || __df_fresh["$df_name"]=1
         return 0
     }
 
@@ -598,7 +600,7 @@ cache.__load_df() {
         return 1
     }
     cache.__df_store_meta "$df_name" "$new_hash" "$meta_cmd" || return 1
-    [[ ${__df_ro:-} != true ]] || __cache_df_fresh["$df_name"]=1
+    [[ ${__df_ro:-} != true ]] || __df_fresh["$df_name"]=1
 }
 
 # Check whether a dotfile's cache is outdated.
@@ -626,7 +628,7 @@ cache.__df_outdated() {
 }
 
 # Exit status of cache.__df_parse_meta when it needs the encryption password
-declare -g __CACHE_NEED_PASSWD=75
+declare -g __BDM_NEED_PASSWD=75
 
 # Run cache.__df_parse_meta. If it needs the encryption password, ask for it
 # in the current shell (so it's asked once per run) and parse again.
@@ -636,7 +638,7 @@ cache.__df_parse_meta_ask() {
     local -n __meta_ref="$2"
     local __ret=0 __passwd='' __iters=''
     __meta_ref="$(cache.__df_parse_meta "$1")" || __ret=$?
-    [[ $__ret -eq "$__CACHE_NEED_PASSWD" ]] || return "$__ret"
+    [[ $__ret -eq "$__BDM_NEED_PASSWD" ]] || return "$__ret"
     utils.get_encrypt_params __passwd __iters || return 1
     __meta_ref="$(cache.__df_parse_meta "$1")"
 }
@@ -723,7 +725,7 @@ cache.__df_parse_meta() (
     # Templates whose source only exists encrypted (`<src>.bdmenc`, decrypted
     # at install) are decrypted in memory to collect their vars. This may run
     # in a background job, which must not ask for the password: if it's not
-    # available yet, exit with __CACHE_NEED_PASSWD so that the caller asks
+    # available yet, exit with __BDM_NEED_PASSWD so that the caller asks
     # for it and parses again (see cache.__df_parse_meta_ask).
     declare -A decrypted=()
     # shellcheck disable=SC2034 # iters: decrypt_file reads them from the file
@@ -731,8 +733,8 @@ cache.__df_parse_meta() (
     for file in "${template_files[@]}"; do
         [[ ! -f "$df_dir/$file" && -f "$df_dir/$file.bdmenc" &&
             ! -v decrypted["$file"] ]] || continue
-        [[ -n "$CONF__bdm__openssl_keyfile" || -n "$__UTILS_PASSWD" ]] ||
-            exit "$__CACHE_NEED_PASSWD"
+        [[ -n "$CONF__bdm__openssl_keyfile" || -n "$__BDM_PASSWD" ]] ||
+            exit "$__BDM_NEED_PASSWD"
         [[ -n "$passwd" ]] || utils.get_encrypt_params passwd iters || exit 1
         decrypted["$file"]="$(
             utils.decrypt_file "$passwd" "$df_dir/$file.bdmenc" /dev/stdout &&
@@ -851,6 +853,7 @@ cache.__df_store_meta() {
     done
 
     # Add tags -> df map
+    local tag=''
     for tag in "${tags[@]}"; do
         [[ $'\n'${c_tags_df["$tag"]} == *$'\n'${df_name}$'\n'* ]] ||
             c_tags_df["$tag"]+="$df_name"$'\n'
@@ -861,7 +864,7 @@ cache.__df_store_meta() {
 
 # Save the dotfile cache if it is modified (atomically).
 cache.__save_df() {
-    local __PFX='__bdm_cache'
+    local __PFX='__BDM_CACHE'
     local -n __dirty="${__PFX}_df_dirty"
     "${__dirty:-false}" || return 0
     local cmd='' tmp_file="$BDM_CACHE_DIR/$__BDM_DF_CACHE_NAME.$$"
@@ -889,6 +892,7 @@ cache.__load_all_dfs() {
 
     local -a dotfiles=() repo_names=()
     utils.get_repo_names repo_names
+    local repo=''
     for repo in "${repo_names[@]}"; do
         dotfiles+=("$BDM_DOTFILE_ROOT/$repo/"*/bootstrap.sh)
     done
@@ -986,7 +990,7 @@ cache.__load_dfs_parallel() {
         err="$(<"$tmp_dir/$i.err")" || err=''
         [[ -z "$err" ]] || printf '%s\n' "$err" >&2
         # Needs the password: ask for it here and parse again
-        [[ "$ret" -ne "$__CACHE_NEED_PASSWD" ]] || {
+        [[ "$ret" -ne "$__BDM_NEED_PASSWD" ]] || {
             cache.__df_parse_meta_ask "${__dirs_ref[i]}" meta_cmd &&
                 printf '%s' "$meta_cmd" >|"$tmp_dir/$i.out" && ret=0
         }
@@ -1010,13 +1014,14 @@ cache.__prelude_df.get_all_dotfiles() {
 cache.__prelude_df.find_dotfiles_by_tags() {
     cache.__load_all_dfs
     local -n __res_ref="$1" && shift
-    local -A unique_dotfiles=()
-    local -a dotfiles=()
-    for tag in "$@"; do
-        cache.__split_lines "${c_tags_df["$tag"]}" dotfiles
-        for dotfile in "${dotfiles[@]}"; do unique_dotfiles[$dotfile]=1; done
+    local -A __unique=()
+    local -a __dotfiles=()
+    local __tag='' __dotfile=''
+    for __tag in "$@"; do
+        cache.__split_lines "${c_tags_df["$__tag"]}" __dotfiles
+        for __dotfile in "${__dotfiles[@]}"; do __unique[$__dotfile]=1; done
     done
-    __res_ref=("${!unique_dotfiles[@]}")
+    __res_ref=("${!__unique[@]}")
 }
 
 # $1: Result array
@@ -1033,16 +1038,17 @@ cache.__prelude_df.filter_valid_dotfiles() {
     # filter out invalid dotfiles and tags
     local -A valid_dotfiles=()
     local -a filter_tags=()
-    for item in "${items[@]}"; do
-        [[ ! "$item" =~ ^t: ]] || {
-            filter_tags+=("${item#t:}")
+    local __item=''
+    for __item in "${items[@]}"; do
+        [[ ! "$__item" =~ ^t: ]] || {
+            filter_tags+=("${__item#t:}")
             continue
         }
-        ! utils.find_dotfile_dir "$item" || {
-            valid_dotfiles["$item"]=1
+        ! utils.find_dotfile_dir "$__item" || {
+            valid_dotfiles["$__item"]=1
             continue
         }
-        filter_tags+=("$item")
+        filter_tags+=("$__item")
     done
 
     local -a extra_dotfiles=()
@@ -1050,7 +1056,8 @@ cache.__prelude_df.filter_valid_dotfiles() {
         "$all_df_loaded" || cache.__load_all_dfs
         cache.find_dotfiles_by_tags extra_dotfiles "${filter_tags[@]}"
     }
-    for dotfile in "${extra_dotfiles[@]}"; do valid_dotfiles["$dotfile"]=1; done
+    local __dotfile=''
+    for __dotfile in "${extra_dotfiles[@]}"; do valid_dotfiles["$__dotfile"]=1; done
     __res_ref=("${!valid_dotfiles[@]}")
 }
 
