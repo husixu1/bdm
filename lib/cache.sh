@@ -33,7 +33,7 @@ cache.__prelude_wrapper_fs() {
     local __PFX='__bdm_cache'
 
     # Load cache only once (at the first call)
-    typeset -p "${__PFX}_fs_loaded" &>/dev/null || {
+    [[ -v ${__PFX}_fs_loaded ]] || {
         [[ ! -f "$BDM_CACHE_DIR/hashes.cache" ]] ||
             source "$BDM_CACHE_DIR/hashes.cache"
         declare -g "${__PFX}_fs_loaded=true"
@@ -180,14 +180,28 @@ cache.__prelude_fs.refresh_all_files_hash() {
         return 1
     }
 
-    # Filter out existing files
-    local -a paths=() stats=() changed=() md5s=()
+    # Filter out existing files, readable ones are refreshed without sudo
+    local -a paths=() unreadable=()
+    local path=''
+    for path in "${!c_f_stat[@]}"; do
+        [[ -e "$path" ]] || continue
+        [[ "$1" == sudo && ! -r "$path" ]] || { paths+=("$path") && continue; }
+        unreadable+=("$path")
+    done
+    cache.__prelude_fs.__refresh_files_hash command "${paths[@]}" || return 1
+    cache.__prelude_fs.__refresh_files_hash sudo "${unreadable[@]}"
+}
+
+# $1: File loader ('command' or 'sudo')
+# ${@:2}: Existing files to refresh
+cache.__prelude_fs.__refresh_files_hash() {
+    local loader="$1" && shift
+    local -a paths=("$@") stats=() changed=() md5s=()
     local path='' hash='' i=0
-    for path in "${!c_f_stat[@]}"; do [[ ! -e "$path" ]] || paths+=("$path"); done
     [[ ${#paths[@]} -gt 0 ]] || return 0
 
     # Batch stat existing files, then batch hash changed ones
-    mapfile -t stats < <($1 stat -Lc '%.9Z:%s' -- "${paths[@]}")
+    mapfile -t stats < <($loader stat -Lc '%.9Z:%s' -- "${paths[@]}")
     [[ ${#stats[@]} -eq ${#paths[@]} ]] || return 1
     for ((i = 0; i < ${#paths[@]}; ++i)); do
         [[ "${c_f_stat["${paths[i]}"]}" != "${stats[i]}" ]] || continue
@@ -197,11 +211,11 @@ cache.__prelude_fs.refresh_all_files_hash() {
     [[ ${#changed[@]} -gt 0 ]] || return 0
     declare -g "${__PFX}_fs_dirty=true"
 
-    mapfile -t md5s < <($1 md5sum -- "${changed[@]}" 2>/dev/null)
+    mapfile -t md5s < <($loader md5sum -- "${changed[@]}" 2>/dev/null)
     [[ ${#md5s[@]} -eq ${#changed[@]} ]] || {
         # Fallback to one-by-one hashing (e.g. some are directories)
         for path in "${changed[@]}"; do
-            c_f_hash["$path"]="$($1 cat "$path" | utils.hash_file -)"
+            c_f_hash["$path"]="$($loader cat "$path" | utils.hash_file -)"
         done
         return 0
     }
@@ -213,18 +227,24 @@ cache.__prelude_fs.refresh_all_files_hash() {
 # For read-only routines, we can call cache.assume_ro at the beginning of the
 # function. When we assume read-only, cache.hash_file will not call $(stat),
 # which can save a lot of overhead when called repeatedly. This function should
-# be combined with cache.refresh_files_hash to bash preload hashes into memory.
+# be combined with cache.refresh_all_files_hash to preload hashes into memory.
 # At the end of the routine, we must call cache.assume_rw to unset the assumption.
 cache.assume_ro() {
     local __PFX='__bdm_cache'
     declare -g "${__PFX}_fs_ro=true"
+    declare -gA __cache_df_fresh=()
 }
 
 # Unset the assume_ro bit
 cache.assume_rw() {
     local __PFX='__bdm_cache'
     declare -g "${__PFX}_fs_ro=false"
+    declare -gA __cache_df_fresh=()
 }
+
+# Dotfiles checked up-to-date while files are assumed read-only (see
+# cache.__load_df). Cleared by cache.assume_ro / cache.assume_rw.
+declare -gA __cache_df_fresh=()
 
 # $1: function name
 # ${@:1} function args
@@ -232,7 +252,7 @@ cache.__prelude_wrapper_db() {
     local __PFX='__bdm_cache'
 
     # Load cache only once (at the first call)
-    typeset -p "${__PFX}_db_loaded" &>/dev/null || {
+    [[ -v ${__PFX}_db_loaded ]] || {
         [[ ! -f "$BDM_CACHE_DIR/db.cache" ]] ||
             source "$BDM_CACHE_DIR/db.cache"
         declare -g "${__PFX}_db_loaded=true"
@@ -469,7 +489,7 @@ cache.__prelude_wrapper_df() {
     local __PFX='__bdm_cache'
 
     # Load cache only once (at the first call)
-    typeset -p "${__PFX}_df_loaded" &>/dev/null || {
+    [[ -v ${__PFX}_df_loaded ]] || {
         [[ ! -f "$BDM_CACHE_DIR/$__BDM_DF_CACHE_NAME" ]] ||
             source "$BDM_CACHE_DIR/$__BDM_DF_CACHE_NAME"
         # Remove caches of older formats
@@ -563,7 +583,13 @@ cache.__remove_df() {
 cache.__load_df() {
     local df_dir="${1%/}" new_hash='' meta_cmd='' created=false
     local df_name="${df_dir##*/}"
-    cache.__df_outdated "$df_dir" "$2" "$3" new_hash || return 0
+    # While files are assumed read-only, a dotfile checked once stays valid
+    local -n __df_ro="${__PFX}_fs_ro"
+    [[ ${__df_ro:-} != true || ! -v __cache_df_fresh["$df_name"] ]] || return 0
+    cache.__df_outdated "$df_dir" "$2" "$3" new_hash || {
+        [[ ${__df_ro:-} != true ]] || __cache_df_fresh["$df_name"]=1
+        return 0
+    }
 
     bootstrap.decrypt_vars_strip_prefix "$df_name" created || return 1
     ! $created || trap "bootstrap.remove_decrypt_vars ${df_name@Q}; trap - RETURN" RETURN
@@ -571,7 +597,8 @@ cache.__load_df() {
         cache.__remove_df "$df_name"
         return 1
     }
-    cache.__df_store_meta "$df_name" "$new_hash" "$meta_cmd"
+    cache.__df_store_meta "$df_name" "$new_hash" "$meta_cmd" || return 1
+    [[ ${__df_ro:-} != true ]] || __cache_df_fresh["$df_name"]=1
 }
 
 # Check whether a dotfile's cache is outdated.

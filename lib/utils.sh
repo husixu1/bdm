@@ -16,7 +16,14 @@ declare -g __UTILS_GID='' && __UTILS_GID="$(id -g)"
 utils.split_args() {
     local string="$1"
     local -n __res_ref="$2" && __res_ref=()
-    local str='' q='' c='' # str: current string, q: quote char, c: current char
+    # Fast path: without quotes, this is splitting on spaces (no globbing)
+    [[ $string == *[\"\']* ]] || {
+        local - IFS=' ' && set -o noglob
+        # shellcheck disable=SC2206
+        __res_ref=($string)
+        return 0
+    }
+    local str='' q='' c='' i=0 # str: current string, q: quote char, c: current char
     for ((i = 0; i < ${#string}; ++i)); do
         c="${string:i:1}"
         case "$q" in
@@ -67,6 +74,7 @@ utils.compare_directories() {
     local -A rels2=()
     for path2 in "${list2[@]}"; do rels2["_${path2#"$dir2"/}"]=1; done
 
+    local -a files1=() files2=()
     for path1 in "${list1[@]}"; do
         rel="${path1#"$dir1"/}"
         [[ -v rels2["_$rel"] ]] || return 1
@@ -74,14 +82,24 @@ utils.compare_directories() {
         # Test type(path1) == type(path2)
         [[ -f "$path1" && -f "$path2" ]] ||
             [[ -d "$path1" && -d "$path2" ]] || return 1
+        [[ ! -f "$path2" ]] || files1+=("$path1") files2+=("$path2")
+    done
 
-        # Test path1 == path2
-        [[ ! -f "$path2" ]] || {
-            local hash_1='' hash_2=''
-            cache.hash_file "$path1" hash_1
-            cache.hash_file "$path2" hash_2
-            [[ "$hash_1" == "$hash_2" ]]
-        } || return 1
+    # Test path1 == path2 for files (hashed in batches)
+    local -A hashes1=() hashes2=()
+    local hash_1='' hash_2='' i=0
+    cache.hash_files hashes1 "${files1[@]}"
+    cache.hash_files hashes2 "${files2[@]}"
+    for ((i = 0; i < ${#files1[@]}; ++i)); do
+        path1="${files1[i]}" path2="${files2[i]}"
+        # (Keys of cache.hash_files are absolute paths)
+        [[ "${path1:0:1}" == / ]] || path1="$PWD/$path1"
+        [[ "${path2:0:1}" == / ]] || path2="$PWD/$path2"
+        hash_1="${hashes1["$path1"]}" hash_2="${hashes2["$path2"]}"
+        # Files omitted from the batch (e.g. unreadable) are hashed one by one
+        [[ -v hashes1["$path1"] ]] || cache.hash_file "${files1[i]}" hash_1
+        [[ -v hashes2["$path2"] ]] || cache.hash_file "${files2[i]}" hash_2
+        [[ "$hash_1" == "$hash_2" ]] || return 1
     done
     return 0
 }
