@@ -1263,6 +1263,18 @@ EOF
     assert_matches 'tree:.*test1.*test2.*test3.*test3.*' "$output"
 } 1>&"$_OUT"
 
+test_help() {
+    local out=''
+    out="$(bdm.main --help | sed 's/\x1b\[[0-9;]*m//g')"
+    assert_equals 0 $?
+    assert_matches ".*CMD1 = install \| uninstall \| list \| collect.*" "$out"
+    assert_matches ".* new \[OPTIONS\] <name>.*" "$out"
+    assert_matches ".* prune \[OPTIONS\]~.*" "$(tr '\n' '~' <<<"$out")"
+    assert_matches ".*Copyright \(c\) 2021 Hu Sixu.*" "$out"
+    # Fits in 80 columns
+    assert_equals "" "$(awk 'length > 80' <<<"$out")"
+} 1>&"$_OUT"
+
 test_info() {
     __init_test_dotfile
 

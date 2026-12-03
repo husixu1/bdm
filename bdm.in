@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # BDM - A dotfile manager written in bash
-# Copyright (C) 2021-2024  Hu Sixu <husixu1@hotmail.com>
+# Copyright (C) 2021  Hu Sixu <husixu1@hotmail.com>
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -27,7 +27,7 @@ declare __BDM_SOURCE='' && __BDM_SOURCE="$(realpath "${BASH_SOURCE[0]}")"
 ################################################################################
 bdm.__prereq_checks() {
     [[ ${BASH_VERSINFO[0]}${BASH_VERSINFO[1]} -ge 50 ]] || {
-        echo "This script requires Bash version >= 5.0"
+        echo "This script requires Bash version >= 5.0" >&2
         exit 1
     }
 
@@ -359,17 +359,21 @@ bdm.__read_rc_file() {
 ################################################################################
 
 bdm.__print_help() {
-    local -r B=$'\033[1m' N=$'\033[0m' U=$'\033[4m'
+    local -r B=$'\033[1m' N=$'\033[0m' U=$'\033[4m' D=$'\033[90m'
     local BDM_CMD="${__BDM_SOURCE##*/}"
     echo "${B}NAME${N}"
     echo "  BDM - Bash Dotfile Manager (v${BDM_VERSION})"
     echo
     echo "${B}SYNOPSIS${N}"
-    echo "  ${BDM_CMD} ${U}CMD1${N} [OPTIONS] ${U}<name>|[t:]<tag>|all${N} ..."
-    echo "    ${U}CMD1${N} = (un)install | list | new | prune | collect"
+    echo "  ${BDM_CMD} ${U}CMD1${N} [OPTIONS] ${U}<name>|[t:]<tag>${N} ..."
+    echo "    ${U}CMD1${N} = install | uninstall | list | collect"
     echo
     echo "  ${BDM_CMD} ${U}CMD2${N} [OPTIONS] ${U}<file>${N} ..."
     echo "    ${U}CMD2${N} = info | edit | encrypt | decrypt | collect --add"
+    echo
+    echo "  ${BDM_CMD} new [OPTIONS] ${U}<name>${N}"
+    echo "  ${BDM_CMD} prune [OPTIONS]"
+    echo "  ${BDM_CMD} -h | --help | -v | --version"
     echo
     echo "${B}PHONY TAGS${N}"
     echo "  ${U}all${N} (all dotfiles), ${U}old${N} (installed), ${U}new${N} (not installed)"
@@ -388,7 +392,7 @@ bdm.__print_help() {
     echo "  ..."
     echo
     echo "${B}CMD1 & OPTIONS${N}"
-    echo "  i, install:"
+    echo "  i, install ${D}(install dotfiles, or update installed ones)${N}"
     echo "    -d <DEP_POLICY>, --depends <DEP_POLICY>"
     echo "       Specify how to handle dependencies."
     echo "       <DEP_POLICY> = 'skip' | 'check' | 'install'"
@@ -403,35 +407,19 @@ bdm.__print_help() {
     echo "    -f, --force"
     echo "       Overwrite conflicting targets."
     echo
-    echo "  U, uninstall"
+    echo "  U, uninstall ${D}(uninstall dotfiles)${N}"
     echo "    -y, --yes"
     echo "       Automatically answer yes to all prompts."
     echo "    -f, --force"
     echo "       Also remove targets modified since installation."
     echo
-    echo "  n, new"
-    echo "    -s, --short"
-    echo "       Use short template"
-    echo "    -r <REPO>, --repo <REPO>"
-    echo "       Specify the repository to create the dotfile in."
-    echo "    -n <NAME>, --name <NAME>"
-    echo "       Specify the name of the dotfile."
-    echo
-    echo "  p, prune"
-    echo "    -y, --yes"
-    echo "       Automatically answer yes to all prompts."
-    echo
-    echo "  c, collect"
+    echo "  c, collect ${D}(copy changes of installed targets back to their sources)${N}"
     echo "    -y, --yes"
     echo "       Automatically answer yes to all prompts."
     echo "    -f, --force"
     echo "       Also collect targets whose source changed too."
-    echo "    -a, --add"
-    echo "       Add files to an existing dotfile."
-    echo "    -n <NAME>, --name <NAME>"
-    echo "       Name of the dotfile to add files to."
     echo
-    echo "  l, list"
+    echo "  l, list ${D}(list dotfiles and their status)${N}"
     echo "    -f, --files"
     echo "       List files of dotfiles."
     echo "    -d, --diff"
@@ -448,11 +436,39 @@ bdm.__print_help() {
     echo "       Specify the diff command to use."
     echo
     echo "${B}CMD2 & OPTIONS${N}"
-    echo "  I, info | e, edit | E, encrypt | D, decrypt"
-    echo "    No options available"
+    echo "  I, info ${D}(show which dotfiles own the files, and how)${N}"
+    echo "    e.g. ${BDM_CMD} info ~/.vimrc"
+    echo
+    echo "  e, edit ${D}(edit a file's source, or a dotfile's bootstrap.sh)${N}"
+    echo "    e.g. ${BDM_CMD} edit ~/.vimrc"
+    echo
+    echo "  E, encrypt ${D}(encrypt source files to <file>.bdmenc)${N}"
+    echo "    e.g. ${BDM_CMD} encrypt secret.conf"
+    echo
+    echo "  D, decrypt ${D}(decrypt <file>.bdmenc to <file>)${N}"
+    echo "    e.g. ${BDM_CMD} decrypt secret.conf.bdmenc"
+    echo
+    echo "  c, collect --add ${D}(add files to an existing dotfile)${N}"
+    echo "    -a, --add"
+    echo "       Add files instead of collecting changes."
+    echo "    -n <NAME>, --name <NAME>"
+    echo "       Name of the dotfile to add files to (required)."
+    echo
+    echo "${B}OTHER COMMANDS & OPTIONS${N}"
+    echo "  n, new ${D}(create a dotfile)${N}"
+    echo "    -s, --short"
+    echo "       Use the short template."
+    echo "    -r <REPO>, --repo <REPO>"
+    echo "       Specify the repository to create the dotfile in."
+    echo "    -n <NAME>, --name <NAME>"
+    echo "       The name of the dotfile (or give it without -n)."
+    echo
+    echo "  p, prune ${D}(remove records of deleted dotfiles, and leftover caches)${N}"
+    echo "    -y, --yes"
+    echo "       Automatically answer yes to all prompts."
     echo
     echo "${B}COPYRIGHT${N}"
-    echo "  Copyright (c) 2019 Hu Sixu."
+    echo "  Copyright (c) 2021 Hu Sixu."
     echo "  License GPLv3+: GNU GPL version 3 or later <https://gnu.org/licenses/gpl.html>"
     echo "  This is free software: you are free to change and redistribute it."
     echo "  There is NO WARRANTY, to the extent permitted by law."
