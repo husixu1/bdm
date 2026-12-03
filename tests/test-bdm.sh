@@ -1128,6 +1128,11 @@ test_list_meta() {
     assert_matches 'tags:.*tag1.*tag2.*' "$output"
     assert_matches '.*cowsay.*' "$output"
     assert_matches '.*dep_check1.*' "$output"
+
+    # Meta only: files need -f
+    assert_not_matches '.*link1.*' "$output"
+    output="$(bdm.main list --meta -f test)"
+    assert_matches '.*link1.*' "$output"
     assert_matches '.*dep_func1.*' "$output"
     assert_matches 'vars:.*a.*b.*' "$output"
 } 1>&"$_OUT" 2>&1

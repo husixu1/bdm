@@ -17,11 +17,7 @@ bdm.__list_parse_args() {
             __options_ref[files]=true
             __options_ref[diff]=true
             ;;
-        -m | --meta)
-            # implies files
-            __options_ref[files]=true
-            __options_ref[meta]=true
-            ;;
+        -m | --meta) __options_ref[meta]=true ;;
         -t | --tree) __options_ref[tree]=true ;;
         -g | --group) __options_ref[group]=true ;;
         -nh | --no-headers) __options_ref[headers]=false ;;
