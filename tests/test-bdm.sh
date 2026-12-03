@@ -906,6 +906,29 @@ EOF
     assert_matches '^   ┌── Dotfile ' "$(sed -n '1p' <<<"$out")"
 } 1>&"$_OUT"
 
+test_stale_lock() {
+    local dead='' alive='' out=''
+    sleep 0 &
+    dead=$! && wait "$dead"
+    sleep 30 &
+    alive=$!
+
+    # Held by a running bdm: refused
+    echo "$alive" >|"$BDM_RUNTIME_LOCK"
+    out="$( (bdm.__init_runtime) 2>&1)"
+    assert_not_equals 0 $?
+    assert_matches ".*PID=$alive.*is running.*" "$(tr '\n' ' ' <<<"$out")"
+    assert_equals "$alive" "$(<"$BDM_RUNTIME_LOCK")"
+    kill "$alive" && wait "$alive" 2>/dev/null
+
+    # Left by a bdm that is gone: taken over
+    echo "$dead" >|"$BDM_RUNTIME_LOCK"
+    out="$(bdm.__init_runtime 2>&1 && echo "lock=$(<"$BDM_RUNTIME_LOCK")")"
+    assert_equals 0 $?
+    assert_matches ".*no longer running.*lock=$$.*" "$(tr '\n' ' ' <<<"$out")"
+    echo "$$" >|"$BDM_RUNTIME_LOCK"
+} 1>&"$_OUT"
+
 test_rc_files_order() {
     # The user's files override the system's, later ones the earlier ones
     sudo tee /etc/bdmrc >/dev/null <<<$'CONF__t__a=etc\nCONF__t__b=etc\nCONF__t__c=etc'

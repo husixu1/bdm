@@ -74,11 +74,24 @@ bdm.__init_runtime() {
 
     # Allow only one instance of bdm running (when not debugging)
     export BDM_RUNTIME_LOCK="$BDM_RUNTIME_DIR/__bdm_lock"
-    (set -o noclobber && echo "$$" >"$BDM_RUNTIME_LOCK") 2>/dev/null ||
-        [[ "$$" == "$(<"$BDM_RUNTIME_LOCK")" ]] || {
-        echo "Only one instance of bdm can run at a time." >&2
-        echo "Another instance (PID=$(<"$BDM_RUNTIME_LOCK")) is running." >&2
-        exit 1
+    local lock_pid=''
+    (set -o noclobber && echo "$$" >"$BDM_RUNTIME_LOCK") 2>/dev/null || {
+        read -r lock_pid <"$BDM_RUNTIME_LOCK" 2>/dev/null || :
+        # Left by a bdm that did not exit cleanly (e.g. killed): take it over.
+        # (An empty lock may be being written by another instance: kept.)
+        [[ "$lock_pid" == "$$" || ! "$lock_pid" =~ ^[0-9]+$ ]] ||
+            kill -0 "$lock_pid" 2>/dev/null || {
+            echo "Removing the lock of bdm (PID=$lock_pid), which is no longer running." >&2
+            rm -f -- "$BDM_RUNTIME_LOCK"
+            ! (set -o noclobber && echo "$$" >"$BDM_RUNTIME_LOCK") 2>/dev/null ||
+                lock_pid="$$"
+        }
+        [[ "$lock_pid" == "$$" ]] || {
+            echo "Only one instance of bdm can run at a time." >&2
+            echo "Another instance (PID=${lock_pid:-unknown}) is running." >&2
+            echo "If it is not, remove '$BDM_RUNTIME_LOCK'." >&2
+            exit 1
+        }
     }
 
     # Library dir and templates dir. Extracted libraries are kept across runs
