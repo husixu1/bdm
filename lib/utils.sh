@@ -6,6 +6,35 @@ declare __DEFINED_UTILS_SH=1
 # it only if it is asked before they start. See bootstrap.prefetch_passwd.
 declare -g __BDM_PASSWD=''
 
+# When sudo last ran without asking (EPOCHSECONDS), to skip checking it again
+# for a while. Subshells inherit it if sudo is authenticated before they start.
+declare -g __BDM_SUDO_TIME=0
+
+# Appended to the log line of an operation run (partly) as root, decided by
+# the operation itself, e.g. `log.inf "... OK${why:+$__BDM_ROOT_TAG}"`
+declare -g __BDM_ROOT_TAG=$' \033[94m[root]\033[0m'
+
+# Root permission ##############################################################
+################################################################################
+
+# Make sure sudo runs without asking password. If will ask, print why first.
+# $@: Reasons, one per line (what needs root permission)
+utils.sudo_auth() {
+    [[ $((EPOCHSECONDS - __BDM_SUDO_TIME)) -ge 60 ]] || return 0
+    sudo -n true 2>/dev/null || {
+        log.inf "Root permission needed to:" "$@" >&2
+        sudo -v || { log.err "Failed to get root permission." && return 1; }
+    }
+    __BDM_SUDO_TIME="$EPOCHSECONDS"
+}
+
+# Run a command as root (with sudo)
+# $@: Command to run
+utils.sudo() {
+    utils.sudo_auth "$*" || return 1
+    sudo "$@"
+}
+
 # Dotfiles Related #############################################################
 ################################################################################
 

@@ -92,11 +92,13 @@ cache.__prelude_fs.hash_file() {
 
     local -n __assume_ro="${__PFX}_fs_ro"
     __stat="${c_f_stat["$__path"]}"
+    local __run=command
+    [[ "$3" != sudo ]] || __run=utils.sudo
     { $__assume_ro && [[ "$__stat" ]]; } ||
-        __stat="$(${3:-command} stat -Lc '%.9Z:%s' "$1")" || return 1
+        __stat="$($__run stat -Lc '%.9Z:%s' "$1")" || return 1
     [[ -v c_f_stat["$__path"] && "${c_f_stat["$__path"]}" == "$__stat" ]] || {
         c_f_stat["$__path"]="$__stat"
-        c_f_hash["$__path"]="$(${3:-command} cat "$__path" | utils.hash_file -)"
+        c_f_hash["$__path"]="$($__run cat "$__path" | utils.hash_file -)"
         declare -g "${__PFX}_fs_dirty=true"
     }
     local -n __res_ref="$2"
@@ -189,6 +191,10 @@ cache.__prelude_fs.refresh_all_files_hash() {
         unreadable+=("$path")
     done
     cache.__prelude_fs.__refresh_files_hash command "${paths[@]}" || return 1
+    [[ ${#unreadable[@]} -gt 0 ]] || return 0
+    local -a reasons=()
+    for path in "${unreadable[@]}"; do reasons+=("read '$path'"); done
+    utils.sudo_auth "${reasons[@]}" || return 1
     cache.__prelude_fs.__refresh_files_hash sudo "${unreadable[@]}"
 }
 
@@ -196,6 +202,7 @@ cache.__prelude_fs.refresh_all_files_hash() {
 # ${@:2}: Existing files to refresh
 cache.__prelude_fs.__refresh_files_hash() {
     local loader="$1" && shift
+    [[ "$loader" != sudo ]] || loader=utils.sudo
     local -a paths=("$@") stats=() changed=() md5s=()
     local path='' hash='' i=0
     [[ ${#paths[@]} -gt 0 ]] || return 0

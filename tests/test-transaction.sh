@@ -39,6 +39,13 @@ ABC
     tgt_dir="$(mktemp -d)"
 }
 
+# Read lines from fd 3 into the caller's `stderr` until one matches
+# $1: Regex
+__read_until() {
+    while read -r -t1 -u3 stderr; do [[ ! "$stderr" =~ $1 ]] || return 0; done
+    return 1
+}
+
 teardown() {
     unset -f sudo # some tests stub it
     sudo rm -rf "$tgt_dir"
@@ -2152,9 +2159,12 @@ test_remove_old_tgt_error() {
     transaction.install_copy pkg file1 "$tgt_dir/tgt1" "$(id -u)" "$(id -g)" 755 -1 2>&3
     assert_not_equals 0 $?
 
-    read -r -t1 -u3 stderr # First lines report sudo failures
+    # sudo is asked (with the reason) and fails, then the error is reported
+    __read_until '.*Root permission needed to:.*'
+    assert_matches '.*Root permission needed to:.*' "$stderr"
+    __read_until '.*sudo:.*'
     assert_matches '.*sudo:.*' "$stderr"
-    while [[ "$stderr" == *sudo:* ]]; do read -r -t1 -u3 stderr; done
+    __read_until '.*Cannot remove old target.*'
     assert_matches '.*Cannot remove old target.*tgt1.*' "$stderr"
     exec 3>&-
 } 1>&"$_OUT"
@@ -2178,9 +2188,12 @@ test_backup_old_tgt_error() {
     transaction.install_copy pkg file1 "$tgt_dir/tgt1" "$(id -u)" "$(id -g)" 755 2 2>&3
     assert_not_equals 0 $?
 
-    read -r -t1 -u3 stderr # First line reports sudo failure
+    # sudo is asked (with the reason) and fails, then the error is reported
+    __read_until '.*Root permission needed to:.*'
+    assert_matches '.*Root permission needed to:.*' "$stderr"
+    __read_until '.*sudo:.*'
     assert_matches '.*sudo:.*' "$stderr"
-    read -r -t1 -u3 stderr
+    __read_until '.*Cannot backup old target.*'
     assert_matches '.*Cannot backup old target.*tgt1.*' "$stderr"
     exec 3>&-
 } 1>&"$_OUT"
@@ -2326,7 +2339,7 @@ test_set_owner_error() {
     transaction.install_copy pkg file1 "$tgt_dir/copy1" "$(id -u)" root 755 2>&3
     assert_not_equals 0 $?
 
-    read -r -t1 -u3 stderr
+    __read_until '.*Failed to set ownership.*'
     assert_matches '.*Failed to set ownership.*' "$stderr"
     exec 3>&-
 } 1>&"$_OUT"

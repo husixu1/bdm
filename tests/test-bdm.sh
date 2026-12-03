@@ -49,6 +49,7 @@ EOF
 }
 
 teardown() {
+    unset -f sudo # some tests stub it
     # clean dirs
     sudo rm -rf "$HOME/.config/bdm"
     sudo rm -f "$tmp_dir/dep-install-log"
@@ -521,6 +522,62 @@ test_uninstall_force() {
     assert_fail "[[ -L '$tgt_dir/dir1/link1' ]]"
     assert_fail "[[ -e '$tgt_dir/dir1/rend3' ]]"
     assert_fail "[[ -d '$tgt_dir/dir1' ]]"
+} 1>&"$_OUT"
+
+# Root permission is asked once, before running the command, with the reasons,
+# and operations run as root are tagged
+test_sudo_reasons() {
+    local root_dir="$tgt_dir/root_dir"
+    command sudo mkdir -p "$root_dir" && command sudo chown 0:0 "$root_dir"
+    echo "1" >|"$src_dir/file1"
+    echo "2" >|"$src_dir/file2"
+    cat >|"$src_dir/bootstrap.sh" <<EOF
+#!/bin/bash
+dotfile.install() {
+    C src=file1 tgt='$root_dir/copy1' uid=0 gid=0
+    C src=file2 tgt='$tgt_dir/copy2'
+}
+EOF
+    # sudo is not authenticated: count how many times it asks
+    sudo() {
+        case "$1" in
+        -n) return 1 ;;
+        -v) echo "SUDO_ASKED" >&2 && return 0 ;;
+        esac
+        command sudo "$@"
+    }
+    local out=''
+
+    __BDM_SUDO_TIME=0
+    out="$(bdm.main install -y test 2>&1 | sed 's/\x1b\[[0-9;]*m//g')"
+    assert_equals 1 "$(grep -c SUDO_ASKED <<<"$out")"
+    assert_matches ".*Root permission needed to:.*test: install '$root_dir/copy1' as uid 0.*" \
+        "$(tr '\n' ' ' <<<"$out")"
+    assert_matches ".*Copy file1 --> $root_dir/copy1 \.\.\. OK \[root\].*" "$out"
+    assert_matches ".*Copy file2 --> $tgt_dir/copy2 \.\.\. OK$" \
+        "$(grep "copy2" <<<"$out")"
+    assert_equals "0:0" "$(stat -c %u:%g "$root_dir/copy1")"
+
+    # Nothing changes: not asked
+    __BDM_SUDO_TIME=0
+    out="$(bdm.main install -y test 2>&1)"
+    assert_equals 0 "$(grep -c SUDO_ASKED <<<"$out")"
+
+    # Uninstall
+    __BDM_SUDO_TIME=0
+    out="$(bdm.main uninstall test 2>&1 | sed 's/\x1b\[[0-9;]*m//g')"
+    assert_equals 1 "$(grep -c SUDO_ASKED <<<"$out")"
+    assert_matches ".*test: modify '$root_dir/copy1' \(not owned by you\).*" \
+        "$(tr '\n' ' ' <<<"$out")"
+    assert_matches ".*Remove $root_dir/copy1 \.\.\. OK \[root\].*" "$out"
+    assert_fail "[[ -e '$root_dir/copy1' || -e '$tgt_dir/copy2' ]]"
+
+    # No root needed: not asked
+    sed -i '/copy1/d' "$src_dir/bootstrap.sh"
+    __BDM_SUDO_TIME=0
+    out="$(bdm.main install -y test 2>&1)"
+    assert_equals 0 "$(grep -c SUDO_ASKED <<<"$out")"
+    assert_not_matches ".*Root permission.*" "$out"
 } 1>&"$_OUT"
 
 test_update() {

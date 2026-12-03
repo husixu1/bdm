@@ -19,6 +19,69 @@ bdm.__confirm() {
     [[ "$ans" != [nN] ]]
 }
 
+# Decide Why installing a dotfile needs root permission
+# $1: Dotfile name
+# $2: Dotfile dir
+# $3: Name of the result array, reasons are appended to it
+# shellcheck disable=SC2034 disable=SC2064
+bdm.__install_root_reasons() {
+    local df_name="$1" df_dir="$2"
+    local -n __reasons_ref="$3"
+    local -a cmds=() defs=() paths=()
+    cache.dotfile_install_cmds "$df_dir" cmds || return 1
+    local -A db=() installed=() hashes=() # installed: target -> record def
+    [[ ! -f "$BDM_DB_DIR/$df_name.db" ]] || {
+        db.load "$BDM_DB_DIR/$df_name.db" db || return 1
+        transaction.db_non_meta_records db defs
+    }
+    local def='' entry='' src='' tgt='' uid='' gid='' why=''
+    for def in "${defs[@]}"; do
+        local -A rec="$def"
+        installed["${rec[target]}"]="$def"
+        src="${rec[source]}" && [[ "$src" == /* ]] || src="$df_dir/$src"
+        paths+=("${rec[target]}" "$src"
+            "$BDM_PERSIST_DIR/$df_name/${rec[src_cache]}"
+            "$BDM_PERSIST_DIR/$df_name/${rec[tgt_cache]}")
+    done
+    # Hash the files to compare at once, and don't stat them again
+    cache.hash_files hashes "${paths[@]}"
+    cache.assume_ro
+    trap "cache.assume_rw; trap - RETURN" RETURN
+
+    for entry in "${cmds[@]}"; do
+        local -A cmd="$entry"
+        src="${cmd[src]}" tgt="${cmd[tgt]}"
+        [[ "$src" == /* ]] || src="$df_dir/$src"
+        [[ "$tgt" == /* ]] || tgt="$df_dir/$tgt"
+        utils.normalize_path "$tgt" tgt || continue
+        def="${installed["$tgt"]:-}"
+        unset "installed[$tgt]"
+        # Unchanged installed targets are left as is. Unreadable ones are
+        # assumed changed (reading them needs root too)
+        [[ -z "$def" ]] || {
+            local -A rec="$def"
+            case "${cmd[cmd]}" in
+            L) ! transaction.link_correctly_installed "$src" "$tgt" ;;
+            *) ! { [[ -r "$tgt" && -r "$src" ]] &&
+                transaction.check_cache \
+                    "$df_name" "$tgt" "${rec[tgt_cache]}" "${cmd[filter]}" &&
+                transaction.check_cache \
+                    "$df_name" "$src" "${rec[src_cache]}" "${cmd[filter]}"; } ;;
+            esac
+        } || continue
+        utils.resolve_uid "${cmd[uid]}" uid || uid="${cmd[uid]}"
+        utils.resolve_gid "${cmd[gid]}" gid || gid="${cmd[gid]}"
+        transaction.root_reason "$tgt" "$uid" "$gid" why
+        [[ -z "$why" ]] || __reasons_ref+=("$df_name: $why")
+    done
+
+    # Installed targets to remove
+    for tgt in "${!installed[@]}"; do
+        transaction.root_reason "$tgt" '' '' why
+        [[ -z "$why" ]] || __reasons_ref+=("$df_name: $why")
+    done
+}
+
 # $1: Name of list options directory
 # $2: Name of list dotfiles array
 # ${@:3}: Options and dotfiles
@@ -95,8 +158,17 @@ bdm.install() {
     }
     bdm.__confirm "${install_options[yes]}" "$default" || return 0
 
-    # Dotfile installation #####################################################
+    # Ask for root permission before installing anything, if needed
     local bootstrap_path='' bs_dir='' dotfile=''
+    local -a root_reasons=()
+    for dotfile in "${dotfiles[@]}"; do
+        utils.find_dotfile_dir "$dotfile" bs_dir || continue
+        bdm.__install_root_reasons "$dotfile" "$bs_dir" root_reasons || :
+    done
+    [[ ${#root_reasons[@]} -eq 0 ]] ||
+        utils.sudo_auth "${root_reasons[@]}" || return 1
+
+    # Dotfile installation #####################################################
     local -a bootstrap_paths=()
     for dotfile in "${dotfiles[@]}"; do
         log.inf "Installing $dotfile ..."
@@ -178,6 +250,29 @@ bdm.install() {
     done
 }
 
+# Why removing (or reading) the installed targets needs root permission
+# $1: Name of the result array, reasons are appended to it
+# $2: remove|read
+# ${@:3}: Installed dotfiles
+# shellcheck disable=SC2034
+bdm.__installed_root_reasons() {
+    local -n __reasons_ref="$1"
+    local mode="$2" df_name='' def='' tgt='' why='' && shift 2
+    for df_name in "$@"; do
+        local -A db=()
+        local -a defs=()
+        db.load "$BDM_DB_DIR/$df_name.db" db || continue
+        transaction.db_non_meta_records db defs
+        for def in "${defs[@]}"; do
+            local -A rec="$def"
+            tgt="${rec[target]}" why=''
+            [[ "$mode" != remove ]] || transaction.root_reason "$tgt" '' '' why
+            [[ "$mode" != read || ! -e "$tgt" || -r "$tgt" ]] || why="read '$tgt'"
+            [[ -z "$why" ]] || __reasons_ref+=("$df_name: $why")
+        done
+    done
+}
+
 # $1: Name of uninstall options dict
 # $2: Name of dotfiles array
 # ${@:3}: Options and dotfiles
@@ -213,6 +308,12 @@ bdm.uninstall() {
         log.wrn "Forced: targets modified since installation will be removed too."
         bdm.__confirm "${uninstall_options[yes]}" N || return 0
     }
+
+    # Ask for root permission before removing anything, if needed
+    local -a root_reasons=()
+    bdm.__installed_root_reasons root_reasons remove "${dotfiles[@]}"
+    [[ ${#root_reasons[@]} -eq 0 ]] ||
+        utils.sudo_auth "${root_reasons[@]}" || return 1
 
     local bootstrap_path='' bs_dir='' dotfile=''
     local -a bootstrap_paths=()
@@ -591,7 +692,6 @@ bdm.__collect_one() {
     # Encrypt a source whose plain text changed
     [[ "${rec[collect]}" != encrypt ]] || {
         local passwd='' iters=''
-        log.inf "Encrypting '$src' --> '$src.bdmenc' ..."
         { utils.get_encrypt_params passwd iters &&
             utils.encrypt_file "$passwd" "$src" "$src.bdmenc.tmp" "$iters" &&
             mv -f -- "$src.bdmenc.tmp" "$src.bdmenc"; } || {
@@ -604,11 +704,11 @@ bdm.__collect_one() {
             log.err "Failed to update the cache of '$src'."
             return 1
         }
+        log.inf "Encrypt $src --> $src.bdmenc ... OK"
         return 0
     }
 
-    [[ -r "$tgt" ]] || sudo=sudo
-    log.inf "Collecting '$tgt' --> '$src' ..."
+    [[ -r "$tgt" ]] || sudo=utils.sudo
 
     # Directories: replace the source dir with a copy of the target
     [[ "${rec[type]}" != dir ]] || {
@@ -617,7 +717,7 @@ bdm.__collect_one() {
         $sudo cp -rT -- "$tgt" "$tmp" ||
             { log.err "Failed to copy '$tgt'." && return 1; }
         [[ -z "$sudo" ]] ||
-            sudo chown -R "$EUID:${GROUPS[0]}" -- "$tmp" || return 1
+            utils.sudo chown -R "$EUID:${GROUPS[0]}" -- "$tmp" || return 1
         { rm -rf -- "$src" && cp -rT -- "$tmp" "$src" &&
             rm -rf -- "$cache" && cp -rT -- "$tmp" "$cache"; } || {
             log.err "Failed to update '$src'."
@@ -625,6 +725,7 @@ bdm.__collect_one() {
             return 1
         }
         rm -rf -- "$tmp"
+        log.inf "Collect $tgt --> $src ... OK${sudo:+$__BDM_ROOT_TAG}"
         return 0
     }
 
@@ -637,7 +738,6 @@ bdm.__collect_one() {
     }
     [[ ! -f "$src.bdmenc" ]] || {
         local passwd='' iters=''
-        log.inf "Re-encrypting '$src.bdmenc' ..."
         { utils.get_encrypt_params passwd iters &&
             utils.encrypt_file "$passwd" "$tmp" "$src.bdmenc.tmp" "$iters" &&
             mv -f -- "$src.bdmenc.tmp" "$src.bdmenc"; } || {
@@ -652,7 +752,10 @@ bdm.__collect_one() {
     [[ $ret -ne 0 ]] || cp -f -- "$tmp" "$cache" || ret=1
     [[ $ret -eq 0 ]] || log.err "Failed to update '$src'."
     rm -f -- "$tmp"
-    return "$ret"
+    [[ $ret -eq 0 ]] || return "$ret"
+    local enc=''
+    [[ ! -f "$src.bdmenc" ]] || enc=" (re-encrypted)"
+    log.inf "Collect $tgt --> $src$enc ... OK${sudo:+$__BDM_ROOT_TAG}"
 }
 
 # Collect changes made to installed targets back into their sources (the
@@ -699,6 +802,17 @@ bdm.collect() {
     done
     [[ ${#dotfiles[@]} -gt 0 ]] ||
         { log.wrn "No installed dotfile to collect." && return 0; }
+
+    # Ask for root permission before reading targets, if needed
+    local -a root_reasons=() unique_dfs=()
+    local -A df_seen=()
+    for dotfile in "${dotfiles[@]}"; do
+        ! "${df_seen["$dotfile"]:-false}" || continue
+        df_seen["$dotfile"]=true && unique_dfs+=("$dotfile")
+    done
+    bdm.__installed_root_reasons root_reasons read "${unique_dfs[@]}"
+    [[ ${#root_reasons[@]} -eq 0 ]] ||
+        utils.sudo_auth "${root_reasons[@]}" || return 1
 
     # Find what to collect (each record once)
     local df_dir='' def='' i=0

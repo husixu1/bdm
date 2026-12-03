@@ -47,10 +47,18 @@ distro.distro() { (
     fi
 ); }
 
-distro.install_system_package_arch() { sudo --preserve-env pacman -S --noconfirm --needed "$@"; }
-distro.install_system_package_debian() { sudo --preserve-env apt install --yes "$@"; }
-distro.install_system_package_termux() { apt install --yes "$@"; }
-distro.install_system_package_linux() { log.err "General linux package not supported"; }
+distro.install_system_package_arch() {
+    utils.sudo --preserve-env pacman -S --noconfirm --needed "$@"
+}
+distro.install_system_package_debian() {
+    utils.sudo --preserve-env apt install --yes "$@"
+}
+distro.install_system_package_termux() {
+    apt install --yes "$@"
+}
+distro.install_system_package_linux() {
+    log.err "General linux package not supported"
+}
 
 distro.install_aur_package() {
     local err="AUR helper command not specified in config file."

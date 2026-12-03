@@ -507,7 +507,7 @@ bdm.__list_common_files() {
         local diff_cmd="$1" left="$BDM_PERSIST_DIR/$df_name/$2" right="$3"
         local filter="$4" loader="cat"
         [[ ! -f "$left" || ! -f "$right" ]] || {
-            [[ -r "$right" ]] || loader="sudo cat"
+            [[ -r "$right" ]] || loader="utils.sudo cat"
             $diff_cmd <(eval "$filter" <"$left") \
                 <(eval "$filter" < <($loader "$right"))
         }
