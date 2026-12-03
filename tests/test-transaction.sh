@@ -1934,25 +1934,52 @@ test_filter_changes() {
     assert_equals 'head -n 2' "${record[filter]}"
 } 1>&"$_OUT" 2>&1
 
+# The filter of a directory selects which of its entries are compared
 test_filter_directory() {
+    cp -r dir1 "$tgt_dir/d"
+    utils.compare_directories dir1 "$tgt_dir/d"
+    assert_equals 0 $?
+    # Hidden entries count
+    echo x >|"$tgt_dir/d/.hidden"
+    utils.compare_directories dir1 "$tgt_dir/d"
+    assert_not_equals 0 $?
+    utils.compare_directories dir1 "$tgt_dir/d" 'grep -v hidden'
+    assert_equals 0 $?
+
+    echo changed >|"$tgt_dir/d/dir2/file5"
+    utils.compare_directories dir1 "$tgt_dir/d" 'grep -v hidden'
+    assert_not_equals 0 $?
+    utils.compare_directories dir1 "$tgt_dir/d" 'grep -v "hidden\|^dir2"'
+    assert_equals 0 $?
+    # Only the dir itself dropped: its entries still compared
+    utils.compare_directories dir1 "$tgt_dir/d" 'grep -v "hidden\|^dir2$"'
+    assert_not_equals 0 $?
+    # A failing filter keeps all entries
+    local err=''
+    err="$(utils.compare_directories dir1 "$tgt_dir/d" 'false' 2>&1)"
+    assert_not_equals 0 $?
+    assert_matches ".*Filter 'false' on 'dir1' failed.*" "$err"
+
+    # A view with the kept entries (and their parent dirs) only
+    utils.filtered_dir_view "$tgt_dir/d" 'grep "file5\|file4"' "$tgt_dir/view"
+    assert_equals 0 $?
+    assert_equals "dir2 dir2/file5 file4" \
+        "$(cd "$tgt_dir/view" && find . -mindepth 1 | sed 's|^\./||' | sort | xargs)"
+    assert_equals "changed" "$(cat "$tgt_dir/view/dir2/file5")"
+
+    # Installed with a filter: no warning, the filtered out changes ignored
     transaction.start pkg
-    transaction.install_copy pkg dir1 "$tgt_dir/copy1" "$(id -u)" "$(id -g)" 755 '' 'head -n 1'
+    transaction.install_copy pkg dir1 "$tgt_dir/copy1" "$(id -u)" "$(id -g)" \
+        755 '' 'grep -v file6' 2>"$tgt_dir/err"
     assert_equals 0 $?
     transaction.commit pkg
     assert_equals 0 $?
-
-    exec 3<> <(:)
-    transaction.start pkg
-    transaction.install_copy pkg dir1 "$tgt_dir/copy1" "$(id -u)" "$(id -g)" 755 '' 'head -n 1' 2>&3
+    assert_equals "" "$(cat "$tgt_dir/err")"
+    echo changed >|"$tgt_dir/copy1/dir2/file6"
+    transaction.copy_correctly_installed dir1 "$tgt_dir/copy1" 'grep -v file6'
     assert_equals 0 $?
-    read -r -t1 -u3 stderr
-    assert_matches '.*cannot be applied on directory.*' "$stderr"
-
-    assert_equals 0 $?
-    transaction.commit pkg
-    assert_equals 0 $?
-    transaction.purge_leftovers pkg
-    assert_equals 0 $?
+    transaction.copy_correctly_installed dir1 "$tgt_dir/copy1"
+    assert_not_equals 0 $?
 } 1>&"$_OUT"
 
 test_erroneous_filter() {

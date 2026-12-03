@@ -88,28 +88,90 @@ utils.hash_file() {
     echo "${md5[0]}"
 }
 
+# Entries of a directory (hidden ones too) as paths relative to it, sorted.
+# $1: Directory
+# $2: Result array
+# shellcheck disable=SC2064
+utils.list_dir_entries() {
+    local -n __entries_ref="$2"
+    local __dir="${1%/}" __path=''
+    local __shopt='' && utils.shopt_save __shopt globstar dotglob nullglob failglob
+    trap "$__shopt trap - RETURN" RETURN
+    shopt -s globstar dotglob nullglob && shopt -u failglob
+    __entries_ref=()
+    # ('dir/**' includes 'dir/')
+    for __path in "$__dir"/**; do
+        [[ "$__path" == "$__dir/" ]] || __entries_ref+=("${__path#"$__dir"/}")
+    done
+}
+
+# Filter entries of a directory: it reads the entries (utils.list_dir_entries)
+# one per line, prints the ones to keep. Lines that are not entries are ignored.
+# $1: Directory
+# $2: Filter command (empty or 'cat': keep all)
+# $3: Result array
+utils.filter_dir_entries() {
+    local -n __kept_ref="$3"
+    local -a __all=()
+    utils.list_dir_entries "$1" __all
+    [[ -n "$2" && "$2" != cat && ${#__all[@]} -gt 0 ]] ||
+        { __kept_ref=("${__all[@]}") && return 0; }
+    local __out='' __line='' __e=''
+    __out="$(printf '%s\n' "${__all[@]}" | utils.run_filter "$2")" || {
+        log.err "Filter '$2' on '$1' failed, using 'cat' instead"
+        __kept_ref=("${__all[@]}") && return 0
+    }
+    local -A __keep=()
+    while IFS= read -r __line; do __keep["_$__line"]=true; done <<<"$__out"
+    __kept_ref=()
+    for __e in "${__all[@]}"; do
+        ! "${__keep["_$__e"]:-false}" || __kept_ref+=("$__e")
+    done
+}
+
+# Build a view of a directory with only the entries kept by a filter for diff
+# $1: Directory
+# $2: Filter command
+# $3: View directory to create (must not exist)
+utils.filtered_dir_view() {
+    local dir="${1%/}" view="$3" e='' a=''
+    [[ "${dir:0:1}" == / ]] || dir="$PWD/$dir"
+    local -a all=() kept=() drop=()
+    local -A keep=() needed=()
+    utils.list_dir_entries "$dir" all
+    utils.filter_dir_entries "$dir" "$2" kept
+    for e in "${kept[@]}"; do
+        keep["_$e"]=true
+        # Ancestors of a kept entry stay
+        a="$e" && while [[ "$a" == */* ]]; do
+            a="${a%/*}" && needed["_$a"]=true
+        done
+    done
+    for e in "${all[@]}"; do
+        "${keep["_$e"]:-false}" || "${needed["_$e"]:-false}" ||
+            drop+=("$view/$e")
+    done
+    cp -rs -- "$dir" "$view" 2>/dev/null
+    [[ -d "$view" ]] || { log.err "Failed to create '$view'." && return 1; }
+    [[ ${#drop[@]} -eq 0 ]] || rm -rf -- "${drop[@]}"
+}
+
 # $1: directory 1
 # $2: directory 2
+# $3: Filter of their entries (utils.filter_dir_entries), may be empty
 # return: 0 if they are the same, 1 otherwise
-# shellcheck disable=SC2064
 utils.compare_directories() {
-    local dir1="${1%/}" dir2="${2%/}" path1='' path2='' rel=''
-    local __shopt='' && utils.shopt_save __shopt globstar
-    trap "$__shopt trap - RETURN" RETURN
-    shopt -s globstar
+    local dir1="${1%/}" dir2="${2%/}" path1='' path2='' rel='' i=0
+    local -a list1=() list2=() files1=() files2=()
+    utils.filter_dir_entries "$dir1" "${3:-}" list1
+    utils.filter_dir_entries "$dir2" "${3:-}" list2
 
-    # Test whether two directories have same files ('dir/**' includes 'dir/')
-    local -a list1=("$dir1"/**) list2=("$dir2"/**)
+    # Same entries (both sorted), of the same types
     [[ ${#list1[@]} -eq ${#list2[@]} ]] || return 1
-    local -A rels2=()
-    for path2 in "${list2[@]}"; do rels2["_${path2#"$dir2"/}"]=true; done
-
-    local -a files1=() files2=()
-    for path1 in "${list1[@]}"; do
-        rel="${path1#"$dir1"/}"
-        "${rels2["_$rel"]:-false}" || return 1
-        path2="$dir2/$rel"
-        # Test type(path1) == type(path2)
+    for ((i = 0; i < ${#list1[@]}; ++i)); do
+        rel="${list1[i]}"
+        [[ "$rel" == "${list2[i]}" ]] || return 1
+        path1="$dir1/$rel" path2="$dir2/$rel"
         [[ -f "$path1" && -f "$path2" ]] ||
             [[ -d "$path1" && -d "$path2" ]] || return 1
         [[ ! -f "$path2" ]] || files1+=("$path1") files2+=("$path2")
@@ -117,7 +179,7 @@ utils.compare_directories() {
 
     # Test path1 == path2 for files (hashed in batches)
     local -A hashes1=() hashes2=()
-    local hash_1='' hash_2='' i=0
+    local hash_1='' hash_2=''
     cache.hash_files hashes1 "${files1[@]}"
     cache.hash_files hashes2 "${files2[@]}"
     for ((i = 0; i < ${#files1[@]}; ++i)); do

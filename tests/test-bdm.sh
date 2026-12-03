@@ -940,6 +940,42 @@ EOF
     unset CONF__bdm__diff_cmd
 } 1>&"$_OUT"
 
+# filter= of a directory selects its entries, e.g. to ignore generated files
+test_list_dir_filter() {
+    mkdir -p "$src_dir/data/plug"
+    echo "a" >|"$src_dir/data/plug/a.py"
+    cat >|"$src_dir/bootstrap.sh" <<EOF
+#!/bin/bash
+dotfile.install() {
+    L src=data tgt='$tgt_dir/data' filter='grep -v __pycache__'
+    C src=data tgt='$tgt_dir/copy' filter='grep -v __pycache__'
+}
+EOF
+    bdm.main install -y test
+    assert_equals 0 $?
+    local out='' strip='s/\x1b\[[0-9;]*m//g'
+
+    # Generated files: ignored
+    mkdir -p "$src_dir/data/plug/__pycache__" "$tgt_dir/copy/plug/__pycache__"
+    echo x >|"$src_dir/data/plug/__pycache__/a.pyc"
+    echo x >|"$tgt_dir/copy/plug/__pycache__/a.pyc"
+    out="$(bdm.main list -nh -d test 2>&1 | sed "$strip")"
+    assert_matches ".*\[✔✔\] L: data.*\[✔✔\] C: data.*" "$(tr '\n' ' ' <<<"$out")"
+    assert_not_matches ".*Diff.*" "$out"
+
+    # Other changes (hidden files too): listed, diffed without ignored ones
+    echo h >|"$tgt_dir/copy/.hidden"
+    out="$(bdm.main list -nh -f test 2>&1 | sed "$strip")"
+    assert_matches ".*\[✔\*\] C: data.*" "$(tr '\n' ' ' <<<"$out")"
+    rm -f -- "$tgt_dir/copy/.hidden"
+    echo "b" >|"$src_dir/data/plug/a.py"
+    out="$(bdm.main list -nh -d test 2>&1 | sed "$strip")"
+    assert_matches ".*\[\*✔\] C: data.*" "$(tr '\n' ' ' <<<"$out")"
+    assert_matches ".*Files cached/plug/a.py and new/plug/a.py differ.*" "$out"
+    assert_not_matches ".*pycache.*" "$out"
+    assert "[[ -z \"\$(find '$BDM_RUNTIME_DIR' -maxdepth 1 -name 'diff.*')\" ]]"
+} 1>&"$_OUT"
+
 test_list_group() {
     local repo="$HOME/.config/bdm/test"
     mkdir -p "$repo/test2" "$repo/test3"

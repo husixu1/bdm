@@ -508,7 +508,14 @@ bdm.__list_common_files() {
         [[ -f "$left" && -f "$right" ]] || {
             [[ $diff_cmd != diff && $diff_cmd != "diff "* ]] ||
                 diff_cmd+=" -qr"
-            $diff_cmd "$left" "$right"
+            [[ "$filter" != cat ]] || { $diff_cmd "$left" "$right"; return; }
+            # Directories: diff views of the entries kept by the filter
+            local view="$BDM_RUNTIME_DIR/diff.$BASHPID"
+            rm -rf -- "$view" && mkdir -p -- "$view" &&
+                utils.filtered_dir_view "$left" "$filter" "$view/cached" &&
+                utils.filtered_dir_view "$right" "$filter" "$view/new" &&
+                (cd -- "$view" && $diff_cmd cached new)
+            rm -rf -- "$view"
         }
     }
 

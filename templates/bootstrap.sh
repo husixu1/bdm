@@ -51,7 +51,10 @@ dotfile.install() {
     #   cond: Install condition: true, yes (any case) or a non-zero integer.
     #       Anything else (false, no, 0, empty) skips it.
     #   filter: Command (stdin to stdout) applied before comparing source and
-    #       target, e.g. to ignore lines an app rewrites. May use .prelude/.
+    #       target, e.g. to ignore lines an app rewrites. For a directory it
+    #       reads the entries' relative paths (sorted, one per line) and prints
+    #       those to compare, e.g. filter='grep -v __pycache__'.
+    #       May use functions from .prelude/.
 
     # e.g.
     # L src=a.conf tgt=/etc/a.conf bak=0

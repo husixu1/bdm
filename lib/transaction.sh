@@ -280,7 +280,6 @@ transaction.__warn_missing() { log.wrn "'$1' missing, reinstalling ..."; }
 transaction.__warn_already_installed() { log.wrn "'$1' --> '$2' already installed, adding record ..."; }
 transaction.__warn_modified_externally() { log.wrn "Target '$1' modified externally."; }
 transaction.__warn_not_recorded() { log.wrn "'$1' is not recorded, Removing anyway ..."; }
-transaction.__warn_filter_applied_on_dir() { log.wrn "Filter ($1) cannot be applied on directory ($2)."; }
 
 ## Cache/utility functions #####################################################
 
@@ -330,9 +329,8 @@ transaction.check_cache() {
         transaction.__filter_compare "$2" "$BDM_PERSIST_DIR/$1/$3" "$4"
         return $?
     elif [[ -d "$2" ]]; then
-        # Compare directories
-        [[ ! "$4" ]] || transaction.__warn_filter_applied_on_dir "$4" "$2"
-        utils.compare_directories "$2" "$BDM_PERSIST_DIR/$1/$3" || return 1
+        # Compare directories (the filter selects their entries)
+        utils.compare_directories "$2" "$BDM_PERSIST_DIR/$1/$3" "$4" || return 1
     else
         # block/character devices are not supported
         return 1
@@ -465,7 +463,7 @@ transaction.copy_correctly_installed() {
             transaction.__filter_compare "$2" "$1" "$3"
             return $?
         }
-        utils.compare_directories "$1" "$2"
+        utils.compare_directories "$1" "$2" "$3"
     }
 }
 
