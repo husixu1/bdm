@@ -475,11 +475,13 @@ utils.encrypt_file() {
 # Note: The out file will be overwritten if it exists,
 # and will be deleted if decryption fails, regardless of its previous status.
 utils.decrypt_file() {
-    local key="$1" infile="$2" outfile="$3" params='' iters='' fd=''
+    local key="$1" infile="$2" outfile="$3" params='' iters='' fd='' ret=0
     command -v openssl >/dev/null || { log.err "openssl not found" && return 1; }
     [[ -e "$infile" ]] || { log.err "Input file '$infile' does not exist" && return 1; }
-    # Make a file descriptor to support both file and pipe
+    # Make a file descriptor to support both file and pipe, closed on return
     exec {fd}<"$infile" || { log.err "Cannot read '$infile'" && return 1; }
+    # shellcheck disable=SC2064
+    trap "exec $fd<&-; trap - RETURN" RETURN
     # Readonly necessary params ($fd is a pipe, we cannot read twice)
     IFS= read -r -d ':' params <&"$fd"
     { params="$(printf %s "$params" | base64 -d -w0 2>/dev/null)" &&
@@ -488,9 +490,11 @@ utils.decrypt_file() {
     [[ "$iters" -gt 0 ]] || { log.err "Invalid iters '$iters'" && return 1; }
     openssl enc -d -aes-256-cbc -base64 -A -iter "$iters" -pbkdf2 \
         -pass file:<(builtin printf %s "$key") \
-        -out "$outfile" <&"$fd" ||
-        { res=$? && { [[ ! -f "${outfile}" ]] || rm -f -- "${outfile:?}"; } && return $res; }
-    exec {fd}<&-
+        -out "$outfile" <&"$fd" || {
+        ret=$?
+        [[ ! -f "$outfile" ]] || rm -f -- "${outfile:?}"
+        return "$ret"
+    }
 }
 
 # Run command in a clean non-interactive-login shell

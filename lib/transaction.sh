@@ -859,7 +859,7 @@ transaction.fingerprint_template() {
 # $6 (optional): conflict policy
 # shellcheck disable=SC2034
 transaction.__prelude.install_link() {
-    local src tgt uid gid perm uuid conflict
+    local src tgt uid gid perm uuid conflict filter
     src="$(realpath --relative-base=. "$2")"
     tgt="$(realpath -ms "$3")"
     utils.resolve_uid "$4" uid ||
@@ -993,7 +993,7 @@ transaction.__prelude.install_link() {
 # $8 (optional): filter
 # shellcheck disable=SC2034
 transaction.__prelude.install_copy() {
-    local src tgt uid gid perm uuid src_type conflict
+    local src tgt uid gid perm uuid src_type conflict filter
     src="$(realpath --relative-base=. "$2")"
     tgt="$(realpath -ms "$3")"
     utils.resolve_uid "$4" uid ||
@@ -1060,7 +1060,7 @@ transaction.__prelude.install_copy() {
         ! transaction.copy_correctly_installed "$src" "$tgt" "$filter" || {
             # If src != cache, update cache
             uuid="$old_src_cache"
-            delete=''
+            local delete=''
             transaction.check_cache "$txn_name" "$src" "$old_src_cache" "$filter" || {
                 uuid="$(transaction.add_cache "$txn_name" "$src")" || {
                     transaction.__error_cache_failed "$src"
@@ -1145,7 +1145,7 @@ transaction.__prelude.install_copy() {
 # $7: (optional) filter
 # shellcheck disable=SC2064
 transaction.__prelude.install_template() {
-    local src tgt uid gid perm conflict
+    local src tgt uid gid perm conflict filter
     src="$(realpath --relative-base=. "$2")"
     tgt="$(realpath -ms "$3")"
     utils.resolve_uid "$4" uid ||
