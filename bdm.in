@@ -157,7 +157,9 @@ bdm.__import_libraries() {
     local -a libs=(
         BPT UTILS DISTRO DB BOOTSTRAP CACHE TRANSACTION DEPS DOTFILE
         BDM_NEW BDM_INSTALL BDM_LIST)
-    local -a templates=(BOOTSTRAP BOOTSTRAP_SHORT)
+    local -a templates=(
+        BOOTSTRAP BOOTSTRAP_SHORT INIT_BDMRC INIT_PROFILE
+        INIT_PRELUDE INIT_EXAMPLE_BOOTSTRAP INIT_EXAMPLE_CONF)
 
     # Extract only if libraries of this build are not extracted yet. Extract
     # to a temporary dir first, so that an interrupted extraction is not used.
@@ -232,19 +234,22 @@ bdm.__init_directories() {
     }
 }
 
+# $1: true if an rc file is required (all commands but `init`)
 bdm.__setup() {
     bdm.__prereq_checks
     bdm.__init_runtime
     bdm.__import_libraries || exit 1
     bdm.__add_runtime_cleanup_hook
     bdm.__init_directories
-    bdm.__read_rc_file ''
+    bdm.__read_rc_file '' "$1"
 }
 
 # Body #########################################################################
 ################################################################################
 bdm.main() {
-    bdm.__setup
+    local rc_required=true
+    [[ "${1:-}" != init ]] || rc_required=false
+    bdm.__setup "$rc_required"
 
     [[ $# -eq 0 ]] && { bdm.__print_help && return 0; }
 
@@ -273,6 +278,7 @@ bdm.main() {
     n | new) bdm.new "$@" ;;
     E | encrypt) bdm.encrypt "$@" ;;
     D | decrypt) bdm.decrypt "$@" ;;
+    init) bdm.init "$@" ;;
     *)
         log.err "Command '$cmd' not recognized."
         bdm.__print_help
@@ -283,6 +289,7 @@ bdm.main() {
 
 # Read rc file and store results to file specified by $1
 # $1 (optional): file to store the results. Defaults to $BDM_RC_RESULT.
+# $2: true to fail if no rc file is found
 # shellcheck disable=SC2174
 bdm.__read_rc_file() {
     local bdm_rc='' global_cfgs_cmd=''
@@ -308,15 +315,17 @@ bdm.__read_rc_file() {
         bdm_rc="$f"
         { utils.clean_run . '' "Error reading rc file $f" || return 1; } < <(
             echo "source ${f@Q} || exit 1"
-            echo "for var in \"\${!CONF__@}\" \"\${!PRIV__@}\"; do"
-            echo "    typeset -p \"\${var}\""
+            # (a name no rc file uses: e.g. a leftover nameref `var`)
+            echo "for __bdm_rc_var in \"\${!CONF__@}\" \"\${!PRIV__@}\"; do"
+            echo "    typeset -p \"\${__bdm_rc_var}\""
             echo "done >>${result_file@Q}"
         )
     done
 
-    [[ -n $bdm_rc ]] || {
+    [[ -n $bdm_rc ]] || ! "$2" || {
         log.err "Cannot find rc file at following locations:"
         for f in "${bdm_rc_paths[@]}"; do log.err "  - $f"; done
+        log.err "Run \`${__BDM_SOURCE##*/} init\` to create one."
         exit 1
     }
 
@@ -371,6 +380,7 @@ bdm.__print_help() {
     echo "  ${BDM_CMD} ${U}CMD2${N} [OPTIONS] ${U}<file>${N} ..."
     echo "    ${U}CMD2${N} = info | edit | encrypt | decrypt | collect --add"
     echo
+    echo "  ${BDM_CMD} init"
     echo "  ${BDM_CMD} new [OPTIONS] ${U}<name>${N}"
     echo "  ${BDM_CMD} prune [OPTIONS]"
     echo "  ${BDM_CMD} -h | --help | -v | --version"
@@ -455,6 +465,9 @@ bdm.__print_help() {
     echo "       Name of the dotfile to add files to (required)."
     echo
     echo "${B}OTHER COMMANDS & OPTIONS${N}"
+    echo "  init ${D}(set up the dotfile root: bdmrc, profile, preludes, an example)${N}"
+    echo "    e.g. ${BDM_CMD} init"
+    echo
     echo "  n, new ${D}(create a dotfile)${N}"
     echo "    -s, --short"
     echo "       Use the short template."

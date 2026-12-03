@@ -278,3 +278,56 @@ bdm.decrypt() {
         utils.decrypt_file "$passwd" "$file" "${file%.bdmenc}"
     done
 }
+
+# Write a file unless it exists (never overwrite)
+# $1: File
+# $2: Content
+bdm.__init_file() {
+    [[ ! -e "$1" && ! -L "$1" ]] || {
+        log.inf "Kept '$1' (exists)"
+        return 0
+    }
+    { mkdir -p -- "${1%/*}" && printf '%s\n' "$2" >"$1"; } || {
+        log.err "Failed to create '$1'."
+        return 1
+    }
+    log.inf "Created '$1'"
+}
+
+# Initialize the dotfile root. Existing files are kept, so it is safe to rerun
+bdm.init() {
+    [[ $# -eq 0 ]] || { log.err "init takes no arguments." && return 1; }
+    local root="$BDM_DOTFILE_ROOT" tpl="$BDM_LIBDIR/templates" content=''
+    local machine_id='' profile='' date_str='' example_dir=''
+    [[ ! -r /etc/machine-id ]] || machine_id="$(</etc/machine-id)"
+    printf -v date_str '%(%F)T' -1
+    log.inf "Initializing '$root'"
+
+    content="$(<"$tpl/init_bdmrc")" &&
+        bdm.__init_file "$root/bdmrc" "$content" || return 1
+
+    # Named as bdmrc looks for it
+    profile="$root/.profile/bdmrc-$HOSTNAME${machine_id:+-$machine_id}"
+    content="$(<"$tpl/init_profile")" || return 1
+    content="${content//@HOSTNAME@/$HOSTNAME}"
+    content="${content//@DISTRO@/$DISTRO}"
+    content="${content//@MACHINE_ID@/${machine_id:-unknown}}"
+    content="${content//@DATE@/$date_str}"
+    bdm.__init_file "$profile" "$content" || return 1
+
+    content="$(<"$tpl/init_prelude")" &&
+        bdm.__init_file "$root/.prelude/default.sh" "$content" || return 1
+
+    # The example dotfile, in the first repository (or a new one)
+    utils.find_dotfile_dir example example_dir || {
+        local -a repos=()
+        utils.get_repo_names repos
+        example_dir="$root/${repos[0]:-dotfiles}/example"
+    }
+    content="$(<"$tpl/init_example_bootstrap")" &&
+        bdm.__init_file "$example_dir/bootstrap.sh" "$content" || return 1
+    content="$(<"$tpl/init_example_conf")" &&
+        bdm.__init_file "$example_dir/hello.conf" "$content" || return 1
+
+    log.inf "Done. Try \`${__BDM_SOURCE##*/} install example\`."
+}

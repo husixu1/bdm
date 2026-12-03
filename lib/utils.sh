@@ -528,6 +528,19 @@ utils.clean_run() {
     return "$__clean_run_res"
 }
 
+# export parent environmetn variables for hooks (and preludes):
+# ${@}: Variable names, or patterns (e.g. 'XDG_*')
+utils.import_env() {
+    local __pat='' __var=''
+    for __pat in "$@"; do
+        for __var in "${!__BDM_ENV[@]}"; do
+            # shellcheck disable=SC2053 # a pattern
+            [[ "$__var" == $__pat ]] || continue
+            export "$__var=${__BDM_ENV["$__var"]}"
+        done
+    done
+}
+
 # Util functions exposed to post_(un)install(_all) and deps with method=func
 # Print: code to be sourced in the clean_run environment
 # $1: Package name. If provided, will import package-specific variables
@@ -542,10 +555,20 @@ utils.clean_run_prelude() {
     echo "[[ ! -f ~/.bash_login   ]] || source ~/.bash_login"
     echo "[[ ! -f ~/.profile      ]] || source ~/.profile"
     echo "[[ ! -f ~/.bashrc       ]] || source ~/.bashrc"
-    local var='' # Import bdm global variables (XDG_* for X11 support)
-    for var in XCHOME DISTRO "${!XDG_@}"; do
+    local var='' # Import bdm global variables
+    for var in XCHOME DISTRO; do
         echo "export $var=${!var@Q}"
     done
+    # The environment bdm runs in, not exported: preludes import what hooks
+    # need with utils.import_env (see templates/init_prelude.sh)
+    local -a env_vars=()
+    mapfile -t env_vars < <(compgen -e)
+    echo "declare -A __BDM_ENV=("
+    for var in "${env_vars[@]}"; do
+        [[ ! -v "$var" ]] || echo "    [${var@Q}]=${!var@Q}"
+    done
+    echo ")"
+    typeset -fp utils.import_env
     # import package_specific variables
     [[ -z "$pkg_name" ]] || {
         echo "[[ ! -f ${BDM_RUNTIME_DIR@Q}/dvar/${c_name@Q} ]] ||"
@@ -554,16 +577,39 @@ utils.clean_run_prelude() {
     # Import the log functions
     typeset -fp log.__print log.err log.wrn log.inf
     # Import user-custom preludes
-    local __shopt='' && utils.shopt_save __shopt nullglob dotglob failglob
-    shopt -s nullglob dotglob && shopt -u failglob
-    local -a preludes=("$BDM_DOTFILE_ROOT/.prelude/"*.sh)
-    eval "$__shopt"
+    local -a preludes=()
     local prelude=''
+    utils.prelude_files preludes
     for prelude in "${preludes[@]}"; do
-        [[ -f "$prelude" ]] || continue
         echo "source ${prelude@Q} || { log.err 'Failed to load '${prelude@Q}; exit 1; }"
     done
 }
+
+# User preludes, sourced before hooks and filters
+# $1: Result array
+utils.prelude_files() {
+    local -n __preludes_ref="$1"
+    local __shopt='' __f='' && utils.shopt_save __shopt nullglob dotglob failglob
+    shopt -s nullglob dotglob && shopt -u failglob
+    local -a __files=("$BDM_DOTFILE_ROOT/.prelude/"*.sh)
+    eval "$__shopt"
+    __preludes_ref=()
+    for __f in "${__files[@]}"; do [[ ! -f "$__f" ]] || __preludes_ref+=("$__f"); done
+}
+
+# Run an install command's filter with user's preludes loaded
+# $1: Filter command
+utils.run_filter() (
+    local -a preludes=()
+    local prelude=''
+    utils.prelude_files preludes
+    for prelude in "${preludes[@]}"; do
+        # shellcheck source=/dev/null
+        source "$prelude" >/dev/null </dev/null ||
+            { log.err "Failed to load '$prelude'" && exit 1; }
+    done
+    eval "$1"
+)
 
 # Logging ######################################################################
 ################################################################################

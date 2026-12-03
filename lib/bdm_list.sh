@@ -502,8 +502,8 @@ bdm.__list_common_files() {
         local filter="$4" loader="cat"
         [[ ! -f "$left" || ! -f "$right" ]] || {
             [[ -r "$right" ]] || loader="utils.sudo cat"
-            $diff_cmd <(eval "$filter" <"$left") \
-                <(eval "$filter" < <($loader "$right"))
+            $diff_cmd <(utils.run_filter "$filter" <"$left") \
+                <(utils.run_filter "$filter" < <($loader "$right"))
         }
         [[ -f "$left" && -f "$right" ]] || {
             [[ $diff_cmd != diff && $diff_cmd != "diff "* ]] ||

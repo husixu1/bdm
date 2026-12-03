@@ -1064,7 +1064,7 @@ test_rc_files_order() {
     sudo tee /etc/bdmrc >/dev/null <<<$'CONF__t__a=etc\nCONF__t__b=etc\nCONF__t__c=etc'
     cat >|"$HOME/.bdmrc" <<<$'CONF__t__a=home'
     __test.update_bdmrc <<<$'CONF__t__a=xc\nCONF__t__b=xc'
-    bdm.__read_rc_file
+    bdm.__read_rc_file '' true
     local ret=$?
     sudo rm -f /etc/bdmrc
     rm -f "$HOME/.bdmrc"
@@ -1291,6 +1291,77 @@ EOF
     output="$(bdm.main list --tree test1)"
     assert_equals 0 $?
     assert_matches 'tree:.*test1.*test2.*test3.*test3.*' "$output"
+} 1>&"$_OUT"
+
+test_init() {
+    local root="$HOME/.config/bdm" machine_id='' out=''
+    [[ ! -r /etc/machine-id ]] || machine_id="$(</etc/machine-id)"
+    local profile="$root/.profile/bdmrc-$HOSTNAME${machine_id:+-$machine_id}"
+    # An empty dotfile root (no repository, no bdmrc)
+    rm -f "$root/bdmrc"
+    rm -rf "${src_dir%/*}"
+
+    # Other commands need a bdmrc: they point to init
+    out="$( (bdm.main list) 2>&1)"
+    assert_not_equals 0 $?
+    assert_matches ".*Run \`bdm init\` to create one.*" "$out"
+
+    out="$(bdm.main init 2>&1 | sed 's/\x1b\[[0-9;]*m//g')"
+    assert_equals 0 $?
+    assert "[[ -f '$root/bdmrc' && -f '$profile' ]]"
+    assert "[[ -f '$root/.prelude/default.sh' ]]"
+    assert "[[ -f '$root/dotfiles/example/bootstrap.sh' && -f '$root/dotfiles/example/hello.conf' ]]"
+    assert_matches ".*Hello from $HOSTNAME!.*" "$(cat "$profile")"
+    assert_equals 5 "$(grep -c "Created '" <<<"$out")"
+
+    # Run again: nothing is overwritten
+    echo "# mine" >>"$root/bdmrc"
+    out="$(bdm.main init 2>&1 | sed 's/\x1b\[[0-9;]*m//g')"
+    assert_equals 0 $?
+    assert_equals 5 "$(grep -c "Kept '" <<<"$out")"
+    assert_equals "# mine" "$(tail -n 1 "$root/bdmrc")"
+    bdm.main init extra >/dev/null 2>&1
+    assert_not_equals 0 $?
+
+    # The example installs, with the greeting from the profile
+    out="$(bdm.main install -y -s example 2>&1)"
+    assert_equals 0 $?
+    assert_equals "greeting=Hello from $HOSTNAME!" "$(tail -n 1 "$HOME/.config/bdm-example/hello.conf")"
+    assert_matches ".*Installed: Hello from $HOSTNAME!.*" "$(tr '\n' ' ' <<<"$out")"
+
+    # Its filter (a function from .prelude/) ignores changed comments
+    local conf="$HOME/.config/bdm-example/hello.conf"
+    sed -i 's/^# .*/# changed/' "$conf"
+    out="$(bdm.main list -nh -f example 2>&1 | sed 's/\x1b\[[0-9;]*m//g')"
+    assert_matches ".*\[✔✔\] T: hello.conf.*" "$(tr '\n' ' ' <<<"$out")"
+    assert_not_matches ".*Filter.*failed.*" "$out"
+    echo "color=never" >>"$conf"
+    out="$(bdm.main list -nh -f example 2>&1 | sed 's/\x1b\[[0-9;]*m//g')"
+    assert_matches ".*\[✔\*\] T: hello.conf.*" "$(tr '\n' ' ' <<<"$out")"
+    bdm.main uninstall -y -f example >/dev/null
+    assert "[[ ! -e '$HOME/.config/bdm-example' ]]"
+} 1>&"$_OUT"
+
+# Hooks run in a clean environment: the session's variables are imported by
+# the prelude (from `bdm init`), not passed directly
+test_hook_env() {
+    cat >|"$src_dir/bootstrap.sh" <<EOF
+#!/bin/bash
+dotfile.install() { :; }
+dotfile.post_install() {
+    echo "display=\$DISPLAY xdg=\$XDG_TEST_DIR lang=\$LC_TEST" >|'$tgt_dir/env'
+}
+EOF
+    local -x DISPLAY=':99' XDG_TEST_DIR='/x y' LC_TEST="it's"
+    bdm.main install -y -s test >/dev/null 2>&1
+    assert_equals "display= xdg= lang=" "$(cat "$tgt_dir/env")"
+
+    mkdir -p "$HOME/.config/bdm/.prelude"
+    cat "$BDM_LIBDIR/templates/init_prelude" >|"$HOME/.config/bdm/.prelude/env.sh"
+    echo "utils.import_env 'LC_*'" >>"$HOME/.config/bdm/.prelude/env.sh"
+    bdm.main install -y -s test >/dev/null 2>&1
+    assert_equals "display=:99 xdg=/x y lang=it's" "$(cat "$tgt_dir/env")"
+    rm -rf "$HOME/.config/bdm/.prelude"
 } 1>&"$_OUT"
 
 test_help() {

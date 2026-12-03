@@ -50,6 +50,8 @@ dotfile.install() {
     #       <0: force overwrite, no backup.
     #   cond: Install condition: true, yes (any case) or a non-zero integer.
     #       Anything else (false, no, 0, empty) skips it.
+    #   filter: Command (stdin to stdout) applied before comparing source and
+    #       target, e.g. to ignore lines an app rewrites. May use .prelude/.
 
     # e.g.
     # L src=a.conf tgt=/etc/a.conf bak=0

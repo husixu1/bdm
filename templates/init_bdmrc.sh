@@ -26,27 +26,27 @@ declare -A CONF__bdm=(
 
     # Path to the file that stores the encryption password
     # If left empty, will ask for password when decrypting is needed.
-    [openssl_keyfile]=
+    [openssl_keyfile]=""
 
     # Max number of parallel jobs when building the dotfile cache.
     # (Default: number of CPU cores if not specified)
-    [max_jobs]=
+    [max_jobs]=""
 
     # Command to show file differences with (`bdm list -d`), called as
     # `<diff_cmd> <old> <new>`. Can be overridden with `-dc <cmd>`.
     # e.g. "diff --color", "git diff --no-index". (Default: diff)
-    [diff_cmd]=
+    [diff_cmd]=""
 )
 
 # pkgsrc configs
 declare -A CONF__pkgsrc=(
     # Path to the pkgsrc installation dir
     # Path can be relative (to the root of the repo), or absolute
-    [src_root]=
+    [src_root]=""
 
     # Path to the pkgsrc installation dir
     # Path must be absolute and contains no symlinks
-    [prefix]=
+    [prefix]=""
 
     # Custom additional pkgsrc packages for userland dotfile management
     # use '~' at the beginning of the path to represent $HOME
@@ -59,3 +59,17 @@ for var_name in "${!CONF__@}"; do
     # e.g. CONF__bdm[depends] -> CONF__bdm__depends
     for key in "${!var[@]}"; do declare "${var_name}__${key}"="${var[$key]}"; done
 done
+unset -n var
+unset var_name key
+
+# Import per-machine settings (profiles)
+__bdm_machine_id=''
+[[ ! -r /etc/machine-id ]] || __bdm_machine_id="$(</etc/machine-id)"
+for __bdm_profile in \
+    "${BASH_SOURCE[0]%/*}/.profile/bdmrc-$HOSTNAME-$__bdm_machine_id" \
+    "${BASH_SOURCE[0]%/*}/.profile/bdmrc-$HOSTNAME" \
+    "${BASH_SOURCE[0]%/*}/.profile/bdmrc-default"; do
+    # shellcheck source=/dev/null
+    [[ ! -f "$__bdm_profile" ]] || { source "$__bdm_profile" && break; }
+done
+unset __bdm_machine_id __bdm_profile

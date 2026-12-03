@@ -140,7 +140,7 @@ CONF__pkg__d=(1 2 3)
 CONF__pkg__b=42
 DEF
 
-    bdm.__read_rc_file
+    bdm.__read_rc_file '' true
     transaction.start pkg
     transaction.install_copy pkg file1 "$tgt_dir/file1_copy" "$(id -u)" "$(id -g)"
     transaction.commit pkg
@@ -1844,7 +1844,7 @@ test_install_template_with_filter() {
 CONF__pkg__b=99
 CONF__pkg__a=1
 ABC
-    bdm.__read_rc_file
+    bdm.__read_rc_file '' true
 
     transaction.start pkg
     transaction.install_template pkg tpl1 "$tgt_dir/rendered1" "$(id -u)" "$(id -g)" 644 '' 'cut -d" " -f1'
@@ -1860,7 +1860,7 @@ ABC
 CONF__pkg__b=42
 CONF__pkg__a=2
 ABC
-    bdm.__read_rc_file
+    bdm.__read_rc_file '' true
 
     transaction.start pkg
     transaction.install_template pkg tpl1 "$tgt_dir/rendered1" "$(id -u)" "$(id -g)" 644 '' 'cut -d" " -f1'

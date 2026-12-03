@@ -349,7 +349,7 @@ test_dotfile_vars() {
     CONF__test3__var5=pqr
     CONF__test3__var6=stu
 EOF
-    bdm.__read_rc_file
+    bdm.__read_rc_file '' true
 
     mkdir -p "$BDM_DOTFILE_ROOT/test/test3"
     cat >|"$BDM_DOTFILE_ROOT/test/test3/bootstrap.sh" <<EOF
@@ -383,13 +383,13 @@ EOF
 
 test_dotfile_invalid_vars() {
     # Add a dotfile
-    bdm.__read_rc_file
+    bdm.__read_rc_file '' true
     cat >|"$HOME/.config/bdmrc" <<EOF
     CONF__test3__var2=999
     CONF__test3__var3=asd
     CONF__test3__var5=fgh
 EOF
-    bdm.__read_rc_file
+    bdm.__read_rc_file '' true
 
     mkdir -p "$BDM_DOTFILE_ROOT/test/test3"
     cat >|"$BDM_DOTFILE_ROOT/test/test3/bootstrap.sh" <<EOF

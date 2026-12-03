@@ -295,7 +295,7 @@ transaction.__filter_compare() {
     [[ -r "$1" ]] || loader=sudo run=utils.sudo
     [[ "$filter" != cat ]] || cache.hash_file "$1" hash_1 "$loader"
     [[ "$filter" == cat ]] ||
-        hash_1="$(set -o pipefail && $run cat "$1" | eval "$filter" | utils.hash_file -)" || {
+        hash_1="$(set -o pipefail && $run cat "$1" | utils.run_filter "$filter" | utils.hash_file -)" || {
         log.err "Filter '$filter' on '$1' failed, using 'cat' instead"
         cache.hash_file "$1" hash_1 "$loader"
     }
@@ -304,7 +304,7 @@ transaction.__filter_compare() {
     [[ -r "$2" ]] || loader=sudo run=utils.sudo
     [[ "$filter" != cat ]] || cache.hash_file "$2" hash_2 "$loader"
     [[ "$filter" == cat ]] ||
-        hash_2="$(set -o pipefail && $run cat "$2" | eval "$filter" | utils.hash_file -)" || {
+        hash_2="$(set -o pipefail && $run cat "$2" | utils.run_filter "$filter" | utils.hash_file -)" || {
         log.err "Filter '$filter' on '$2' failed, using 'cat' instead"
         cache.hash_file "$2" hash_2 "$loader"
     }
