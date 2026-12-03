@@ -816,6 +816,22 @@ EOF
     assert "[[ ! -e '$tgt_dir/copy1' && ! -e '$tgt_dir/copy2' ]]"
 } 1>&"$_OUT"
 
+# Dotfiles and tags named like phony tags can't be selected: warned
+test_phony_tag_names() {
+    local other="$HOME/.config/bdm/test2"
+    mkdir -p "$other/old"
+    cat >|"$other/old/bootstrap.sh" <<<$'#!/bin/bash\ndotfile.install() { :; }'
+    cat >|"$src_dir/bootstrap.sh" <<<$'#!/bin/bash\ndotfile.tags() { T x new; }'
+
+    local stderr=''
+    stderr="$(bdm.main list 2>&1 >/dev/null)"
+    stderr="$(tr -s ' \n' '  ' <<<"$stderr")"
+    assert_matches ".*Dotfile '$other/old' can't be selected: 'old' is a phony tag.*" "$stderr"
+    assert_matches ".*test: Tag 'new' can't be selected.*" "$stderr"
+    assert_not_matches ".*Tag 'x'.*" "$stderr"
+    rm -rf "${other:?}"
+} 1>&"$_OUT"
+
 test_duplicate_dotfiles() {
     local other="$HOME/.config/bdm/test2"
     mkdir -p "$other/test" "$other/a-b" "$other/a.b"

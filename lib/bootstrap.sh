@@ -291,6 +291,11 @@ bootstrap.parse_tag() {
         log.err "$df_name: Unknown command '$cmd' in '$full_cmd' in dotfile.tags()"
         return 1
     }
+    local tag=''
+    for tag in "${cmd_args[@]:1}"; do
+        [[ ! "$tag" =~ ^(all|old|new)$ ]] ||
+            log.wrn "$df_name: Tag '$tag' can't be selected (a phony tag), rename it."
+    done
 
     "$process_fn" "${cmd_args[@]}"
 }

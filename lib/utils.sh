@@ -300,7 +300,8 @@ utils.find_dotfile_dir() {
 }
 
 # Warn about dotfiles that share a name across repos. The first one found wins.
-# Also warn about different same canonical name (e.g. `a-b` vs `a.b`).
+# Also warn about different same canonical name (e.g. `a-b` vs `a.b`), and
+# about names of phony tags (all, old, new), which hide such dotfiles.
 # return: 1 if any conflict is found, 0 otherwise
 utils.check_duplicate_dotfiles() {
     local -a repo_names=() bs_files=()
@@ -324,6 +325,10 @@ utils.check_duplicate_dotfiles() {
             ret=1 && continue
         }
         seen["$df"]="$dir"
+        [[ ! "$df" =~ ^(all|old|new)$ ]] || {
+            log.wrn "Dotfile '$dir' can't be selected: '$df' is a phony tag, rename it."
+            ret=1
+        }
         utils.canonical_pkg_name "$df" c_name
         [[ -z "${seen_c["$c_name"]}" ]] || {
             log.wrn "Dotfiles '${seen_c["$c_name"]}' and '$dir' share the " \
