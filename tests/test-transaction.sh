@@ -1498,6 +1498,60 @@ test_forced_install_rollback() {
     assert_equals "some cat" "$(cat "$tgt_dir/tgt1")"
 } 1>&"$_OUT"
 
+# A forcibly replaced managed target that was modified is restored as it was
+test_forced_install_managed_rollback() {
+    transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/tgt1" "$(id -u)" "$(id -g)" 644
+    assert_equals 0 $?
+    transaction.commit pkg
+    echo "modified" >>"$tgt_dir/tgt1"
+    echo "some dog" >>"$tgt_dir/tgt2"
+
+    transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/tgt1" "$(id -u)" "$(id -g)" 644 -1
+    assert_equals 0 $?
+    assert_no_diff file1 "$tgt_dir/tgt1"
+    # This one should fail
+    transaction.install_copy pkg file2 "$tgt_dir/tgt2" "$(id -u)" "$(id -g)" 644
+    assert_not_equals 0 $?
+    transaction.rollback pkg
+    assert_equals 0 $?
+    assert_no_diff <(cat file1 && echo modified) "$tgt_dir/tgt1"
+} 1>&"$_OUT" 2>&1
+
+test_forced_uninstall() {
+    transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/tgt1" "$(id -u)" "$(id -g)" 644
+    transaction.install_copy pkg file2 "$tgt_dir/tgt2" "$(id -u)" "$(id -g)" 644
+    transaction.commit pkg
+    echo "modified" >>"$tgt_dir/tgt2"
+
+    # Not forced: fails on the modified target
+    transaction.start pkg
+    transaction.uninstall pkg
+    assert_not_equals 0 $?
+    transaction.rollback pkg
+
+    # Forced, rolled back: restored as they were
+    transaction.start pkg
+    transaction.uninstall pkg true
+    assert_equals 0 $?
+    assert_fail "[[ -e '$tgt_dir/tgt1' || -e '$tgt_dir/tgt2' ]]"
+    transaction.rollback pkg
+    assert_equals 0 $?
+    assert_no_diff file1 "$tgt_dir/tgt1"
+    assert_no_diff <(cat file2 && echo modified) "$tgt_dir/tgt2"
+
+    # Forced, committed
+    transaction.start pkg
+    transaction.uninstall pkg true
+    assert_equals 0 $?
+    transaction.commit pkg
+    transaction.purge_leftovers pkg true
+    assert_fail "[[ -e '$tgt_dir/tgt1' || -e '$tgt_dir/tgt2' ]]"
+    assert_fail "[[ -f '$BDM_DB_DIR/pkg.db' ]]"
+} 1>&"$_OUT" 2>&1
+
 test_backup_not_managed_file() {
     # Create file in advance
     echo "some random text" >|"$tgt_dir/tgt1"

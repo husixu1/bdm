@@ -4,6 +4,21 @@
 # shellcheck source=cache.sh
 # shellcheck disable=SC2178
 
+# Ask for confirmation
+# $1: true to skip asking (--yes)
+# $2: default answer, Y or N
+bdm.__confirm() {
+    ! "$1" || return 0
+    local ans=''
+    [[ "$2" == Y ]] || {
+        read -r -p "Proceed? [y/N]: " ans
+        [[ "$ans" == [yY] ]]
+        return
+    }
+    read -r -p "Proceed? [Y/n]: " ans
+    [[ "$ans" != [nN] ]]
+}
+
 # $1: Name of list options directory
 # $2: Name of list dotfiles array
 # ${@:3}: Options and dotfiles
@@ -17,6 +32,7 @@ bdm.__install_parse_options() {
         -c | --check-depends) __options_ref['depends']='check' ;;
         -i | --install-depends) __options_ref['depends']='install' ;;
         -y | --yes) __options_ref['yes']=true ;;
+        -f | --force) __options_ref['force']=true ;;
         -*)
             log.err "Option $1 unrecognized"
             return 1
@@ -36,7 +52,8 @@ bdm.__install_parse_options() {
 bdm.install() {
     local -A install_options=(
         [depends]="${CONF__bdm__depends:-check}"
-        [yes]=false # skip confirmation
+        [yes]=false   # skip confirmation
+        [force]=false # overwrite conflicting targets
     )
     local -a dotfiles=()
     bdm.__install_parse_options install_options dotfiles "$@" || return
@@ -69,11 +86,13 @@ bdm.install() {
     }
 
     echo "dotfiles to install: ${dotfiles[*]}"
-    "${install_options[yes]}" || {
-        local ans=''
-        read -r -p "Proceed? [Y/n]: " ans
-        [[ $ans != n ]] || return 0
+    local default=Y
+    ! "${install_options[force]}" || {
+        log.wrn "Forced: conflicting targets (modified, or not managed by bdm)" \
+            "will be overwritten, unless they are installed with backups."
+        default=N
     }
+    bdm.__confirm "${install_options[yes]}" "$default" || return 0
 
     # Dotfile installation #####################################################
     local bootstrap_path='' bs_dir='' dotfile=''
@@ -129,7 +148,7 @@ bdm.install() {
                 log.err "In '$bootstrap_path': dotfile.install() not found"
                 exit 1
             }
-            dotfile.__install "$bs_dir" || exit
+            dotfile.__install "$bs_dir" "${install_options[force]}" || exit
         ) || {
             log.wrn "Failed installing $dotfile"
             return 1
@@ -158,13 +177,40 @@ bdm.install() {
     done
 }
 
+# $1: Name of uninstall options dict
+# $2: Name of dotfiles array
+# ${@:3}: Options and dotfiles
+bdm.__uninstall_parse_options() {
+    local -n __options_ref="$1" __dotfiles_ref="$2" && shift 2
+    while [[ $# -gt 0 ]]; do
+        case $1 in
+        -y | --yes) __options_ref['yes']=true ;;
+        -f | --force) __options_ref['force']=true ;;
+        -*) log.err "Option $1 unrecognized" && return 1 ;;
+        *) __dotfiles_ref+=("$1") ;;
+        esac
+        shift
+    done
+}
+
 bdm.uninstall() {
+    local -A uninstall_options=([yes]=false [force]=false)
+    local -a args=()
+    bdm.__uninstall_parse_options uninstall_options args "$@" || return
+
     # Filter a list of valid dotfiles to uninstall
     local -a dotfiles=()
-    cache.filter_valid_installed_dbs dotfiles "$@"
+    cache.filter_valid_installed_dbs dotfiles "${args[@]}"
     [[ "${#dotfiles[@]}" -gt 0 ]] || {
         log.wrn "No dotfile to uninstall..."
         return 0
+    }
+
+    # Only forced uninstall asks: it removes modified targets too
+    ! "${uninstall_options[force]}" || {
+        echo "dotfiles to uninstall: ${dotfiles[*]}"
+        log.wrn "Forced: targets modified since installation will be removed too."
+        bdm.__confirm "${uninstall_options[yes]}" N || return 0
     }
 
     local bootstrap_path='' bs_dir='' dotfile=''
@@ -173,7 +219,7 @@ bdm.uninstall() {
         log.inf "Uninstalling $dotfile ..."
 
         # uninstall dotfiles (also works if the source dir was deleted)
-        dotfile.__uninstall "$dotfile" || {
+        dotfile.__uninstall "$dotfile" "${uninstall_options[force]}" || {
             log.wrn "Failed uninstalling $dotfile"
             return 1
         }
@@ -280,13 +326,14 @@ bdm.prune() {
 # shellcheck disable=SC2178
 bdm.__collect_parse_args() {
     local -n __options_ref="$1" __args_ref="$2" && shift 2
-    __options_ref=([add]=false [name]='' [yes]=false)
+    __options_ref=([add]=false [name]='' [yes]=false [force]=false)
 
     while [[ $# -gt 0 ]]; do
         case "$1" in
         -a | --add) __options_ref[add]=true ;;
         -n | --name) shift && __options_ref[name]="$1" ;;
         -y | --yes) __options_ref[yes]=true ;;
+        -f | --force) __options_ref[force]=true ;;
         -*) log.err "Option $1 unrecognized" && return 1 ;;
         *) __args_ref+=("$1") ;;
         esac
@@ -396,12 +443,12 @@ bdm.__collect_src_unchanged() {
 # that changed (templates, replaced links, conflicts).
 # $1: Dotfile name
 # $2: Dotfile dir
-# $3: Result array name, stores the records (dict definitions) to collect
-# $4: (optional) Only consider the record installing this (absolute) path, or
-#     the directory containing it
+# $3: Result array name, stores the records (dict definitions) to collect.
+# $4: true to also collect targets whose source changed too (or is missing)
+# $5: (optional) Only consider the this (absolute) path or its parent directory.
 # shellcheck disable=SC2178
 bdm.__collect_plan() {
-    local df_name="$1" df_dir="$2" only="${4:-}"
+    local df_name="$1" df_dir="$2" force="$4" only="${5:-}"
     local -n __plan_ref="$3"
     # shellcheck disable=SC2034 # db: read by transaction.db_non_meta_records
     local -A db=()
@@ -440,9 +487,13 @@ bdm.__collect_plan() {
                     ! transaction.copy_correctly_installed \
                         "$src" "$tgt" "${rec[filter]}" ||
                     continue
-                log.wrn "$df_name: both '$tgt' and its source '$src' changed" \
-                    "(or the source is missing), skipped."
-                continue
+                "$force" || {
+                    log.wrn "$df_name: both '$tgt' and its source '$src'" \
+                        "changed (or the source is missing), skipped."
+                    continue
+                }
+                rec[forced]=1
+                utils.dict_def rec def
             }
             __plan_ref+=("$def")
             ;;
@@ -563,7 +614,8 @@ bdm.collect() {
         utils.find_dotfile_dir "$dotfile" df_dir ||
             { log.wrn "Source of $dotfile not found, skipped." && continue; }
         local -a df_plan=()
-        bdm.__collect_plan "$dotfile" "$df_dir" df_plan "${onlys[i]:-}" || return 1
+        bdm.__collect_plan "$dotfile" "$df_dir" df_plan \
+            "${collect_options[force]}" "${onlys[i]:-}" || return 1
         for def in "${df_plan[@]}"; do
             local -A rec="$def"
             [[ ! -v planned["$dotfile/${rec[id]}"] ]] || continue
@@ -573,20 +625,23 @@ bdm.collect() {
     done
     [[ ${#plan[@]} -gt 0 ]] || { log.inf "Nothing to collect." && return 0; }
 
-    local src=''
+    local src='' forced=false
     log.inf "Targets to collect (target --> source):"
     for ((i = 0; i < ${#plan[@]}; ++i)); do
         local -A rec="${plan[i]}"
         src="${rec[source]}"
         [[ "$src" == /* ]] || src="${plan_dirs[i]}/$src"
+        [[ -z "${rec[forced]}" ]] || {
+            log.wrn "  ${plan_dfs[i]}: ${rec[target]} --> $src (source changed, forced)"
+            forced=true && continue
+        }
         log.inf "  ${plan_dfs[i]}: ${rec[target]} --> $src"
     done
+    ! "$forced" ||
+        log.wrn "Forced: changes to the sources marked above will be lost."
     # Sources are overwritten: proceed only if explicitly confirmed
-    "${collect_options[yes]}" || {
-        local ans=''
-        read -r -p "Proceed? [y/N]: " ans
-        [[ $ans == [yY] ]] || { log.inf "Nothing collected." && return 0; }
-    }
+    bdm.__confirm "${collect_options[yes]}" N ||
+        { log.inf "Nothing collected." && return 0; }
 
     for ((i = 0; i < ${#plan[@]}; ++i)); do
         bdm.__collect_one \

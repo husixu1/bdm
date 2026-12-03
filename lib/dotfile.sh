@@ -13,15 +13,22 @@ dotfile.__exec_cmd() {
 }
 
 # Installation wrapper
-# shellcheck disable=SC2317 disable=SC2030 disable=SC2064
+# shellcheck disable=SC2329 disable=SC2030 disable=SC2064
 # $1: package root directory
+# $2: (optional) forced install, set to true to force overwrite target
 dotfile.__install() (
     export LOG_INDENT=4
-    local pkg_root="${1%/}"
+    local pkg_root="${1%/}" force="${2:-false}"
     local pkg_name="${pkg_root##*/}"
 
-    # Partially instantiate dotfile.__exec_cmd
-    dotfile.__exec_cmd_wrap() { dotfile.__exec_cmd "$pkg_root" "$@"; }
+    # Partially instantiate dotfile.__exec_cmd.
+    # args: cmd src tgt uid gid perm bak filter.
+    # bak set to 0 (fail on conflict) becomes -1 when forced.
+    dotfile.__exec_cmd_wrap() {
+        local -a __args=("$@")
+        ! "$force" || [[ "${__args[6]}" -ne 0 ]] || __args[6]=-1
+        dotfile.__exec_cmd "$pkg_root" "${__args[@]}"
+    }
 
     # Change to the dir containing bootstrap.sh to process relative paths
     pushd "$pkg_root" >/dev/null 2>&1 || return 1
@@ -68,7 +75,7 @@ dotfile.__install() (
             return 1
         }
         # Purge old db and if installation is successful
-        transaction.purge_leftovers "$pkg_name" || {
+        transaction.purge_leftovers "$pkg_name" "$force" || {
             log.err "Failed to cleanup leftovrs for '$pkg_name'"
             return 1
         }
@@ -76,10 +83,11 @@ dotfile.__install() (
 )
 
 # $1: dotfile name. The source dir may be delted, and uninstall will still work.
+# $2: (optional) true to also remove targets modified externally
 # shellcheck disable=SC2031
 dotfile.__uninstall() (
     export LOG_INDENT=4
-    local pkg_name="$1" pkg_root=''
+    local pkg_name="$1" force="${2:-false}" pkg_root=''
 
     # Change to pkg_root if it still exists
     ! utils.find_dotfile_dir "$pkg_name" pkg_root ||
@@ -90,10 +98,10 @@ dotfile.__uninstall() (
 
     # Package_root might be missing, but that shouldn't affect unintsall
     transaction.start "$pkg_name" || return 1
-    transaction.uninstall "$pkg_name" || {
+    transaction.uninstall "$pkg_name" "$force" || {
         transaction.rollback "$pkg_name"
         return 1
     }
     transaction.commit "$pkg_name" || return 1
-    transaction.purge_leftovers "$pkg_name"
+    transaction.purge_leftovers "$pkg_name" "$force"
 )

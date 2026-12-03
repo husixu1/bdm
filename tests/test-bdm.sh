@@ -472,6 +472,57 @@ test_uninstall_modified_target() {
     assert "[[ -f '$tgt_dir/dir1/rend3' ]]"
 } 1>&"$_OUT"
 
+test_install_force() {
+    __init_test_dotfile
+    # An existing file not managed by bdm
+    mkdir -p "$tgt_dir/dir1"
+    echo "unmanaged" >|"$tgt_dir/dir1/copy2"
+
+    bdm.main install --install-depends test <<<$'Y\n'
+    assert_not_equals 0 $?
+    assert_equals "unmanaged" "$(cat "$tgt_dir/dir1/copy2")"
+
+    # Forced install asks, defaulting to no
+    local out=''
+    out="$(bdm.main install -s -f test <<<$'\n' 2>&1)"
+    assert_equals 0 $?
+    assert_matches ".*Forced.*" "$out"
+    assert_equals "unmanaged" "$(cat "$tgt_dir/dir1/copy2")"
+    bdm.main install -s --force test <<<$'y\n'
+    assert_equals 0 $?
+    assert_no_diff "$src_dir/file2" "$tgt_dir/dir1/copy2"
+
+    # A modified (managed) target
+    echo "modified" >>"$tgt_dir/dir1/copy2"
+    bdm.main install -s test <<<$'Y\n'
+    assert_not_equals 0 $?
+    assert_equals "modified" "$(tail -n1 "$tgt_dir/dir1/copy2")"
+    bdm.main install -s -f -y test
+    assert_equals 0 $?
+    assert_no_diff "$src_dir/file2" "$tgt_dir/dir1/copy2"
+} 1>&"$_OUT"
+
+test_uninstall_force() {
+    __init_test_dotfile
+    bdm.main install --install-depends test <<<$'Y\n'
+    assert_equals 0 $?
+    echo "modified" >>"$tgt_dir/dir1/copy2"
+
+    # Forced uninstall asks, defaulting to no
+    bdm.main uninstall -f test <<<$'\n'
+    assert_equals 0 $?
+    assert "[[ -f '$BDM_DB_DIR/test.db' ]]"
+    assert "[[ -f '$tgt_dir/dir1/copy2' ]]"
+
+    bdm.main uninstall --force test <<<$'y\n'
+    assert_equals 0 $?
+    assert_fail "[[ -f '$BDM_DB_DIR/test.db' ]]"
+    assert_fail "[[ -e '$tgt_dir/dir1/copy2' ]]"
+    assert_fail "[[ -L '$tgt_dir/dir1/link1' ]]"
+    assert_fail "[[ -e '$tgt_dir/dir1/rend3' ]]"
+    assert_fail "[[ -d '$tgt_dir/dir1' ]]"
+} 1>&"$_OUT"
+
 test_update() {
     __init_test_dotfile
 
@@ -523,6 +574,8 @@ test_duplicate_dotfiles() {
     # Warned at startup, whatever the command
     local stderr=''
     stderr="$(bdm.main list a-b 2>&1 >/dev/null)"
+    # Messages may span multiple lines
+    stderr="$(tr -s ' \n' '  ' <<<"$stderr")"
     assert_matches ".*Duplicate dotfile 'test': using '.*/test/test', ignoring '.*/test2/test'.*" "$stderr"
     assert_matches ".*/test2/a[-.]b' and '.*/test2/a[-.]b' share the variable prefix 'CONF__a_b__'.*" "$stderr"
 
@@ -886,6 +939,30 @@ test_collect_conflict() {
     rm -f "$tgt_dir/dir1/rend3"
     out="$(bdm.main collect -y test 2>&1)"
     assert_matches ".*rend3.*missing.*" "$out"
+} 1>&"$_OUT"
+
+test_collect_force() {
+    __init_test_dotfile
+    bdm.main install --install-depends test <<<$'Y\n'
+
+    echo "changed tgt" >|"$tgt_dir/dir1/copy2"
+    echo "changed src" >|"$src_dir/file2"
+    local out=''
+    # Forced ones are marked, and still need a confirmation
+    out="$(bdm.main collect -f test <<<$'\n' 2>&1)"
+    assert_equals 0 $?
+    assert_matches ".*copy2.*file2.*forced.*" "$out"
+    assert_equals "changed src" "$(cat "$src_dir/file2")"
+
+    bdm.main collect -f -y test
+    assert_equals 0 $?
+    assert_equals "changed tgt" "$(cat "$src_dir/file2")"
+    # In sync afterwards: nothing to collect, and installing changes nothing
+    out="$(bdm.main collect -y test 2>&1)"
+    assert_matches ".*Nothing to collect.*" "$out"
+    bdm.main install -s -y test
+    assert_equals 0 $?
+    assert_equals "changed tgt" "$(cat "$tgt_dir/dir1/copy2")"
 } 1>&"$_OUT"
 
 # Installed files are collected alone (in the dotfile owning them); a dotfile

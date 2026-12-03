@@ -159,6 +159,7 @@ transaction.__prelude.rollback() {
 
     # Remove newly installed targets
     local record_def=''
+    local -A restored=() # Targets restored from the trash
     for record_def in "${record_defs[@]}"; do
         local -A record="$record_def"
         local tgt="${record[target]}" res=''
@@ -175,6 +176,7 @@ transaction.__prelude.rollback() {
                 mv -- "$BDM_RUNTIME_DIR/remove/$txn_name/$tgt" "$tgt" ||
                 sudo mv -- "$BDM_RUNTIME_DIR/remove/$txn_name/$tgt" "$tgt" ||
                 { res=Failed && ret=1; }
+            [[ -n $res ]] || restored["$tgt"]=1
             log.wrn "Restore removed target '$tgt' ... ${res:-OK}"
         }
     done
@@ -193,6 +195,23 @@ transaction.__prelude.rollback() {
         # Read old target location and cache name
         local tgt="${record[target]}"
         local tgt_cache="${record[tgt_cache]}"
+
+        # Already restored from the trash above
+        [[ -z "${restored["$tgt"]}" ]] || continue
+
+        # Trashed (e.g. forcibly removed): restore it as it was
+        [[ ! -L "$BDM_RUNTIME_DIR/remove/$txn_name/$tgt" &&
+            ! -e "$BDM_RUNTIME_DIR/remove/$txn_name/$tgt" ]] || {
+            local res=''
+            local trashed="$BDM_RUNTIME_DIR/remove/$txn_name/$tgt"
+            { transaction.create_target_dir \
+                "${record[uid]}" "$(dirname "$tgt")" && {
+                mv -- "$trashed" "$tgt" 2>/dev/null ||
+                    sudo mv -- "$trashed" "$tgt"
+            }; } || { res=Failed && ret=1; }
+            log.wrn "Rollback old target '$tgt' ... ${res:-OK}"
+            continue
+        }
 
         # Skip if no cache to restore
         [[ -e "$BDM_PERSIST_DIR/$txn_name/$tgt_cache" ]] || {
@@ -748,7 +767,11 @@ transaction.remove_or_backup_managed_tgt_file() {
     local txn_name="$1" tgt="$2" old_type="$3" old_src="$4" old_tgt_cache="$5"
     local conflict="${6:-0}" filter="$7"
     [[ $conflict -eq 0 ]] || {
-        transaction.remove_or_backup_tgt_file "$txn_name" "$tgt" "$conflict"
+        # Already removed externally
+        [[ -L "$tgt" || -e "$tgt" ]] || return 0
+        # Trashed (not removed), so that a rollback restores it as it was,
+        # even if it was modified
+        transaction.trash_or_backup_tgt_file "$txn_name" "$tgt" "$conflict"
         return $?
     }
     transaction.remove_managed_tgt_file "$txn_name" "$tgt" \
@@ -1227,7 +1250,9 @@ transaction.__prelude.install_template() {
 }
 
 # $1: dotfile directory
+# $2: (optional) true to also remove targets modified externally
 transaction.__prelude.uninstall() {
+    local force="${2:-false}"
     local -a record_defs=()
     transaction.db_non_meta_records "$old_db" record_defs
     [[ "${#record_defs[@]}" -gt 0 ]] || return 0
@@ -1248,10 +1273,16 @@ transaction.__prelude.uninstall() {
             rm -f -- "${src:?}" # No need to sudo since it's in the source dir
         }
 
-        # Trash target
+        # Remove target. Forcibly removed ones are trashed (restorable)
         log.inf "Removing $tgt ..."
-        transaction.remove_managed_tgt_file "$txn_name" \
+        "$force" || transaction.remove_managed_tgt_file "$txn_name" \
             "$tgt" "$type" "$src" "$tgt_cache" "$filter" || return 1
+        ! "$force" || {
+            transaction.remove_or_backup_managed_tgt_file "$txn_name" \
+                "$tgt" "$type" "$src" "$tgt_cache" -1 "$filter" || return 1
+            # Like transaction.remove_tgt_file (rollback recreates it)
+            rmdir --ignore-fail-on-non-empty -- "${tgt%/*}" 2>/dev/null || :
+        }
 
         # Mark old record to be removed later
         transaction.db_mark_record "$old_db" "${record[id]}" '.rec..src..tgt.'
@@ -1259,8 +1290,11 @@ transaction.__prelude.uninstall() {
 }
 
 # Remove all records left in old_db and also remove associated targets.
+# Targets modified externally are kept (and no longer managed), unless forced.
 # $1: dotfile directory
+# $2: (optional) true to also remove targets modified externally
 transaction.__prelude.purge_leftovers() {
+    local force="${2:-false}"
     local -a record_defs=()
     transaction.db_non_meta_records "$old_db" record_defs
     [[ "${#record_defs[@]}" -gt 0 ]] || return 0
@@ -1291,9 +1325,11 @@ transaction.__prelude.purge_leftovers() {
         }
 
         log.inf "Removing $tgt ..."
-        transaction.remove_managed_tgt_file "$txn_name" \
+        "$force" || transaction.remove_managed_tgt_file "$txn_name" \
             "${record[target]}" "${record[type]}" \
             "${record[source]}" "${record[tgt_cache]}" "$filter"
+        ! "$force" || [[ ! -L "${record[target]}" && ! -e "${record[target]}" ]] ||
+            transaction.remove_tgt_file "${record[target]}"
         db.remove_record "$old_db" "${record[id]}"
         transaction.remove_cache "$txn_name" "${record[src_cache]}"
         transaction.remove_cache "$txn_name" "${record[tgt_cache]}"
