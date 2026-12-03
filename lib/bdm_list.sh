@@ -512,7 +512,8 @@ bdm.__list_common_files() {
                 <(eval "$filter" < <($loader "$right"))
         }
         [[ -f "$left" && -f "$right" ]] || {
-            [[ $diff_cmd != diff ]] || diff_cmd="diff -qr"
+            [[ $diff_cmd != diff && $diff_cmd != "diff "* ]] ||
+                diff_cmd+=" -qr"
             $diff_cmd "$left" "$right"
         }
     }
@@ -524,7 +525,7 @@ bdm.__list_common_files() {
 
         # Show file diff details
         { "${__options_ref[diff]}" && $has_diff; } || continue
-        local diff_cmd="${__options_ref[diff_cmd]:-diff}"
+        local diff_cmd="${__options_ref[diff_cmd]:-${CONF__bdm__diff_cmd:-diff}}"
 
         local src="${state[src]}" tgt="${state[tgt]}"
         local src_changed="${state[src_changed]}" tgt_changed="${state[tgt_changed]}"
@@ -582,7 +583,7 @@ bdm.list() {
         [meta]=false      # list metas, such as deps, tags, etc
         [tree]=false      # list deps tree
         [installed]=false # list only install dotfiles
-        [diff_cmd]='diff' # diff command
+        [diff_cmd]=''     # diff command (default: from bdmrc, or diff)
     )
 
     local -a dotfiles=() dbs=()

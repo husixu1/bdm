@@ -31,6 +31,11 @@ declare -A CONF__bdm=(
     # Max number of parallel jobs when building the dotfile cache.
     # (Default: number of CPU cores if not specified)
     [max_jobs]=
+
+    # Command to show file differences with (`bdm list -d`), called as
+    # `<diff_cmd> <old> <new>`. Can be overridden with `-dc <cmd>`.
+    # e.g. "diff --color", "git diff --no-index". (Default: diff)
+    [diff_cmd]=
 )
 
 # pkgsrc configs

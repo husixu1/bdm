@@ -687,6 +687,43 @@ test_duplicate_dotfiles() {
     assert_equals "" "$stderr"
 } 1>&"$_OUT"
 
+test_list_diff_cmd() {
+    mkdir -p "$src_dir/dir"
+    echo "1" >|"$src_dir/file1"
+    echo "a" >|"$src_dir/dir/a"
+    cat >|"$src_dir/bootstrap.sh" <<EOF
+#!/bin/bash
+dotfile.install() {
+    C src=file1 tgt='$tgt_dir/copy1'
+    C src=dir tgt='$tgt_dir/dir'
+}
+EOF
+    bdm.main install -y test
+    assert_equals 0 $?
+    echo "2" >|"$tgt_dir/copy1"
+    echo "b" >|"$tgt_dir/dir/a"
+
+    # Default: plain diff (directories: diff -qr)
+    local out=''
+    out="$(bdm.main list -d test 2>&1)"
+    assert_matches ".*> 2.*" "$out"
+    assert_matches ".*Files .*/a and .*/a differ.*" "$out"
+
+    # Set in bdmrc, also for directories
+    __test.update_bdmrc <<EOF
+CONF__bdm__diff_cmd='diff --color=always'
+EOF
+    out="$(bdm.main list -d test 2>&1)"
+    assert_matches $'.*\033\\[[0-9;]*m> 2.*' "$out"
+    assert_matches ".*Files .*/a and .*/a differ.*" "$out"
+
+    # Overridden on the command line
+    out="$(bdm.main list -d -dc 'diff -u' test 2>&1)"
+    assert_matches ".*@@.*" "$out"
+    assert_not_matches $'.*\033\\[[0-9;]*m> 2.*' "$out"
+    unset CONF__bdm__diff_cmd
+} 1>&"$_OUT"
+
 test_list_nothing() {
     # list dotfiles
     output="$(bdm.main list tag2 2>&1)"
