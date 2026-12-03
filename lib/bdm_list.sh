@@ -278,12 +278,12 @@ bdm.__list_deps() {
         [[ "${pfx:(-2)}" != "│ " ]] || lpfx="${pfx:0:(-2)}├ "
         [[ "${pfx:(-2)}" != "  " ]] || lpfx="${pfx:0:(-2)}└ "
         printf '%s' "${G}${lpfx}${N}${name}"
-        [[ -z ${__unique_set_ref[$name]} ]] || {
+        ! "${__unique_set_ref[$name]:-false}" || {
             printf "%s\n" " ${Y}(dependency loop detected)${N}"
             return
         }
         printf '\n'
-        __unique_set_ref["$name"]=1
+        __unique_set_ref["$name"]=true
 
         local -a depends=()
         deps.extract_dotfile_depends "$name" depends || return
@@ -446,6 +446,15 @@ bdm.__check_common_files() {
                 status="✔✔"
         }
 
+        # Plain text of an encrypted source changed after it was encrypted
+        # (e.g. edited through a link): `bdm collect` encrypts it. A cheap
+        # guess (no decryption): changed since installation, and newer.
+        local enc_outdated=false
+        [[ ! -f "$src.bdmenc" || ! -f "$src" ]] || ! "${state[src_changed]}" ||
+            [[ ! "$src" -nt "$src.bdmenc" ]] || {
+            enc_outdated=true && C="$Y" && status="*${status:1:1}"
+        }
+
         # Check metadatas (permission, owner, group, etc)
         local uid='' gid='' perm='' cperm='' cuid='' cgid=''
         utils.resolve_uid "${cmd[uid]}" cuid || cuid="${cmd[uid]}"
@@ -462,6 +471,8 @@ bdm.__check_common_files() {
                 { perm=$(stat -c %a "$tgt") && C="$Y"; }
         }
         state[state]="  ${C}[$status]${N} ${cmd[cmd]}: $src${src:+ --> }$tgt"
+        ! "$enc_outdated" ||
+            state[state]+=$'\n'"    ${Y}ENC:${N} '$src.bdmenc' outdated, run \`bdm collect\`"
         [[ -z "$uid" && -z "$gid" && -z "$perm" ]] || {
             state[attr_changed]=true
             state[state]+=$'\n'"    "
@@ -593,8 +604,8 @@ bdm.list() {
     cache.filter_valid_dotfiles dotfiles "${dotfiles[@]}"
     cache.filter_valid_installed_dbs dbs "${dbs[@]}"
     local dotfile=''
-    for dotfile in "${dotfiles[@]}"; do dotfiles_set["$dotfile"]=1; done
-    for dotfile in "${dbs[@]}"; do dotfiles_set["$dotfile"]=1; done
+    for dotfile in "${dotfiles[@]}"; do dotfiles_set["$dotfile"]=true; done
+    for dotfile in "${dbs[@]}"; do dotfiles_set["$dotfile"]=true; done
 
     # list all entries of installed dotfiles
     shopt -s nullglob dotglob
@@ -607,7 +618,7 @@ bdm.list() {
         local -A tmp_db=()
         db.load "$db_file" tmp_db
         [[ "${#tmp_db[@]}" -gt 0 ]] || continue
-        [[ "${dotfiles_set["$df_name"]}" ]] || continue
+        "${dotfiles_set["$df_name"]:-false}" || continue
         unset "dotfiles_set[$df_name]"
 
         # Check if bootstrap.sh is missing or changed, and show its status
@@ -660,11 +671,11 @@ bdm.list() {
         local entry=''
         for entry in "${comm_states[@]}"; do
             local -A state="$entry"
-            ! "${state[attr_changed]}" || { C="$Y" && changes['attr']=1; }
+            ! "${state[attr_changed]}" || { C="$Y" && changes['attr']=true; }
             { ! "${state[src_changed]}" && ! "${state[tgt_changed]}"; } ||
                 { pkg_status="*" && C="$Y" && break; }
         done
-        [[ "${changed_vars['/count']}" -eq 0 ]] || { C="$Y" && changes['vars']=1; }
+        [[ "${changed_vars['/count']}" -eq 0 ]] || { C="$Y" && changes['vars']=true; }
         [[ "${#del_files[@]}" -eq 0 || $pkg_status != "✔" ]] || pkg_status="✗"
         echo -ne "\033[1m${C}[${bootstrap_sh_status}${pkg_status}]${N} "
         echo -e "$df_name ${C}${changes[*]:+(}${!changes[*]}${changes[*]:+)}${N}\033[0m"

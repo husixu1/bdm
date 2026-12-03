@@ -176,7 +176,7 @@ transaction.__prelude.rollback() {
                 mv -- "$BDM_RUNTIME_DIR/remove/$txn_name/$tgt" "$tgt" ||
                 sudo mv -- "$BDM_RUNTIME_DIR/remove/$txn_name/$tgt" "$tgt" ||
                 { res=Failed && ret=1; }
-            [[ -n $res ]] || restored["$tgt"]=1
+            [[ -n $res ]] || restored["$tgt"]=true
             log.wrn "Restore removed target '$tgt' ... ${res:-OK}"
         }
     done
@@ -197,7 +197,7 @@ transaction.__prelude.rollback() {
         local tgt_cache="${record[tgt_cache]}"
 
         # Already restored from the trash above
-        [[ -z "${restored["$tgt"]}" ]] || continue
+        ! "${restored["$tgt"]:-false}" || continue
 
         # Trashed (e.g. forcibly removed): restore it as it was
         [[ ! -L "$BDM_RUNTIME_DIR/remove/$txn_name/$tgt" &&
@@ -360,10 +360,14 @@ transaction.remove_cache() {
     [[ ! -e "${BDM_PERSIST_DIR:?}/$1/$2" ]] || rm -rf "${BDM_PERSIST_DIR:?}/$1/$2"
 }
 
-# $1: src path
+# Decrypt '<src>.bdmenc' (if exists) to <src>. If <src> exists and differs:
+# update it if it is unchanged since installation, otherwise fail.
+# $1: dotfile name
+# $2: src path
+# $3: src cache uuid of the old record installing the same src ('' if none)
 # shellcheck disable=SC2064
 transaction.try_decrypt() {
-    local src="$1"
+    local txn_name="$1" src="$2" old_src_cache="$3"
 
     # If encrypted source does not exist, we assume the source is not encrypted
     [[ -f "$src.bdmenc" ]] || return 0
@@ -387,16 +391,25 @@ transaction.try_decrypt() {
         return 1
     }
 
-    [[ "$dec_src" == "$src" ]] || {
-        local hash_src='' hash_dec='' &&
-            cache.hash_file "$src" hash_src &&
-            cache.hash_file "$dec_src" hash_dec &&
-            [[ "$hash_src" == "$hash_dec" ]]
-    } || {
-        log.err "Decrypted '$src.bdmenc' does not match '$src'."
-        log.err "Please either remove or encrypt '$src'."
+    [[ "$dec_src" != "$src" ]] || return 0
+    local hash_src='' hash_dec=''
+    { cache.hash_file "$src" hash_src && cache.hash_file "$dec_src" hash_dec; } ||
         return 1
+    [[ "$hash_src" != "$hash_dec" ]] || return 0
+
+    # Only the encrypted source changed since installation: update the plain one
+    [[ -z "$old_src_cache" ]] ||
+        ! transaction.check_cache "$txn_name" "$src" "$old_src_cache" '' || {
+        log.inf "'$src.bdmenc' changed, updating '$src' ..."
+        cat -- "$dec_src" >|"$src" || {
+            log.err "Failed to update '$src'."
+            return 1
+        }
+        return 0
     }
+    log.err "Decrypted '$src.bdmenc' does not match '$src', which changed."
+    log.err "Encrypt it with \`bdm collect\`, or remove it to use '$src.bdmenc'."
+    return 1
 }
 
 # $1: src path
@@ -823,9 +836,6 @@ transaction.__prelude.install_link() {
     conflict="$6"
     filter="$7"
 
-    transaction.try_decrypt "$src" || return
-    transaction.check_src_path "$src" || return
-
     # error if same target installed twice
     # shellcheck disable=SC2317
     transaction.filter_tgt() {
@@ -840,6 +850,16 @@ transaction.__prelude.install_link() {
         transaction.__error_install_once "$tgt"
         return 1
     }
+
+    # Decrypt source. The cache in the old record tells which side changed.
+    local installed_src_cache=''
+    [[ ${#old_defs[@]} -ne 1 ]] || {
+        local -A record="${old_defs[0]}"
+        [[ "${record[source]}" != "$src" ]] ||
+            installed_src_cache="${record[src_cache]}"
+    }
+    transaction.try_decrypt "$txn_name" "$src" "$installed_src_cache" || return
+    transaction.check_src_path "$src" || return
 
     transaction.check_tgt_path "$txn_name" "$tgt" || return 1
 
@@ -950,19 +970,6 @@ transaction.__prelude.install_copy() {
     conflict="$7"
     filter="$8"
 
-    transaction.try_decrypt "$src" || return
-    transaction.check_src_path "$src" || return
-    # Decide type and default permission
-    if [[ -f "$src" ]]; then
-        src_type='file'
-        perm="${perm:-${CONF__bdm__file_copy_default_perm:-644}}"
-    elif [[ -d "$src" ]]; then
-        src_type='dir'
-        perm="${perm:-${CONF__bdm__dir_copy_default_perm:-755}}"
-    else
-        transaction.__error_unrecognized_type "$src"
-    fi
-
     # error if same target installed twice
     # shellcheck disable=SC2317
     transaction.filter_tgt() {
@@ -978,6 +985,26 @@ transaction.__prelude.install_copy() {
         transaction.__error_install_once "$tgt"
         return 1
     }
+
+    # Decrypt source. The cache in the old record tells which side changed.
+    local installed_src_cache=''
+    [[ ${#old_defs[@]} -ne 1 ]] || {
+        local -A record="${old_defs[0]}"
+        [[ "${record[source]}" != "$src" ]] ||
+            installed_src_cache="${record[src_cache]}"
+    }
+    transaction.try_decrypt "$txn_name" "$src" "$installed_src_cache" || return
+    transaction.check_src_path "$src" || return
+    # Decide type and default permission
+    if [[ -f "$src" ]]; then
+        src_type='file'
+        perm="${perm:-${CONF__bdm__file_copy_default_perm:-644}}"
+    elif [[ -d "$src" ]]; then
+        src_type='dir'
+        perm="${perm:-${CONF__bdm__dir_copy_default_perm:-755}}"
+    else
+        transaction.__error_unrecognized_type "$src"
+    fi
 
     transaction.check_tgt_path "$txn_name" "$tgt" || return 1
 
@@ -1093,15 +1120,6 @@ transaction.__prelude.install_template() {
     conflict="$7"
     filter="$8"
 
-    transaction.try_decrypt "$src" || return
-    transaction.check_src_path "$src" || return
-    # Src must be a file
-    [[ -f "$src" ]] || {
-        transaction.__error_src_not_file "$src"
-        return 1
-    }
-    perm="${perm:-${CONF__bdm__file_copy_default_perm:-644}}"
-
     # error if same target installed twice
     # shellcheck disable=SC2317
     transaction.filter_tgt() {
@@ -1116,6 +1134,23 @@ transaction.__prelude.install_template() {
         transaction.__error_install_once "$tgt"
         return 1
     }
+
+    # Decrypt source. The cache of the same source in the old record (if any)
+    # tells which side changed.
+    local installed_src_cache=''
+    [[ ${#old_defs[@]} -ne 1 ]] || {
+        local -A record="${old_defs[0]}"
+        [[ "${record[source]}" != "$src" ]] ||
+            installed_src_cache="${record[src_cache]}"
+    }
+    transaction.try_decrypt "$txn_name" "$src" "$installed_src_cache" || return
+    transaction.check_src_path "$src" || return
+    # Src must be a file
+    [[ -f "$src" ]] || {
+        transaction.__error_src_not_file "$src"
+        return 1
+    }
+    perm="${perm:-${CONF__bdm__file_copy_default_perm:-644}}"
 
     transaction.check_tgt_path "$txn_name" "$tgt" || return 1
 

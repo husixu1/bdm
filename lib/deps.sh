@@ -35,7 +35,7 @@ deps.dependency_loop_detection() {
         done
 
         # check for dependency loop
-        [[ -z ${deps_set[$cur_dotfile]} ]] || {
+        ! "${deps_set[$cur_dotfile]:-false}" || {
             local loop=''
             local depend=''
             for depend in "${deps_stack[@]}"; do
@@ -70,7 +70,7 @@ deps.dependency_loop_detection() {
                     "$((cur_dotfile_level + 1))" "${exam_queue_level[@]}")
             done
             deps_stack+=("$cur_dotfile")
-            deps_set["$cur_dotfile"]=1
+            deps_set["$cur_dotfile"]=true
         }
     done
     return 0
@@ -96,8 +96,8 @@ deps.list_and_sort_dependencies() {
     __res_ref=()
     local -A unique_set=()
     for ((i = 1; i <= ${#exam_queue[@]}; ++i)); do
-        [[ ${unique_set[${exam_queue[-$i]}]} ]] || {
-            unique_set[${exam_queue[-$i]}]=1
+        "${unique_set[${exam_queue[-$i]}]:-false}" || {
+            unique_set[${exam_queue[-$i]}]=true
             __res_ref+=("${exam_queue[-$i]}")
         }
     done

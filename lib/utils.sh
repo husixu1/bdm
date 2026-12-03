@@ -73,12 +73,12 @@ utils.compare_directories() {
     local -a list1=("$dir1"/**) list2=("$dir2"/**)
     [[ ${#list1[@]} -eq ${#list2[@]} ]] || return 1
     local -A rels2=()
-    for path2 in "${list2[@]}"; do rels2["_${path2#"$dir2"/}"]=1; done
+    for path2 in "${list2[@]}"; do rels2["_${path2#"$dir2"/}"]=true; done
 
     local -a files1=() files2=()
     for path1 in "${list1[@]}"; do
         rel="${path1#"$dir1"/}"
-        [[ -v rels2["_$rel"] ]] || return 1
+        "${rels2["_$rel"]:-false}" || return 1
         path2="$dir2/$rel"
         # Test type(path1) == type(path2)
         [[ -f "$path1" && -f "$path2" ]] ||

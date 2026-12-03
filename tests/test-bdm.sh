@@ -1074,6 +1074,75 @@ EOF
     unset CONF__bdm__openssl_keyfile CONF__bdm__openssl_iters
 } 1>&"$_OUT"
 
+# Encrypted sources edited through links (plain text changed, '.bdmenc' not)
+test_collect_encrypted_link() {
+    __test.update_bdmrc <<EOF
+CONF__bdm__openssl_keyfile="$tgt_dir/keyfile"
+CONF__bdm__openssl_iters=1000
+EOF
+    echo "some password" >|"$tgt_dir/keyfile"
+    echo "secret 1" >|"$src_dir/file1"
+    echo "secret 2" >|"$src_dir/file2"
+    bdm.encrypt "$src_dir/file1" "$src_dir/file2"
+    rm -f "$src_dir/file1" "$src_dir/file2"
+    cat >|"$src_dir/bootstrap.sh" <<EOF
+#!/bin/bash
+dotfile.install() {
+    L file1 '$tgt_dir'/link1
+    L file2 '$tgt_dir'/link2
+}
+EOF
+    bdm.main install -y test
+    assert_equals 0 $?
+    __reencrypt() { # $1: file name, $2: new content of its '.bdmenc'
+        mkdir -p "$tgt_dir/enc" && echo "$2" >|"$tgt_dir/enc/$1"
+        bdm.encrypt "$tgt_dir/enc/$1" && mv -f "$tgt_dir/enc/$1.bdmenc" "$src_dir/"
+    }
+    __decrypted() { bdm.decrypt <<<"$(cat "$src_dir/$1.bdmenc")"$'\x04' 2>/dev/null; }
+
+    # Edited through the link: install refuses, list and collect tell
+    echo "edited 1" >|"$tgt_dir/link1"
+    local out=''
+    out="$(bdm.main install -y test 2>&1)"
+    assert_not_equals 0 $?
+    assert_matches ".*file1.*changed.*bdm collect.*" "$out"
+    out="$(bdm.main list -f test 2>&1)"
+    assert_matches ".*ENC:.*file1.bdmenc.*outdated.*" "$out"
+    out="$(bdm.main collect test <<<$'y\n' 2>&1)"
+    assert_equals 0 $?
+    assert_matches ".*file1 --> .*file1.bdmenc.*" "$out"
+    assert_equals "edited 1" "$(__decrypted file1)"
+    out="$(bdm.main list -f test 2>&1)"
+    assert_not_matches ".*ENC:.*" "$out"
+    bdm.main install -y test
+    assert_equals 0 $?
+    assert_equals "edited 1" "$(cat "$tgt_dir/link1")"
+
+    # Only the '.bdmenc' changed (e.g. pulled): nothing to collect, install
+    # updates the plain text
+    __reencrypt file2 "pulled 2"
+    out="$(bdm.main collect -y test 2>&1)"
+    assert_matches ".*Nothing to collect.*" "$out"
+    bdm.main install -y test
+    assert_equals 0 $?
+    assert_equals "pulled 2" "$(cat "$tgt_dir/link2")"
+
+    # Both changed: skipped unless forced
+    echo "edited 2" >|"$tgt_dir/link2"
+    __reencrypt file2 "pulled 2 again"
+    out="$(bdm.main collect -y test 2>&1)"
+    assert_matches ".*both.*file2.*file2.bdmenc.*changed.*" "$out"
+    assert_equals "pulled 2 again" "$(__decrypted file2)"
+    bdm.main collect -f -y test
+    assert_equals 0 $?
+    assert_equals "edited 2" "$(__decrypted file2)"
+    bdm.main install -y test
+    assert_equals 0 $?
+
+    unset -f __reencrypt __decrypted
+    unset CONF__bdm__openssl_keyfile CONF__bdm__openssl_iters
+} 1>&"$_OUT"
+
 test_prune() {
     __init_test_dotfile
 

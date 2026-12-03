@@ -88,8 +88,9 @@ bdm.install() {
     echo "dotfiles to install: ${dotfiles[*]}"
     local default=Y
     ! "${install_options[force]}" || {
-        log.wrn "Forced: conflicting targets (modified, or not managed by bdm)" \
-            "will be overwritten, unless they are installed with backups."
+        local msg="Forced: conflicting targets (modified, or not managed by bdm) "
+        msg+="will be overwritten, unless they are installed with backups."
+        log.wrn "$msg"
         default=N
     }
     bdm.__confirm "${install_options[yes]}" "$default" || return 0
@@ -425,22 +426,59 @@ bdm.__collect_src_unchanged() {
     }
     [[ -f "$src.bdmenc" ]] || return 1
 
-    local dec="$BDM_RUNTIME_DIR/collect.$BASHPID" passwd='' iters='' ret=0
-    { : >|"$dec" && chmod 600 "$dec"; } || return 1
-    { utils.get_encrypt_params passwd iters &&
-        utils.decrypt_file "$passwd" "$src.bdmenc" "$dec"; } || {
-        log.err "Failed to decrypt '$src.bdmenc'."
-        rm -f -- "$dec"
-        return 1
-    }
+    local dec="$BDM_RUNTIME_DIR/collect.$BASHPID" ret=0
+    bdm.__collect_decrypt "$src" "$dec" || return 1
     transaction.check_cache "$df_name" "$dec" "$uuid" "$filter" || ret=1
     rm -f -- "$dec"
     return "$ret"
 }
 
+# Decrypt '<src>.bdmenc' to a private file
+# $1: Source path
+# $2: Output file
+bdm.__collect_decrypt() {
+    local passwd='' iters=''
+    { : >|"$2" && chmod 600 "$2"; } || return 1
+    { utils.get_encrypt_params passwd iters &&
+        utils.decrypt_file "$passwd" "$1.bdmenc" "$2"; } || {
+        log.err "Failed to decrypt '$1.bdmenc'."
+        rm -f -- "$2"
+        return 1
+    }
+}
+
+# Whether the plain text of an encrypted source is out of sync with its
+# '<src>.bdmenc', and which one changed since installation.
+# $1: Dotfile name
+# $2: Source path
+# $3: Source cache uuid
+# $4: Name of the result string. Set to  '' if not encrypted, no plain text or
+#     in sync, 'plain' if plain text changed, 'enc' if encrypted one changed
+bdm.__collect_enc_state() {
+    local df_name="$1" src="$2" uuid="$3"
+    local -n __state_ref="$4"
+    __state_ref=''
+    [[ -f "$src.bdmenc" && -f "$src" ]] || return 0
+
+    local dec="$BDM_RUNTIME_DIR/collect.$BASHPID" hash_src='' hash_dec=''
+    bdm.__collect_decrypt "$src" "$dec" || return 1
+    # shellcheck disable=SC2064
+    trap "rm -f -- ${dec@Q}; trap - RETURN" RETURN
+    cache.hash_file "$src" hash_src && cache.hash_file "$dec" hash_dec || return 1
+    [[ "$hash_src" != "$hash_dec" ]] || return 0
+
+    local plain=true enc=true
+    transaction.check_cache "$df_name" "$src" "$uuid" '' || plain=false
+    transaction.check_cache "$df_name" "$dec" "$uuid" '' || enc=false
+    __state_ref=both
+    ! "$enc" || __state_ref=plain
+    ! "$plain" || __state_ref=enc
+}
+
 # Find the installed targets of a dotfile that can be collected, i.e. copies
-# whose target changed while their source did not. Warns about the others
-# that changed (templates, replaced links, conflicts).
+# whose target changed while their source did not, and encrypted sources whose
+# plain text changed, etc. Warns about the others that changed that cannot be
+# collected (templates, replaced links, conflicts).
 # $1: Dotfile name
 # $2: Dotfile dir
 # $3: Result array name, stores the records (dict definitions) to collect.
@@ -467,8 +505,10 @@ bdm.__collect_plan() {
 
         case "${rec[type]}" in
         link) # Edits through a link already go to the source
-            transaction.link_correctly_installed "$src" "$tgt" ||
+            transaction.link_correctly_installed "$src" "$tgt" || {
                 log.wrn "$df_name: '$tgt' is no longer a link to '$src', skipped."
+                continue
+            }
             ;;
         template)
             transaction.check_cache \
@@ -477,8 +517,10 @@ bdm.__collect_plan() {
                     "template, which cannot be collected. Edit '$src' instead."
             ;;
         file | dir)
-            ! transaction.check_cache \
-                "$df_name" "$tgt" "${rec[tgt_cache]}" "${rec[filter]}" ||
+            # Target unchanged: the source might still need to be encrypted
+            transaction.check_cache \
+                "$df_name" "$tgt" "${rec[tgt_cache]}" "${rec[filter]}" &&
+                bdm.__collect_plan_enc "$df_name" "$src" "$def" "$force" "$3" &&
                 continue
             bdm.__collect_src_unchanged \
                 "$df_name" "$src" "${rec[src_cache]}" "${rec[filter]}" || {
@@ -488,17 +530,50 @@ bdm.__collect_plan() {
                         "$src" "$tgt" "${rec[filter]}" ||
                     continue
                 "$force" || {
-                    log.wrn "$df_name: both '$tgt' and its source '$src'" \
-                        "changed (or the source is missing), skipped."
+                    local msg="$df_name: both '$tgt' and its source '$src'"
+                    msg+="changed (or the source is missing), skipped."
+                    log.wrn "$msg"
                     continue
                 }
-                rec[forced]=1
+                rec[forced]=true
                 utils.dict_def rec def
             }
             __plan_ref+=("$def")
+            continue
             ;;
         esac
+        bdm.__collect_plan_enc "$df_name" "$src" "$def" "$force" "$3"
     done
+}
+
+# Plan encrypting the source of a record if its plain text changed
+# $1: Dotfile name
+# $2: Source path (absolute)
+# $3: Record (dict definition)
+# $4: true to also plan it if '<src>.bdmenc' changed too
+# $5: Name of the plan array to append the record to
+bdm.__collect_plan_enc() {
+    local df_name="$1" src="$2" force="$4"
+    local -A rec="$3"
+    local -n __enc_plan_ref="$5"
+    local enc_state=''
+    bdm.__collect_enc_state "$df_name" "$src" "${rec[src_cache]}" enc_state ||
+        { log.wrn "$df_name: cannot check '$src.bdmenc', skipped." && return 0; }
+    case "$enc_state" in
+    plain) ;;
+    both)
+        "$force" || {
+            log.wrn "$df_name: both '$src' and '$src.bdmenc' changed, skipped."
+            return 0
+        }
+        rec[forced]=true
+        ;;
+    *) return 0 ;; # In sync, or install updates the plain text
+    esac
+    rec[collect]=encrypt
+    local __enc_def=''
+    utils.dict_def rec __enc_def
+    __enc_plan_ref+=("$__enc_def")
 }
 
 # Copy a changed target back to its source, re-encrypt the source if it is
@@ -512,6 +587,26 @@ bdm.__collect_one() {
     local tgt="${rec[target]}" src="${rec[source]}" uuid="${rec[src_cache]}"
     [[ "$src" == /* ]] || src="$df_dir/$src"
     local cache="$BDM_PERSIST_DIR/$df_name/$uuid" sudo=''
+
+    # Encrypt a source whose plain text changed
+    [[ "${rec[collect]}" != encrypt ]] || {
+        local passwd='' iters=''
+        log.inf "Encrypting '$src' --> '$src.bdmenc' ..."
+        { utils.get_encrypt_params passwd iters &&
+            utils.encrypt_file "$passwd" "$src" "$src.bdmenc.tmp" "$iters" &&
+            mv -f -- "$src.bdmenc.tmp" "$src.bdmenc"; } || {
+            log.err "Failed to encrypt '$src' to '$src.bdmenc'."
+            rm -f -- "$src.bdmenc.tmp"
+            return 1
+        }
+        # A link's target is its source: it is now in sync, as if installed
+        [[ "${rec[type]}" != link ]] || cp -f -- "$src" "$cache" || {
+            log.err "Failed to update the cache of '$src'."
+            return 1
+        }
+        return 0
+    }
+
     [[ -r "$tgt" ]] || sudo=sudo
     log.inf "Collecting '$tgt' --> '$src' ..."
 
@@ -618,27 +713,30 @@ bdm.collect() {
             "${collect_options[force]}" "${onlys[i]:-}" || return 1
         for def in "${df_plan[@]}"; do
             local -A rec="$def"
-            [[ ! -v planned["$dotfile/${rec[id]}"] ]] || continue
-            planned["$dotfile/${rec[id]}"]=1
+            ! "${planned["$dotfile/${rec[id]}"]:-false}" || continue
+            planned["$dotfile/${rec[id]}"]=true
             plan+=("$def") plan_dfs+=("$dotfile") plan_dirs+=("$df_dir")
         done
     done
     [[ ${#plan[@]} -gt 0 ]] || { log.inf "Nothing to collect." && return 0; }
 
-    local src='' forced=false
-    log.inf "Targets to collect (target --> source):"
+    local src='' forced=false entry=''
+    log.inf "To collect (from --> to):"
     for ((i = 0; i < ${#plan[@]}; ++i)); do
         local -A rec="${plan[i]}"
         src="${rec[source]}"
         [[ "$src" == /* ]] || src="${plan_dirs[i]}/$src"
-        [[ -z "${rec[forced]}" ]] || {
-            log.wrn "  ${plan_dfs[i]}: ${rec[target]} --> $src (source changed, forced)"
+        entry="${plan_dfs[i]}: ${rec[target]} --> $src"
+        [[ "${rec[collect]}" != encrypt ]] ||
+            entry="${plan_dfs[i]}: $src --> $src.bdmenc"
+        ! "${rec[forced]:-false}" || {
+            log.wrn "  $entry (both changed, forced)"
             forced=true && continue
         }
-        log.inf "  ${plan_dfs[i]}: ${rec[target]} --> $src"
+        log.inf "  $entry"
     done
     ! "$forced" ||
-        log.wrn "Forced: changes to the sources marked above will be lost."
+        log.wrn "Forced: changes to the destinations marked above will be lost."
     # Sources are overwritten: proceed only if explicitly confirmed
     bdm.__confirm "${collect_options[yes]}" N ||
         { log.inf "Nothing collected." && return 0; }

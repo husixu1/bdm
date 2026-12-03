@@ -587,9 +587,9 @@ cache.__load_df() {
     # (${__PFX}_df_fresh: dotfiles checked up-to-date while files are assumed
     # read-only. Cleared by cache.assume_ro / cache.assume_rw.)
     local -n __df_ro="${__PFX}_fs_ro" __df_fresh="${__PFX}_df_fresh"
-    [[ ${__df_ro:-} != true || ! -v __df_fresh["$df_name"] ]] || return 0
+    [[ ${__df_ro:-} != true ]] || ! "${__df_fresh["$df_name"]:-false}" || return 0
     cache.__df_outdated "$df_dir" "$2" "$3" new_hash || {
-        [[ ${__df_ro:-} != true ]] || __df_fresh["$df_name"]=1
+        [[ ${__df_ro:-} != true ]] || __df_fresh["$df_name"]=true
         return 0
     }
 
@@ -600,7 +600,7 @@ cache.__load_df() {
         return 1
     }
     cache.__df_store_meta "$df_name" "$new_hash" "$meta_cmd" || return 1
-    [[ ${__df_ro:-} != true ]] || __df_fresh["$df_name"]=1
+    [[ ${__df_ro:-} != true ]] || __df_fresh["$df_name"]=true
 }
 
 # Check whether a dotfile's cache is outdated.
@@ -805,12 +805,12 @@ cache.__df_parse_meta() (
 
     # Deduplicate tags
     declare -A dedup_tags=()
-    for tag in "${tags[@]}"; do dedup_tags["$tag"]=1; done
+    for tag in "${tags[@]}"; do dedup_tags["$tag"]=true; done
     tags=("${!dedup_tags[@]}")
 
     # Deduplicate and sort vars
     declare -A dedup_vars=()
-    for var in "${vars[@]}"; do [[ -z "$var" ]] || dedup_vars["$var"]=1; done
+    for var in "${vars[@]}"; do [[ -z "$var" ]] || dedup_vars["$var"]=true; done
     vars=()
     [[ ${#dedup_vars[@]} -eq 0 ]] ||
         mapfile -t vars < <(printf '%s\n' "${!dedup_vars[@]}" | sort)
@@ -843,13 +843,13 @@ cache.__df_store_meta() {
     local rec='' && local -A seen=()
     c_df_deps["$df_name"]=''
     for rec in "${deps[@]}"; do
-        [[ ! -v seen["$rec"] ]] || continue
-        seen["$rec"]=1 && c_df_deps["$df_name"]+="${rec@Q}"$'\n'
+        ! "${seen["$rec"]:-false}" || continue
+        seen["$rec"]=true && c_df_deps["$df_name"]+="${rec@Q}"$'\n'
     done
     seen=() && c_df_cmds["$df_name"]=''
     for rec in "${install_cmds[@]}"; do
-        [[ ! -v seen["$rec"] ]] || continue
-        seen["$rec"]=1 && c_df_cmds["$df_name"]+="${rec@Q}"$'\n'
+        ! "${seen["$rec"]:-false}" || continue
+        seen["$rec"]=true && c_df_cmds["$df_name"]+="${rec@Q}"$'\n'
     done
 
     # Add tags -> df map
@@ -904,15 +904,15 @@ cache.__load_all_dfs() {
     for dotfile in "${dotfiles[@]}"; do
         df_name="${dotfile%/bootstrap.sh}"
         df_name="${df_name##*/}"
-        [[ -z "${dotfiles_set["$df_name"]}" ]] || continue
-        dotfiles_set["$df_name"]=1
+        ! "${dotfiles_set["$df_name"]:-false}" || continue
+        dotfiles_set["$df_name"]=true
         unique_dotfiles+=("$dotfile")
     done
     dotfiles=("${unique_dotfiles[@]}")
 
     # Remove deleted dotfiles cache
     for dotfile in "${!c_df_ctime[@]}"; do
-        [[ "${dotfiles_set["$dotfile"]}" ]] || cache.__remove_df "$dotfile"
+        "${dotfiles_set["$dotfile"]:-false}" || cache.__remove_df "$dotfile"
     done
 
     # Hash all bootstrap and vars files at once
@@ -1025,7 +1025,7 @@ cache.__prelude_df.find_dotfiles_by_tags() {
     local __tag='' __dotfile=''
     for __tag in "$@"; do
         cache.__split_lines "${c_tags_df["$__tag"]}" __dotfiles
-        for __dotfile in "${__dotfiles[@]}"; do __unique[$__dotfile]=1; done
+        for __dotfile in "${__dotfiles[@]}"; do __unique[$__dotfile]=true; done
     done
     __res_ref=("${!__unique[@]}")
 }
@@ -1051,7 +1051,7 @@ cache.__prelude_df.filter_valid_dotfiles() {
             continue
         }
         ! utils.find_dotfile_dir "$__item" || {
-            valid_dotfiles["$__item"]=1
+            valid_dotfiles["$__item"]=true
             continue
         }
         filter_tags+=("$__item")
@@ -1063,7 +1063,7 @@ cache.__prelude_df.filter_valid_dotfiles() {
         cache.find_dotfiles_by_tags extra_dotfiles "${filter_tags[@]}"
     }
     local __dotfile=''
-    for __dotfile in "${extra_dotfiles[@]}"; do valid_dotfiles["$__dotfile"]=1; done
+    for __dotfile in "${extra_dotfiles[@]}"; do valid_dotfiles["$__dotfile"]=true; done
     __res_ref=("${!valid_dotfiles[@]}")
 }
 
