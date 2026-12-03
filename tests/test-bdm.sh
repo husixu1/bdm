@@ -1555,6 +1555,33 @@ test_prune() {
     assert "[[ -f '$BDM_PERSIST_DIR/test/aaa' ]]"
 } 1>&"$_OUT"
 
+test_prune_args() {
+    # A db with no records left, of a dotfile that no longer exists
+    echo '__db_ref=([meta]="([id]=meta)")' >|"$BDM_DB_DIR/gone.db"
+
+    bdm.main prune gone 2>/dev/null
+    assert_not_equals 0 $?
+    bdm.main prune -x 2>/dev/null
+    assert_not_equals 0 $?
+    assert "[[ -f '$BDM_DB_DIR/gone.db' ]]"
+
+    # Asks for each one, 'Y' accepted too
+    bdm.main prune <<<$'n\n' >/dev/null
+    assert "[[ -f '$BDM_DB_DIR/gone.db' ]]"
+    bdm.main prune <<<$'Y\n' >/dev/null
+    assert "[[ ! -e '$BDM_DB_DIR/gone.db' ]]"
+} 1>&"$_OUT"
+
+test_list_unknown_option() {
+    # Fails, without exiting the shell it runs in
+    local out=''
+    out="$(
+        bdm.main list -x 2>&1
+        echo "still here: $?"
+    )"
+    assert_matches '.*Option -x unrecognized.*still here: 1.*' "$(tr '\n' ' ' <<<"$out")"
+} 1>&"$_OUT"
+
 test_encrypt() {
     __test.update_bdmrc <<EOF
 CONF__bdm__openssl_keyfile="$tgt_dir/keyfile"

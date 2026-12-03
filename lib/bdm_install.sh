@@ -390,6 +390,7 @@ bdm.__prune_parse_options() {
         case $1 in
         -y | --yes) __options_ref['yes']=true ;;
         -*) log.err "Option $1 unrecognized" && return 1 ;;
+        *) log.err "Unexpected argument '$1': prune takes no dotfiles." && return 1 ;;
         esac
         shift
     done
@@ -425,11 +426,7 @@ bdm.prune() {
 
         log.wrn "Pruning '$db_name' ..."
         # Interactive prune. --yes to skip confirmation
-        "${prune_options[yes]}" || {
-            local ans=''
-            read -r -p "Proceed? [y/N]: " ans
-            [[ $ans == y ]] || continue
-        }
+        bdm.__confirm "${prune_options[yes]}" N || continue
 
         rm -rf -- "${BDM_PERSIST_DIR:?}/${db_name:?}"
         rm -f -- "${db:?}"

@@ -28,7 +28,7 @@ bdm.__list_parse_args() {
         -dc | --diff-cmd) shift && __options_ref[diff_cmd]="$1" ;;
         -*)
             log.err "Option $1 unrecognized"
-            exit 1
+            return 1
             ;;
         *) __dotfiles_ref+=("$1") ;;
         esac
