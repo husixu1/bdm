@@ -430,6 +430,30 @@ utils.get_encrypt_params() {
     __BDM_PASSWD="$__passwd_ref"
 }
 
+# Ask a password typed by the user again before encrypting data with it
+# $1: Password
+utils.confirm_passwd() {
+    [[ -z "$CONF__bdm__openssl_keyfile" ]] || return 0
+    local __again=''
+    utils.askpass "Confirm encryption password: " __again
+    [[ "$__again" == "$1" ]] || {
+        log.err "Passwords do not match."
+        __BDM_PASSWD=''
+        return 1
+    }
+}
+
+# Check a password against an existing encrypted file before re-encrypting it
+# $1: Password
+# $2: Encrypted file
+utils.check_passwd() {
+    utils.decrypt_file "$1" "$2" /dev/null 2>/dev/null || {
+        log.err "Wrong password for '$2'."
+        __BDM_PASSWD=''
+        return 1
+    }
+}
+
 # $1: Key
 # $2: Input file
 # $3: Output file name

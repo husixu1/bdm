@@ -707,6 +707,7 @@ bdm.__collect_one() {
     [[ "${rec[collect]}" != encrypt ]] || {
         local passwd='' iters=''
         { utils.get_encrypt_params passwd iters &&
+            utils.check_passwd "$passwd" "$src.bdmenc" &&
             utils.encrypt_file "$passwd" "$src" "$src.bdmenc.tmp" "$iters" &&
             mv -f -- "$src.bdmenc.tmp" "$src.bdmenc"; } || {
             log.err "Failed to encrypt '$src' to '$src.bdmenc'."
@@ -753,6 +754,7 @@ bdm.__collect_one() {
     [[ ! -f "$src.bdmenc" ]] || {
         local passwd='' iters=''
         { utils.get_encrypt_params passwd iters &&
+            utils.check_passwd "$passwd" "$src.bdmenc" &&
             utils.encrypt_file "$passwd" "$tmp" "$src.bdmenc.tmp" "$iters" &&
             mv -f -- "$src.bdmenc.tmp" "$src.bdmenc"; } || {
             log.err "Failed to encrypt '$tgt' to '$src.bdmenc'."

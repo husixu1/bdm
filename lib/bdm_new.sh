@@ -214,6 +214,7 @@ bdm.encrypt() {
 
     local passwd='' iters=''
     utils.get_encrypt_params passwd iters || return
+    utils.confirm_passwd "$passwd" || return 1
 
     # If no files provided, read from stdin
     # (Don't use `>(...)` since it is not waited by bash)

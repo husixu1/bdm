@@ -1429,6 +1429,34 @@ EOF
 } 1>&"$_OUT"
 
 # Encrypted sources edited through links (plain text changed, '.bdmenc' not)
+test_collect_encrypted_wrong_passwd() {
+    __test.update_bdmrc <<EOF
+CONF__bdm__openssl_keyfile="$tgt_dir/keyfile"
+CONF__bdm__openssl_iters=1000
+EOF
+    echo "some password" >|"$tgt_dir/keyfile"
+    echo "secret 1" >|"$src_dir/file1"
+    bdm.encrypt "$src_dir/file1"
+    cat >|"$src_dir/bootstrap.sh" <<EOF
+#!/bin/bash
+dotfile.install() { C file1 '$tgt_dir'/copy1; }
+EOF
+    bdm.main install -y test
+    cp "$src_dir/file1.bdmenc" "$tgt_dir/enc.orig"
+
+    # Not re-encrypted with a wrong password (the plaintext needs no
+    # decryption to plan, so the password is checked before encrypting)
+    echo "wrong password" >|"$tgt_dir/keyfile"
+    echo "new secret 1" >|"$tgt_dir/copy1"
+    local stderr=''
+    stderr="$(bdm.main collect -y test 2>&1 >/dev/null)"
+    assert_not_equals 0 $?
+    assert_matches ".*Wrong password for '$src_dir/file1.bdmenc'.*" "$(tr '\n' ' ' <<<"$stderr")"
+    assert_no_diff "$tgt_dir/enc.orig" "$src_dir/file1.bdmenc"
+    assert_equals "secret 1" "$(cat "$src_dir/file1")"
+    unset CONF__bdm__openssl_keyfile CONF__bdm__openssl_iters
+} 1>&"$_OUT"
+
 test_collect_encrypted_link() {
     __test.update_bdmrc <<EOF
 CONF__bdm__openssl_keyfile="$tgt_dir/keyfile"
@@ -1540,6 +1568,25 @@ EOF
     export PASSWD="'some password"
     utils.decrypt_file "some password" "$tgt_dir/file1.bdmenc" "$tgt_dir/dec1"
     assert_no_diff "$tgt_dir/dec1" "$tgt_dir/file1"
+} 1>&"$_OUT"
+
+test_encrypt_confirm_passwd() {
+    __test.update_bdmrc <<<'CONF__bdm__openssl_iters=1000'
+    unset CONF__bdm__openssl_keyfile
+    __BDM_PASSWD=''
+    echo "Plaintext" >|"$tgt_dir/file1"
+
+    # Typed password asked twice: mismatch refused, nothing encrypted
+    bdm.encrypt "$tgt_dir/file1" <<<$'pass\npsas' 2>/dev/null
+    assert_not_equals 0 $?
+    assert "[[ ! -e '$tgt_dir/file1.bdmenc' ]]"
+
+    bdm.encrypt "$tgt_dir/file1" <<<$'pass\npass' >/dev/null
+    assert_equals 0 $?
+    utils.decrypt_file pass "$tgt_dir/file1.bdmenc" "$tgt_dir/dec1"
+    assert_no_diff "$tgt_dir/dec1" "$tgt_dir/file1"
+    __BDM_PASSWD=''
+    unset CONF__bdm__openssl_iters
 } 1>&"$_OUT"
 
 test_encrypt_decrypt() {
