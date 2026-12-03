@@ -505,6 +505,38 @@ test_update() {
     assert_no_diff <(echo "test file 3 updated") "$tgt_dir/dir1/rend3"
 } 1>&"$_OUT"
 
+test_duplicate_dotfiles() {
+    local other="$HOME/.config/bdm/test2"
+    mkdir -p "$other/test" "$other/a-b" "$other/a.b"
+    local df=''
+    for df in "$src_dir" "$other/test"; do
+        echo "${df##*/bdm/}" >|"$df/file"
+        cat >|"$df/bootstrap.sh" <<-EOF
+		#!/bin/bash
+		dotfile.install() { C src=file tgt="$tgt_dir/file"; }
+		EOF
+    done
+    for df in "$other/a-b" "$other/a.b"; do
+        cat >|"$df/bootstrap.sh" <<<$'#!/bin/bash\ndotfile.install() { :; }'
+    done
+
+    # Warned at startup, whatever the command
+    local stderr=''
+    stderr="$(bdm.main list a-b 2>&1 >/dev/null)"
+    assert_matches ".*Duplicate dotfile 'test': using '.*/test/test', ignoring '.*/test2/test'.*" "$stderr"
+    assert_matches ".*/test2/a[-.]b' and '.*/test2/a[-.]b' share the variable prefix 'CONF__a_b__'.*" "$stderr"
+
+    # The first one (in repo order) is used
+    bdm.main install test <<<$'Y\n'
+    assert_equals 0 $?
+    assert_equals "test/test" "$(cat "$tgt_dir/file")"
+
+    # No warning without duplicates
+    rm -rf "${other:?}"
+    stderr="$(bdm.main list test 2>&1 >/dev/null)"
+    assert_equals "" "$stderr"
+} 1>&"$_OUT"
+
 test_list_nothing() {
     # list dotfiles
     output="$(bdm.main list tag2 2>&1)"

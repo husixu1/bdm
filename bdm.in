@@ -241,6 +241,8 @@ bdm.main() {
     -v | --version) echo "bdm @BDM_VERSION@" && return 0 ;;
     esac
 
+    utils.check_duplicate_dotfiles || :
+
     case $cmd in
     i | install) bdm.install "$@" ;;
     U | uninstall) bdm.uninstall "$@" ;;

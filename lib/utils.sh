@@ -270,6 +270,42 @@ utils.find_dotfile_dir() {
     return 1
 }
 
+# Warn about dotfiles that share a name across repos. The first one found wins.
+# Also warn about different same canonical name (e.g. `a-b` vs `a.b`).
+# return: 1 if any conflict is found, 0 otherwise
+utils.check_duplicate_dotfiles() {
+    local -a repo_names=() bs_files=()
+    utils.get_repo_names repo_names
+
+    local __shopt='' && utils.shopt_save __shopt nullglob dotglob failglob
+    shopt -s nullglob dotglob && shopt -u failglob
+    local repo=''
+    for repo in "${repo_names[@]}"; do
+        bs_files+=("$BDM_DOTFILE_ROOT/$repo/"*/bootstrap.sh)
+    done
+    eval "$__shopt"
+
+    local -A seen=() seen_c=()
+    local bs='' dir='' df='' c_name='' ret=0
+    for bs in "${bs_files[@]}"; do
+        dir="${bs%/bootstrap.sh}" && df="${dir##*/}"
+        [[ -z "${seen["$df"]}" ]] || {
+            log.wrn "Duplicate dotfile '$df': " \
+                "using '${seen["$df"]}', ignoring '$dir'."
+            ret=1 && continue
+        }
+        seen["$df"]="$dir"
+        utils.canonical_pkg_name "$df" c_name
+        [[ -z "${seen_c["$c_name"]}" ]] || {
+            log.wrn "Dotfiles '${seen_c["$c_name"]}' and '$dir' share the " \
+                "variable prefix 'CONF__${c_name}__', rename one of them."
+            ret=1 && continue
+        }
+        seen_c["$c_name"]="$dir"
+    done
+    return "$ret"
+}
+
 # find path to the bootstrap.sh of the dotfile
 # $1: name of the dotfile
 # $2: name of the result string

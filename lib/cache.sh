@@ -896,13 +896,19 @@ cache.__load_all_dfs() {
     for repo in "${repo_names[@]}"; do
         dotfiles+=("$BDM_DOTFILE_ROOT/$repo/"*/bootstrap.sh)
     done
+    # Duplicated names (warned at startup): keep the first one, the same as
+    # utils.find_dotfile_dir
     local -A dotfiles_set=()
+    local -a unique_dotfiles=()
     local dotfile='' df_name=''
     for dotfile in "${dotfiles[@]}"; do
         df_name="${dotfile%/bootstrap.sh}"
         df_name="${df_name##*/}"
+        [[ -z "${dotfiles_set["$df_name"]}" ]] || continue
         dotfiles_set["$df_name"]=1
+        unique_dotfiles+=("$dotfile")
     done
+    dotfiles=("${unique_dotfiles[@]}")
 
     # Remove deleted dotfiles cache
     for dotfile in "${!c_df_ctime[@]}"; do
