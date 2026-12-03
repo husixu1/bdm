@@ -590,7 +590,7 @@ bdm.list() {
     bdm.__list_parse_args list_options dotfiles "$@" || return
 
     # preload caches
-    cache.refresh_all_files_hash sudo
+    cache.refresh_all_files_hash
     cache.assume_ro
     local __shopt='' && utils.shopt_save __shopt nullglob dotglob failglob
     trap "cache.assume_rw; $__shopt trap - RETURN" RETURN
@@ -606,6 +606,12 @@ bdm.list() {
     local dotfile=''
     for dotfile in "${dotfiles[@]}"; do dotfiles_set["$dotfile"]=true; done
     for dotfile in "${dbs[@]}"; do dotfiles_set["$dotfile"]=true; done
+
+    # Ask for root permission up front if the listed targets need it to be read
+    local -a root_reasons=()
+    bdm.__installed_root_reasons root_reasons read "${dbs[@]}"
+    [[ ${#root_reasons[@]} -eq 0 ]] ||
+        utils.sudo_auth "${root_reasons[@]}" || return 1
 
     # list all entries of installed dotfiles
     shopt -s nullglob dotglob

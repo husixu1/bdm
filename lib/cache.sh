@@ -174,28 +174,19 @@ cache.__prelude_fs.hash_files() {
     declare -g "${__PFX}_fs_dirty=true"
 }
 
-# Refresh all file's hash that is already in fs cache.
-# $1: File loader, must be 'command' or 'sudo'.
+# Refresh the hashes of all readable files in the fs cache. Unreadable ones are
+# forgotten from memory, so that they are hashed again only if they are used.
 cache.__prelude_fs.refresh_all_files_hash() {
-    [[ "$1" == "command" || "$1" == "sudo" ]] || {
-        log.err "Internal Error: Invalid file loader: $1"
-        return 1
-    }
-
-    # Filter out existing files, readable ones are refreshed without sudo
-    local -a paths=() unreadable=()
+    local -a paths=()
     local path=''
     for path in "${!c_f_stat[@]}"; do
         [[ -e "$path" ]] || continue
-        [[ "$1" == sudo && ! -r "$path" ]] || { paths+=("$path") && continue; }
-        unreadable+=("$path")
+        [[ -r "$path" ]] || {
+            unset "c_f_stat[$path]" "c_f_hash[$path]" && continue
+        }
+        paths+=("$path")
     done
-    cache.__prelude_fs.__refresh_files_hash command "${paths[@]}" || return 1
-    [[ ${#unreadable[@]} -gt 0 ]] || return 0
-    local -a reasons=()
-    for path in "${unreadable[@]}"; do reasons+=("read '$path'"); done
-    utils.sudo_auth "${reasons[@]}" || return 1
-    cache.__prelude_fs.__refresh_files_hash sudo "${unreadable[@]}"
+    cache.__prelude_fs.__refresh_files_hash command "${paths[@]}"
 }
 
 # $1: File loader ('command' or 'sudo')

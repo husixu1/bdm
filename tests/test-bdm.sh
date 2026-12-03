@@ -580,6 +580,46 @@ EOF
     assert_not_matches ".*Root permission.*" "$out"
 } 1>&"$_OUT"
 
+# Only the listed dotfiles' unreadable targets need root to be listed
+test_sudo_list_only_listed() {
+    local root_dir="$tgt_dir/root_dir" src2="$HOME/.config/bdm/test/test2"
+    command sudo mkdir -p "$root_dir" && command sudo chown 0:0 "$root_dir"
+    mkdir -p "$src2"
+    echo "1" >|"$src_dir/file1"
+    echo "3" >|"$src2/file3"
+    cat >|"$src_dir/bootstrap.sh" <<EOF
+#!/bin/bash
+dotfile.install() { C src=file1 tgt='$root_dir/copy1' uid=0 gid=0 perm=600; }
+EOF
+    cat >|"$src2/bootstrap.sh" <<EOF
+#!/bin/bash
+dotfile.install() { C src=file3 tgt='$tgt_dir/copy3'; }
+EOF
+    bdm.main install -y test test2
+    assert_equals 0 $?
+    assert_fail "[[ -r '$root_dir/copy1' ]]"
+    # Cache the unreadable target's hash
+    bdm.main list -f test >/dev/null 2>&1
+
+    sudo() {
+        case "$1" in
+        -n) return 1 ;;
+        -v) echo "SUDO_ASKED" >&2 && return 0 ;;
+        esac
+        command sudo "$@"
+    }
+    local out=''
+    __BDM_SUDO_TIME=0
+    out="$(bdm.main list -d test2 2>&1)"
+    assert_equals 0 "$(grep -c SUDO_ASKED <<<"$out")"
+    assert_matches ".*copy3.*" "$out"
+
+    __BDM_SUDO_TIME=0
+    out="$(bdm.main list -d test 2>&1)"
+    assert_equals 1 "$(grep -c SUDO_ASKED <<<"$out")"
+    assert_matches ".*test: read '$root_dir/copy1'.*" "$(tr '\n' ' ' <<<"$out")"
+} 1>&"$_OUT"
+
 test_update() {
     __init_test_dotfile
 

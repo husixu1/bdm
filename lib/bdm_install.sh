@@ -267,7 +267,10 @@ bdm.__installed_root_reasons() {
             local -A rec="$def"
             tgt="${rec[target]}" why=''
             [[ "$mode" != remove ]] || transaction.root_reason "$tgt" '' '' why
-            [[ "$mode" != read || ! -e "$tgt" || -r "$tgt" ]] || why="read '$tgt'"
+            # Unreadable, or in a directory that cannot be searched
+            [[ "$mode" != read || -r "$tgt" ]] ||
+                [[ ! -e "$tgt" && ! (-e "${tgt%/*}" && ! -x "${tgt%/*}") ]] ||
+                why="read '$tgt'"
             [[ -z "$why" ]] || __reasons_ref+=("$df_name: $why")
         done
     done
