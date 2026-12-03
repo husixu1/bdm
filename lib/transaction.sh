@@ -1038,6 +1038,7 @@ transaction.__prelude.install_copy() {
         perm="${perm:-${CONF__bdm__dir_copy_default_perm:-755}}"
     else
         transaction.__error_unrecognized_type "$src"
+        return 1
     fi
 
     transaction.check_tgt_path "$txn_name" "$tgt" || return 1

@@ -951,8 +951,9 @@ cache.__load_all_dfs() {
 }
 
 # Parse multiple dotfiles in parallel, then store the results in order.
-# Results (and error messages) are processed in the given order, and the
-# processing stops at the first failed dotfile, same as a sequential load.
+# Results (and error messages) are processed in the given order.
+# Dotfiles that fail to parse are skipped with a warning.
+# return: 1 if any dotfile failed to parse
 # $1: Name of the array of dotfile directories
 # $2: Name of the array of the dotfiles' new hashes
 # shellcheck disable=SC2064
@@ -991,7 +992,7 @@ cache.__load_dfs_parallel() {
     wait "${pids[@]}" 2>/dev/null
 
     # Store results in order
-    local ret='' err='' meta_cmd=''
+    local ret='' err='' meta_cmd='' failed=false
     for ((i = 0; i < ${#__dirs_ref[@]}; ++i)); do
         df_name="${__dirs_ref[i]##*/}"
         ret="$(<"$tmp_dir/$i.ret")" || ret=1
@@ -1003,11 +1004,13 @@ cache.__load_dfs_parallel() {
                 printf '%s' "$meta_cmd" >|"$tmp_dir/$i.out" && ret=0
         }
         [[ "$ret" -eq 0 ]] || {
+            log.wrn "$df_name: skipped, failed to parse '${__dirs_ref[i]}/bootstrap.sh'."
             cache.__remove_df "$df_name"
-            return 1
+            failed=true && continue
         }
         cache.__df_store_meta "$df_name" "${__hashes_ref[i]}" "$(<"$tmp_dir/$i.out")"
     done
+    ! "$failed"
 }
 
 # $1: Result array

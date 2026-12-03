@@ -155,6 +155,20 @@ test_get_all_dotfiles() {
     assert_equals $'test1\ntest2' "$(printf '%s\n' "${res[@]}" | sort)"
 } 1>&"$_OUT"
 
+test_get_all_dotfiles_broken() {
+    # A broken bootstrap.sh (sorted first) doesn't hide the others
+    mkdir -p "$BDM_DOTFILE_ROOT/test/test0"
+    echo 'dotfile.tags() { T tag0' >|"$BDM_DOTFILE_ROOT/test/test0/bootstrap.sh"
+    local -a res=()
+    local stderr=''
+    stderr="$(cache.get_all_dotfiles res 2>&1 >/dev/null)"
+    cache.get_all_dotfiles res 2>/dev/null
+    assert_equals $'test1\ntest2' "$(printf '%s\n' "${res[@]}" | sort)"
+    assert_matches '.*test0: skipped.*' "$(tr '\n' ' ' <<<"$stderr")"
+    cache.find_dotfiles_by_tags res tag3 2>/dev/null
+    assert_equals "test2" "${res[*]}"
+} 1>&"$_OUT"
+
 test_filter_valid_dotfiles() {
     # Add a dotfile
     mkdir -p "$BDM_DOTFILE_ROOT/test/test3"

@@ -269,6 +269,20 @@ test_copy_file() {
     assert_equals 4 "$(ls "$BDM_PERSIST_DIR/pkg" | wc -l)"
 } 1>&"$_OUT"
 
+test_copy_special_file() {
+    # Neither a file nor a directory (a fifo): refused, nothing installed
+    mkfifo fifo1
+    transaction.start pkg
+    local stderr=''
+    stderr="$(transaction.install_copy pkg fifo1 "$tgt_dir/fifo1_copy" \
+        "$(id -u)" "$(id -g)" 2>&1)"
+    assert_not_equals 0 $?
+    transaction.rollback pkg
+    rm -f fifo1
+    assert_matches ".*neither a file nor a directory.*" "$stderr"
+    assert "[[ ! -e '$tgt_dir/fifo1_copy' && ! -L '$tgt_dir/fifo1_copy' ]]"
+} 1>&"$_OUT"
+
 test_copy_directory() {
     transaction.start pkg
     transaction.install_copy pkg dir1 "$tgt_dir/copy1" "$(id -u)" "$(id -g)" 755
