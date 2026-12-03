@@ -45,7 +45,7 @@ export BDM_VERSION
 
 bdm.__init_runtime() {
     # Runtime directory struture
-    # /tmp/bdm/          runtime root
+    # /tmp/bdm-<uid>/    runtime root
     # + __bdm_lock       runtime lock
     # + __bdm_rc_result  result of reading rc file
     # + vars/
@@ -60,9 +60,15 @@ bdm.__init_runtime() {
     # + remove/
     #   + <pkg>/
     #     + <file>       files to remove for package <pkg> (canonical name).
-    export BDM_RUNTIME_DIR='/tmp/bdm'
-    mkdir -p "$BDM_RUNTIME_DIR" || {
-        echo "Failed to create runtime directory '$BDM_RUNTIME_DIR'." >&2
+    # Private to the user, since it holds decrypted variables. Refused if it
+    # is not ours (e.g. created by another user), and made private otherwise.
+    export BDM_RUNTIME_DIR="/tmp/bdm-$EUID"
+    [[ -e "$BDM_RUNTIME_DIR" || -L "$BDM_RUNTIME_DIR" ]] ||
+        mkdir -m 700 -- "$BDM_RUNTIME_DIR"
+    { [[ -d "$BDM_RUNTIME_DIR" && ! -L "$BDM_RUNTIME_DIR" && -O "$BDM_RUNTIME_DIR" ]] &&
+        chmod 700 -- "$BDM_RUNTIME_DIR"; } || {
+        echo "Runtime directory '$BDM_RUNTIME_DIR' is not a directory owned by you." >&2
+        echo "Please check and remove it." >&2
         exit 1
     }
 

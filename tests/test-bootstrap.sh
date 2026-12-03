@@ -26,10 +26,10 @@ teardown() {
 
 # shellcheck disable=SC2016 disable=SC2154
 test_decrypt_vars_strip_prefix() {
-    echo "password" >|/tmp/bdm/keyfile
+    mkdir -p "$HOME/.config/bdm" && echo "password" >|"$HOME/.config/bdm/keyfile"
 
     __test.update_bdmrc <<'EOF'
-    CONF__bdm__openssl_keyfile=/tmp/bdm/keyfile
+    CONF__bdm__openssl_keyfile="$HOME/.config/bdm/keyfile"
     CONF__aa_bb_cc__var1=abc
     CONF__aa_bb_cc__var2=123
     CONF__aa_bb_cc__var3='$(cat)'
@@ -48,7 +48,7 @@ EOF
         assert_equals '$(cat)' "$var3"
         assert_equals 'secret' "$var4"
     )
-    rm -f /tmp/bdm/keyfile
+    rm -f "$HOME/.config/bdm/keyfile"
 } 1>&"$_OUT"
 
 # The password is typed once per run, not once per dotfile
@@ -83,9 +83,9 @@ EOF
 # R1: decrypted vars must be complete as soon as the function returns
 # shellcheck disable=SC2154
 test_decrypt_vars_complete_on_return() {
-    echo "password" >|/tmp/bdm/keyfile
+    mkdir -p "$HOME/.config/bdm" && echo "password" >|"$HOME/.config/bdm/keyfile"
     __test.update_bdmrc <<'EOF'
-    CONF__bdm__openssl_keyfile=/tmp/bdm/keyfile
+    CONF__bdm__openssl_keyfile="$HOME/.config/bdm/keyfile"
     PRIV__aa_bb_cc__var4='aT0xMDAwMDA=:U2FsdGVkX199WvCpkzcNQZYasY4TIjYkqHi++TYUCwU='
     PRIV__aa_bb_cc__passwd='aT0xMDAwMDA=:U2FsdGVkX199WvCpkzcNQZYasY4TIjYkqHi++TYUCwU='
 EOF
@@ -102,7 +102,7 @@ EOF
         )
     done
     bootstrap.remove_decrypt_vars "aa-bb.cc"
-    rm -f /tmp/bdm/keyfile
+    rm -f "$HOME/.config/bdm/keyfile"
     unset CONF__bdm__openssl_keyfile
 } 1>&"$_OUT"
 
