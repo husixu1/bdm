@@ -127,40 +127,23 @@ bdm.__warn_unmatched() {
 }
 
 # Sort dotfiles so that their dotfile dependencies (D) come first, otherwise
-# by name, keeping only the given ones. Missing dependencies are ignored.
+# by name, keeping only the given ones. Missing dependencies are ignored;
+# on a dependency loop they are sorted by name.
 # $1: Result array
 # ${@:2}: Dotfiles
 bdm.__sort_by_deps() {
     local -n __by_deps_ref="$1" && shift
-    local -a __names=() __order=()
-    local -A __state=() __requested=()
-    local __df='' __loop=false
+    local -a __names=() __all=()
+    local -A __requested=()
+    local __df=''
     mapfile -t __names < <(printf '%s\n' "$@" | sort)
-    for __df in "${__names[@]}"; do
-        __requested["$__df"]=true
-        bdm.__sort_by_deps_visit "$__df"
-    done
-    ! "$__loop" || __order=("${__names[@]}")
+    for __df in "${__names[@]}"; do __requested["$__df"]=true; done
+    deps.walk_dotfile_depends __all true "${__names[@]}" 2>/dev/null ||
+        __all=("${__names[@]}")
     __by_deps_ref=()
-    for __df in "${__order[@]}"; do
+    for __df in "${__all[@]}"; do
         ! "${__requested["$__df"]:-false}" || __by_deps_ref+=("$__df")
     done
-}
-
-# Visit a dotfile for bdm.__sort_by_deps (uses its __state, __order, __loop)
-# $1: Dotfile
-bdm.__sort_by_deps_visit() {
-    local __df="$1" __dep=''
-    case "${__state["$__df"]:-}" in
-    done) return 0 ;;
-    visiting) __loop=true && return 0 ;;
-    esac
-    __state["$__df"]='visiting'
-    local -a __visit_deps=()
-    deps.extract_dotfile_depends "$__df" __visit_deps || :
-    for __dep in "${__visit_deps[@]}"; do bdm.__sort_by_deps_visit "$__dep"; done
-    __state["$__df"]='done'
-    __order+=("$__df")
 }
 
 # 'bdm.' namespace avoids function name overwrites

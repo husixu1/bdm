@@ -99,10 +99,40 @@ test_list_sort_depends() {
     deps.list_and_sort_dependencies res test2
     assert_equals 'test3 test2' "${res[*]}"
 
+    # Depth-first: dependencies in declared order, each listed once
     __create_df_with_deps test1 test2 test4
     local -a res=()
     deps.list_and_sort_dependencies res test1
-    assert_equals 'test3 test4 test2 test1' "${res[*]}"
+    assert_equals 'test3 test2 test4 test1' "${res[*]}"
+    __create_df_with_deps test4 test3
+    deps.list_and_sort_dependencies res test1 test4
+    assert_equals 'test3 test2 test4 test1' "${res[*]}"
+
+    # A missing dependency fails, naming the chain
+    __create_df_with_deps test3 nope
+    local stderr=''
+    stderr="$(deps.list_and_sort_dependencies res test1 2>&1)"
+    assert_not_equals 0 $?
+    assert_matches ".*chain: test1 -> test2 -> test3 -> nope, but.*" "$(tr -s '\n ' '  ' <<<"$stderr")"
+} 1>&"$_OUT"
+
+# Many paths to the same dependencies: each visited once (no blowup)
+test_deps_many_paths() {
+    local i=0 j=0
+    __create_df_with_deps l0
+    for ((i = 1; i <= 20; ++i)); do
+        __create_df_with_deps "l$i" "l$((i - 1))" "l$((i - 1))"
+        for ((j = 0; j < i - 1; ++j)); do
+            sed -i "s/D l$((i - 1))$/D l$((i - 1))\n    D l$j/" "$root_dir/l$i/bootstrap.sh"
+        done
+    done
+    local -a res=()
+    deps.dependency_loop_detection l20
+    assert_equals 0 $?
+    deps.list_and_sort_dependencies res l20
+    assert_equals 21 "${#res[@]}"
+    assert_equals "l0 l1" "${res[*]:0:2}"
+    assert_equals "l20" "${res[-1]}"
 } 1>&"$_OUT"
 
 test_extract_depends() {
