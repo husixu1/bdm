@@ -508,7 +508,10 @@ bdm.__list_common_files() {
         [[ -f "$left" && -f "$right" ]] || {
             [[ $diff_cmd != diff && $diff_cmd != "diff "* ]] ||
                 diff_cmd+=" -qr"
-            [[ "$filter" != cat ]] || { $diff_cmd "$left" "$right"; return; }
+            [[ "$filter" != cat ]] || {
+                $diff_cmd "$left" "$right"
+                return
+            }
             # Directories: diff views of the entries kept by the filter
             local view="$BDM_RUNTIME_DIR/diff.$BASHPID"
             rm -rf -- "$view" && mkdir -p -- "$view" &&
@@ -602,6 +605,10 @@ bdm.list() {
             list_options[diff]=false
         }
     }
+    # Output is buffered (to place the legend), so `diff --color` (auto)
+    # would never see a terminal: decide it here, from bdm's own stdout
+    ! "${list_options[diff]}" || [[ ! -t 1 ]] ||
+        utils.diff_color_always 'list_options[diff_cmd]'
 
     # preload caches
     cache.refresh_all_files_hash

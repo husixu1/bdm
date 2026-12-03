@@ -196,6 +196,23 @@ utils.compare_directories() {
     return 0
 }
 
+# Make a `diff` command's automatic coloring (`--color`, `--color=auto`)
+# unconditional (`--color=always`), for output that is buffered before it
+# reaches the terminal. Other commands are kept as they are.
+# $1: Name of the command string
+utils.diff_color_always() {
+    local -n __diff_ref="$1"
+    local -a __words=()
+    local __i=0
+    read -ra __words <<<"$__diff_ref"
+    [[ "${__words[0]##*/}" == diff ]] || return 0
+    for ((__i = 1; __i < ${#__words[@]}; ++__i)); do
+        [[ "${__words[__i]}" != --color && "${__words[__i]}" != --color=auto ]] ||
+            __words[__i]=--color=always
+    done
+    __diff_ref="${__words[*]}"
+}
+
 # Generate a random uuid without forking
 # $1: Result string name
 utils.gen_uuid() {

@@ -938,6 +938,18 @@ EOF
     out="$(bdm.main list -f -dc nodiff test 2>&1)"
     assert_not_matches ".*not found.*" "$out"
     unset CONF__bdm__diff_cmd
+
+    # Output is buffered: on a terminal, diff's auto color becomes always
+    local c=''
+    for c in "diff --color" "diff -u --color=auto" "/bin/diff --color"; do
+        utils.diff_color_always c
+        assert_matches ".*--color=always.*" "$c"
+    done
+    for c in "diff --color=never" "delta --color" "diff -u"; do
+        local orig="$c"
+        utils.diff_color_always c
+        assert_equals "$orig" "$c"
+    done
 } 1>&"$_OUT"
 
 # filter= of a directory selects its entries, e.g. to ignore generated files
