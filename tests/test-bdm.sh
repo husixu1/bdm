@@ -1227,6 +1227,25 @@ test_collect_add() {
     assert_fail "[[ -d '${src_dir%/*}/nonexist' ]]"
     bdm.main collect -a "$tgt_dir/new-file" >/dev/null 2>&1
     assert_not_equals 0 $?
+
+    # Nothing is added if any file can't be: missing, or a name clash
+    : >|"$tgt_dir/f2"
+    bdm.main collect -a -n test "$tgt_dir/f2" "$tgt_dir/missing" >/dev/null 2>&1
+    assert_not_equals 0 $?
+    mkdir -p "$tgt_dir/sub" && : >|"$tgt_dir/sub/f2"
+    bdm.main collect -a -n test "$tgt_dir/f2" "$tgt_dir/sub/f2" >/dev/null 2>&1
+    assert_not_equals 0 $?
+    assert "[[ ! -e '$src_dir/f2' ]]"
+    assert_fail "grep -q 'f2' '$src_dir/bootstrap.sh'"
+
+    # A link is added by its own path (not resolved), with its content
+    echo "linked" >|"$tgt_dir/real"
+    ln -s "$tgt_dir/real" "$tgt_dir/rc"
+    bdm.main collect -a -n test "$tgt_dir/./rc" >/dev/null
+    assert_equals 0 $?
+    assert "[[ -f '$src_dir/rc' && ! -L '$src_dir/rc' ]]"
+    assert_equals "linked" "$(cat "$src_dir/rc")"
+    assert "grep -qF \"tgt='$tgt_dir/rc'\" '$src_dir/bootstrap.sh'"
 } 1>&"$_OUT"
 
 # A changed copy is collected back to its source; templates are not

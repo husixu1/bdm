@@ -506,21 +506,38 @@ bdm.__collect_add() {
     local start_lineno=$lineno
     $found_install || start_lineno=$((lineno + 1))
 
+    # Check all files before copying any of them
     local file='' src_name='' file_path=''
+    local -A names=()
     for file in "$@"; do
         [[ -e "$file" ]] || { log.err "'$file' does not exist." && return 1; }
         src_name="${file%/}" && src_name="${src_name##*/}"
-        [[ ! -e "$df_dir/$src_name" ]] || {
+        [[ ! -e "$df_dir/$src_name" && ! -L "$df_dir/$src_name" ]] || {
             log.err "'$df_dir/$src_name' already exists, not overwriting it."
             return 1
         }
-
-        log.inf "Adding '$file' to '$df_dir/$src_name'"
-        cp -r -- "$file" "$df_dir/$src_name" || {
-            log.err "Failed to copy '$file' to '$df_dir/$src_name'."
+        [[ -z "${names["$src_name"]}" ]] || {
+            log.err "'${names["$src_name"]}' and '$file' have the same name."
             return 1
         }
-        file_path="$(realpath "$file")"
+        names["$src_name"]="$file"
+    done
+
+    # Copy them. A link (e.g. '~/.vimrc' -> elsewhere) is added by its own
+    # path, with the content it points to.
+    local -a copied=()
+    for file in "$@"; do
+        src_name="${file%/}" && src_name="${src_name##*/}"
+        log.inf "Adding '$file' to '$df_dir/$src_name'"
+        cp -rH -- "$file" "$df_dir/$src_name" || {
+            log.err "Failed to copy '$file' to '$df_dir/$src_name'."
+            rm -rf -- "${df_dir:?}/${src_name:?}" "${copied[@]}"
+            return 1
+        }
+        copied+=("$df_dir/$src_name")
+        file_path="${file%/}" && [[ "$file_path" == /* ]] ||
+            file_path="$PWD/$file_path"
+        utils.normalize_path "$file_path" file_path
         echo "# C src=${src_name@Q} tgt=${file_path@Q}" >>"$tmp_file"
     done
 
