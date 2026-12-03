@@ -237,6 +237,46 @@ test_install_check_deps() {
     assert_matches 'Dependency missing' "$stderr"
 } 1>&"$_OUT"
 
+test_install_check_dotfile_deps() {
+    local repo="$HOME/.config/bdm/test" df=''
+    mkdir -p "$repo/test1" "$repo/test2" "$repo/test3" "$repo/test4"
+    for df in test1 test2; do echo "$df" >|"$repo/$df/file"; done
+    cat >|"$repo/test1/bootstrap.sh" <<EOF
+#!/bin/bash
+dotfile.deps() { D test2; }
+dotfile.install() { C src=file tgt='$tgt_dir/file1'; }
+EOF
+    cat >|"$repo/test2/bootstrap.sh" <<EOF
+#!/bin/bash
+dotfile.install() { C src=file tgt='$tgt_dir/file2'; }
+EOF
+    # test4 installs no files: never recorded as installed, assumed met
+    cat >|"$repo/test3/bootstrap.sh" <<<$'#!/bin/bash\ndotfile.deps() { D test4; }\ndotfile.install() { :; }'
+    cat >|"$repo/test4/bootstrap.sh" <<<$'#!/bin/bash\ndotfile.install() { :; }'
+
+    # Not installed dependency: refused, nothing installed
+    local out=''
+    out="$(bdm.main install -y -c test1 2>&1)"
+    assert_not_equals 0 $?
+    assert_matches '.*not installed:.*test1: test2.*' "$(tr '\n' ' ' <<<"$out")"
+    assert "[[ ! -e '$tgt_dir/file1' ]]"
+
+    # Installed along: dependencies first
+    out="$(bdm.main install -y -c test1 test2 2>&1)"
+    assert_equals 0 $?
+    assert_matches '.*dotfiles to install: test2 test1.*' "$(tr '\n' ' ' <<<"$out")"
+    assert "[[ -f '$tgt_dir/file1' && -f '$tgt_dir/file2' ]]"
+
+    # Already installed
+    bdm.main uninstall -y test1
+    bdm.main install -y -c test1
+    assert_equals 0 $?
+    assert "[[ -f '$tgt_dir/file1' ]]"
+
+    bdm.main install -y -c test3
+    assert_equals 0 $?
+} 1>&"$_OUT"
+
 test_install_install_deps() {
     __init_test_dotfile
 

@@ -123,6 +123,31 @@ deps.extract_dotfile_depends() {
     done
 }
 
+# Find the dotfile dependencies (D) of the dotfiles to install that are not met
+# $1: Result array name, stores '<dotfile>: <dependency>' for each unmet one
+# ${@:2}: Dotfiles to install
+deps.check_dotfile_depends() {
+    local -n __unmet_ref="$1" && shift
+    __unmet_ref=()
+    local -A to_install=()
+    local dotfile='' dep='' dep_dir=''
+    for dotfile in "$@"; do to_install["$dotfile"]=true; done
+    for dotfile in "$@"; do
+        local -a depends=()
+        deps.extract_dotfile_depends "$dotfile" depends || return 1
+        for dep in "${depends[@]}"; do
+            ! "${to_install["$dep"]:-false}" || continue
+            local -a installed=() cmds=()
+            cache.filter_valid_installed_dbs installed "$dep"
+            [[ ${#installed[@]} -eq 0 ]] || continue
+            ! utils.find_dotfile_dir "$dep" dep_dir ||
+                cache.dotfile_install_cmds "$dep_dir" cmds
+            [[ ${#cmds[@]} -gt 0 ]] || continue
+            __unmet_ref+=("$dotfile: $dep")
+        done
+    done
+}
+
 # Check whether all dependencies is satisfied. The checking is executed inside
 # the dotfile directory so that relative paths are correctly handled.
 # $1: Dotfile dir name

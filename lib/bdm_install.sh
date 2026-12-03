@@ -146,6 +146,26 @@ bdm.install() {
             }
             dotfiles=("${sorted_dotfiles[@]}")
         }
+
+        # check mode: dotfile dependencies must be installed or installing
+        [[ ${install_options[depends]} != 'check' ]] || {
+            local -a unmet=() sorted_dotfiles=()
+            local dotfile=''
+            deps.check_dotfile_depends unmet "${dotfiles[@]}" || return 1
+            [[ ${#unmet[@]} -eq 0 ]] || {
+                log.err "Dotfile dependencies not installed:" "${unmet[@]}"
+                log.err "Install them too (-i installs them), or skip checking (-s)."
+                return 1
+            }
+            local -A requested=()
+            for dotfile in "${dotfiles[@]}"; do requested["$dotfile"]=true; done
+            deps.list_and_sort_dependencies sorted_dotfiles "${dotfiles[@]}" ||
+                return 1
+            dotfiles=()
+            for dotfile in "${sorted_dotfiles[@]}"; do
+                ! "${requested["$dotfile"]:-false}" || dotfiles+=("$dotfile")
+            done
+        }
     }
 
     echo "dotfiles to install: ${dotfiles[*]}"
