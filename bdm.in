@@ -267,12 +267,14 @@ bdm.main() {
 # shellcheck disable=SC2174
 bdm.__read_rc_file() {
     local bdm_rc='' global_cfgs_cmd=''
+    # All found files are read in this order: later ones override earlier
+    # ones, so that the user's settings override the system's
     local -ra bdm_rc_paths=(
-        "$HOME/.bdmrc"
-        "$HOME/.bdm/.bdmrc"
-        "$XCHOME/bdmrc"
-        "$XCHOME/bdm/bdmrc"
         "/etc/bdmrc"
+        "$XCHOME/bdm/bdmrc"
+        "$XCHOME/bdmrc"
+        "$HOME/.bdm/.bdmrc"
+        "$HOME/.bdmrc"
     )
 
     # Result file to store rc processing

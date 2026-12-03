@@ -906,6 +906,21 @@ EOF
     assert_matches '^   ┌── Dotfile ' "$(sed -n '1p' <<<"$out")"
 } 1>&"$_OUT"
 
+test_rc_files_order() {
+    # The user's files override the system's, later ones the earlier ones
+    sudo tee /etc/bdmrc >/dev/null <<<$'CONF__t__a=etc\nCONF__t__b=etc\nCONF__t__c=etc'
+    cat >|"$HOME/.bdmrc" <<<$'CONF__t__a=home'
+    __test.update_bdmrc <<<$'CONF__t__a=xc\nCONF__t__b=xc'
+    bdm.__read_rc_file
+    local ret=$?
+    sudo rm -f /etc/bdmrc
+    rm -f "$HOME/.bdmrc"
+    assert_equals 0 "$ret"
+    # shellcheck source=/dev/null
+    assert_equals "home xc etc" "$(source "$BDM_RUNTIME_DIR/vars/t" &&
+        echo "$CONF__t__a $CONF__t__b $CONF__t__c")"
+} 1>&"$_OUT"
+
 test_list_nothing() {
     # list dotfiles
     output="$(bdm.main list tag2 2>&1)"
