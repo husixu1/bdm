@@ -1158,6 +1158,23 @@ test_purge_preserve_new_files() {
     assert_no_diff file1 "$tgt_dir/dir1/file1"
 } 1>&"$_OUT"
 
+# A new target that only shares a name prefix with a leftover dir (dir1 vs
+# dir1x) doesn't keep the dir
+test_purge_dir_name_prefix() {
+    transaction.start pkg
+    transaction.install_link pkg dir1 "$tgt_dir/dir1" "$(id -u)" "$(id -g)"
+    transaction.commit pkg
+
+    transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/dir1x" "$(id -u)" "$(id -g)"
+    transaction.commit pkg
+    transaction.purge_leftovers pkg
+    assert_equals 0 $?
+
+    assert "[[ ! -e '$tgt_dir/dir1' && ! -L '$tgt_dir/dir1' ]]"
+    assert_no_diff file1 "$tgt_dir/dir1x"
+} 1>&"$_OUT"
+
 # If file is removed by user, subsequent removal by bdm should still work
 test_purge_resilience_to_foreign_remove() {
     transaction.start pkg

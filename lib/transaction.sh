@@ -1391,7 +1391,7 @@ transaction.__prelude.purge_leftovers() {
             # shellcheck disable=SC2317
             transaction.__filter_tgt() {
                 local -n rec="$1"
-                [[ ${rec[target]} == "$tgt"* ]]
+                [[ ${rec[target]} == "$tgt" || ${rec[target]} == "$tgt"/* ]]
             }
             local -a new_defs=()
             transaction.db_filter_records "$new_db" transaction.__filter_tgt new_defs
