@@ -406,7 +406,7 @@ bdm.prune() {
     # Iterate all cache, find all deleted and not installed dotfiles
     local __shopt='' && utils.shopt_save __shopt nullglob dotglob failglob
     shopt -s nullglob dotglob && shopt -u failglob
-    local -a dbs=("$BDM_DB_DIR"/*)
+    local -a dbs=("$BDM_DB_DIR"/*) persists=("$BDM_PERSIST_DIR"/*/)
     eval "$__shopt"
 
     local db=''
@@ -430,6 +430,17 @@ bdm.prune() {
 
         rm -rf -- "${BDM_PERSIST_DIR:?}/${db_name:?}"
         rm -f -- "${db:?}"
+    done
+
+    # Cached sources/targets left without a db (nothing installed): garbage,
+    # a new installation starts without them anyway
+    local persist='' name=''
+    for persist in "${persists[@]}"; do
+        persist="${persist%/}" name="${persist##*/}"
+        [[ -d "$persist" && ! -e "$BDM_DB_DIR/$name.db" ]] || continue
+        log.wrn "Pruning leftover cache of '$name' ..."
+        bdm.__confirm "${prune_options[yes]}" N || continue
+        rm -rf -- "${persist:?}"
     done
 }
 

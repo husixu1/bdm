@@ -1548,11 +1548,11 @@ test_prune() {
     mkdir -p "$BDM_PERSIST_DIR/test"
     : >|"$BDM_PERSIST_DIR/test/aaa"
 
-    # Prune empty removed dotfile should remove the database and persist
+    # Prune removes the cache left without a db
     bdm.main prune --yes
     assert_equals 0 $?
     assert_fail "[[ -f '$BDM_DB_DIR/test.db' ]]"
-    assert "[[ -f '$BDM_PERSIST_DIR/test/aaa' ]]"
+    assert_fail "[[ -e '$BDM_PERSIST_DIR/test' ]]"
 } 1>&"$_OUT"
 
 test_prune_args() {
@@ -1570,6 +1570,20 @@ test_prune_args() {
     assert "[[ -f '$BDM_DB_DIR/gone.db' ]]"
     bdm.main prune <<<$'Y\n' >/dev/null
     assert "[[ ! -e '$BDM_DB_DIR/gone.db' ]]"
+
+    # Cache of an installed dotfile is kept, one without a db is asked for
+    echo 1 >|"$src_dir/file1"
+    cat >|"$src_dir/bootstrap.sh" <<EOF
+#!/bin/bash
+dotfile.install() { C src=file1 tgt='$tgt_dir/copy1'; }
+EOF
+    bdm.main install -y -s test
+    mkdir -p "$BDM_PERSIST_DIR/other" && : >|"$BDM_PERSIST_DIR/other/x"
+    bdm.main prune <<<$'n\n' >/dev/null
+    assert "[[ -f '$BDM_PERSIST_DIR/other/x' ]]"
+    bdm.main prune <<<$'y\n' >/dev/null
+    assert "[[ ! -e '$BDM_PERSIST_DIR/other' && -d '$BDM_PERSIST_DIR/test' ]]"
+    assert "[[ -f '$BDM_DB_DIR/test.db' ]]"
 } 1>&"$_OUT"
 
 test_list_unknown_option() {
