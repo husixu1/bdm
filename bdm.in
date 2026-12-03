@@ -417,6 +417,8 @@ bdm.__print_help() {
     echo "       List depending in a tree structure."
     echo "    -g, --group"
     echo "       Group dotfiles by tags."
+    echo "    -nh, --no-headers"
+    echo "       Don't explain the status symbols."
     echo "    -dc <cmd>, --diff-cmd <cmd>"
     echo "       Specify the diff command to use."
     echo

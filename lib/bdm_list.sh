@@ -25,6 +25,7 @@ bdm.__list_parse_args() {
             ;;
         -t | --tree) __options_ref[tree]=true ;;
         -g | --group) __options_ref[group]=true ;;
+        -nh | --no-headers) __options_ref[headers]=false ;;
         -dc | --diff-cmd) shift && __options_ref[diff_cmd]="$1" ;;
         -*)
             log.err "Option $1 unrecognized"
@@ -585,6 +586,7 @@ bdm.list() {
         [tree]=false      # list deps tree
         [installed]=false # list only install dotfiles
         [group]=false     # group dotfiles by tags
+        [headers]=true    # explain status symbols before/after the list
         [diff_cmd]=''     # diff command (default: from bdmrc, or diff)
     )
 
@@ -619,6 +621,8 @@ bdm.list() {
         utils.sudo_auth "${root_reasons[@]}" || return 1
 
     local -a order=()
+    local listed=false indent='' # Whether anything is listed (for legends)
+    ! "${list_options[group]}" || indent='  '
     # shellcheck disable=SC2034 # filled by `read`
     local -A outputs=()
 
@@ -637,6 +641,8 @@ bdm.list() {
         unset "dotfiles_set[$df_name]"
 
         "${list_options[group]}" || {
+            "$listed" || bdm.__list_legend head '' list_options
+            listed=true
             bdm.__list_installed "$df_name" tmp_db list_options || return 1
             continue
         }
@@ -652,6 +658,8 @@ bdm.list() {
         mapfile -t new_dfs < <(printf '%s\n' "${!dotfiles_set[@]}" | sort)
     for df_name in "${new_dfs[@]}"; do
         "${list_options[group]}" || {
+            "$listed" || bdm.__list_legend head '' list_options
+            listed=true
             bdm.__list_new "$df_name" list_options || return 1
             continue
         }
@@ -660,7 +668,34 @@ bdm.list() {
         IFS= read -r -d '' "outputs[$df_name]" <"$out_file" || :
     done
 
-    ! "${list_options[group]}" || bdm.__list_groups order outputs
+    ! "${list_options[group]}" || [[ ${#order[@]} -eq 0 ]] || {
+        bdm.__list_legend head "$indent" list_options
+        listed=true
+        bdm.__list_groups order outputs
+    }
+    ! "$listed" || ! "${list_options[files]}" ||
+        bdm.__list_legend tail "$indent" list_options
+}
+
+# Explain the status symbols: those of dotfiles before the list (head), and
+# those of their files after it (tail), with box lines pointing to them.
+# $1: head or tail
+# $2: Indent of the listed dotfiles
+# $3: Name of the list options dict (nothing printed with --no-headers)
+bdm.__list_legend() {
+    local -n __legend_opts="$3"
+    "${__legend_opts[headers]}" || return 0
+    local D=$'\033[2m' N=$'\033[0m' i="$2"
+    case "$1" in
+    head)
+        echo "$i$D ┌── Dotfile (✔:bootstrap.sh unchanged, *:changed, ?:missing, !:not installed)$N"
+        echo "$i$D │┌─ Installation (✔:up to date, !:new files, *:changed files, ✗:files to remove)$N"
+        ;;
+    tail)
+        echo "$i$D   │└─ Target (✔:unchanged, *:changed, ?:missing, ✗:to be removed)$N"
+        echo "$i$D   └── Source (✔:unchanged, *:changed, ?:missing, !:new)$N"
+        ;;
+    esac
 }
 
 # List an installed dotfile. Uses the caller's colors (R, G, Y, N).

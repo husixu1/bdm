@@ -740,7 +740,7 @@ EOF
 
     # Tags sorted, untagged last, dotfiles listed under each of their tags
     local out='' expected=''
-    out="$(bdm.main list -g test test2 test3 2>&1 | sed 's/\x1b\[[0-9;]*m//g')"
+    out="$(bdm.main list -g -nh test test2 test3 2>&1 | sed 's/\x1b\[[0-9;]*m//g')"
     assert_equals 0 $?
     expected="$(grep -v '^  \[' <<<"$out")"
     assert_equals $'t-a:\nt-b:\n(no tags):' "$expected"
@@ -751,6 +751,37 @@ EOF
     # Not grouped: each listed once
     out="$(bdm.main list test test2 test3 2>&1)"
     assert_equals 3 "$(grep -c '\]' <<<"$out")"
+} 1>&"$_OUT"
+
+test_list_legends() {
+    echo "1" >|"$src_dir/file1"
+    cat >|"$src_dir/bootstrap.sh" <<EOF
+#!/bin/bash
+dotfile.install() { C src=file1 tgt='$tgt_dir/copy1'; }
+EOF
+    bdm.main install -y test
+    local out=''
+
+    # Dotfile symbols explained before the list, file symbols after it
+    out="$(bdm.main list -f test 2>&1 | sed 's/\x1b\[[0-9;]*m//g')"
+    assert_matches '^ ┌── Dotfile ' "$(sed -n '1p' <<<"$out")"
+    assert_matches '^ │┌─ Installation ' "$(sed -n '2p' <<<"$out")"
+    assert_matches '^\[✔✔\] test.*' "$(sed -n '3p' <<<"$out")"
+    assert_matches '^   │└─ Target ' "$(sed -n '5p' <<<"$out")"
+    assert_matches '^   └── Source ' "$(sed -n '6p' <<<"$out")"
+    assert_equals 6 "$(wc -l <<<"$out")"
+
+    # No file symbols without files, none at all with -nh
+    out="$(bdm.main list test 2>&1)"
+    assert_equals 3 "$(wc -l <<<"$out")"
+    out="$(bdm.main list -f -nh test 2>&1)"
+    assert_equals 2 "$(wc -l <<<"$out")"
+    out="$(bdm.main list --no-headers test 2>&1)"
+    assert_equals 1 "$(wc -l <<<"$out")"
+
+    # Grouped: aligned with the indented dotfiles
+    out="$(bdm.main list -g test 2>&1 | sed 's/\x1b\[[0-9;]*m//g')"
+    assert_matches '^   ┌── Dotfile ' "$(sed -n '1p' <<<"$out")"
 } 1>&"$_OUT"
 
 test_list_nothing() {
