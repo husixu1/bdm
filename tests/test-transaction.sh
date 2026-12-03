@@ -1175,6 +1175,54 @@ test_purge_dir_name_prefix() {
     assert_no_diff file1 "$tgt_dir/dir1x"
 } 1>&"$_OUT"
 
+# Removing targets removes the (empty) parent dirs that bdm created for them,
+# but never dirs that existed before
+test_remove_created_parent_dirs() {
+    mkdir -p "$tgt_dir/user"
+    transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/a/b/f1" "$(id -u)" "$(id -g)"
+    transaction.install_copy pkg file2 "$tgt_dir/a/f2" "$(id -u)" "$(id -g)"
+    transaction.install_copy pkg file1 "$tgt_dir/user/f1" "$(id -u)" "$(id -g)"
+    transaction.commit pkg
+    assert_equals 0 $?
+
+    # Reinstall without a/b/f1: a/b goes, a stays (f2 is still in it)
+    transaction.start pkg
+    transaction.install_copy pkg file2 "$tgt_dir/a/f2" "$(id -u)" "$(id -g)"
+    transaction.install_copy pkg file1 "$tgt_dir/user/f1" "$(id -u)" "$(id -g)"
+    transaction.commit pkg
+    transaction.purge_leftovers pkg
+    assert_equals 0 $?
+    assert "[[ ! -e '$tgt_dir/a/b' && -f '$tgt_dir/a/f2' ]]"
+
+    # Uninstall: a (created by an earlier transaction) goes, user stays
+    transaction.start pkg
+    transaction.uninstall pkg
+    transaction.commit pkg
+    assert_equals 0 $?
+    assert "[[ ! -e '$tgt_dir/a' ]]"
+    assert "[[ -d '$tgt_dir/user' && ! -e '$tgt_dir/user/f1' ]]"
+    assert "[[ -d '$tgt_dir' ]]"
+
+    # Forced uninstall too; a dir that is not empty stays
+    transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/c/d/f1" "$(id -u)" "$(id -g)"
+    transaction.commit pkg
+    echo other >|"$tgt_dir/c/other"
+    transaction.start pkg
+    transaction.uninstall pkg true
+    transaction.commit pkg
+    assert_equals 0 $?
+    assert "[[ ! -e '$tgt_dir/c/d' && -f '$tgt_dir/c/other' ]]"
+    rm -rf "${tgt_dir:?}/c" "${tgt_dir:?}/user"
+
+    # Rolled back installs remove the dirs they created
+    transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/e/f1" "$(id -u)" "$(id -g)"
+    transaction.rollback pkg
+    assert "[[ ! -e '$tgt_dir/e' ]]"
+} 1>&"$_OUT"
+
 # If file is removed by user, subsequent removal by bdm should still work
 test_purge_resilience_to_foreign_remove() {
     transaction.start pkg

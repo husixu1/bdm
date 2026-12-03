@@ -86,12 +86,19 @@ transaction.__prelude.start() {
     local bootstrap_hash=''
     [[ ! -f "bootstrap.sh" ]] || cache.hash_file "bootstrap.sh" bootstrap_hash
 
+    # Directories created by bdm, see transaction.create_target_dir
+    local dir='' dirs=''
+    while IFS= read -r dir; do
+        [[ -z "$dir" || ! -d "$dir" ]] || dirs+="$dir"$'\n'
+    done <<<"${record[dirs]}"
+
     # Record metadata
     # shellcheck disable=SC2034
     local -A meta_record=(
         [id]='meta' [hash]="$bootstrap_hash"
         [bdmver]="$BDM_VERSION" [time]="$(date +%s)"
         [bootstrap_cache]="$bootstrap_uuid" [vars_file_cache]="$vars_file_uuid"
+        [dirs]="$dirs"
     )
     transaction.db_add_meta_record "$new_db" meta_record
 }
@@ -507,6 +514,8 @@ transaction.set_permission() {
     }
 }
 
+# Create a target's directory and its missing parents. In a transaction,
+# the created ones are recorded in the new db's meta record (`dirs`).
 # $1: uid
 # $2: directory to creates
 transaction.create_target_dir() {
@@ -518,13 +527,54 @@ transaction.create_target_dir() {
             return 1
         }
 
+        local -a new_dirs=()
+        local dir="$tgt_dir"
+        while [[ -n "$dir" && ! -e "$dir" && ! -L "$dir" ]]; do
+            new_dirs+=("$dir") && dir="${dir%/*}"
+        done
+
         local cmd='mkdir'
         [[ "$uid" == "$EUID" ]] || cmd='utils.sudo mkdir'
         $cmd -p -- "$tgt_dir" || {
             transaction.__error_create_dir "$tgt_dir"
             return 1
         }
+        [[ -z "${new_db:-}" ]] || transaction.__add_created_dirs "${new_dirs[@]}"
     }
+}
+
+# Record directories as created by bdm, in the new db's meta record
+# ${@}: Directories (absolute, normalized)
+transaction.__add_created_dirs() {
+    local meta_def='' dir='' def=''
+    transaction.db_get_meta_record "$new_db" meta_def || return 0
+    local -A meta="$meta_def"
+    for dir in "$@"; do meta[dirs]+="$dir"$'\n'; done
+    utils.dict_def meta def
+    db.add_record "$new_db" meta "$def"
+}
+
+# Remove the parent directories of a removed target, upwards, as long as
+# they are empty and were created by bdm (recorded in the old or new db)
+# $1: Removed target (absolute, normalized)
+transaction.__remove_created_parents() {
+    local dir="${1%/*}" db='' meta_def='' line=''
+    local -A bdm_dirs=()
+    for db in "$old_db" "$new_db"; do
+        meta_def=''
+        transaction.db_get_meta_record "$db" meta_def || continue
+        local -A meta="$meta_def"
+        while IFS= read -r line; do
+            [[ -z "$line" ]] || bdm_dirs["$line"]=true
+        done <<<"${meta[dirs]}"
+    done
+    while [[ -n "$dir" ]] && "${bdm_dirs["$dir"]:-false}" &&
+        [[ -d "$dir" && ! -L "$dir" ]]; do
+        rmdir -- "$dir" 2>/dev/null || {
+            [[ ! -w "${dir%/*}/" ]] && utils.sudo rmdir -- "$dir" 2>/dev/null
+        } || break
+        dir="${dir%/*}"
+    done
 }
 
 # Make direct link from src to tgt
@@ -633,13 +683,11 @@ transaction.remove_tgt_file() {
         rm -rf "${tgt:?}" &>/dev/null || ret=$?
         [[ $ret -eq 0 || ! -d "$tgt" ]] ||
             { ret=0 && utils.sudo rm -rf "${tgt:?}"; } || ret=$?
-        rmdir --ignore-fail-on-non-empty "$(dirname "$tgt")"
-        return "$ret"
     else
         utils.sudo rm -rf "${tgt:?}" || ret=$?
-        utils.sudo rmdir --ignore-fail-on-non-empty "$(dirname "$tgt")"
-        return "$ret"
     fi
+    [[ $ret -ne 0 ]] || transaction.__remove_created_parents "$tgt"
+    return "$ret"
 }
 
 # $1: dotfile name
@@ -1372,7 +1420,7 @@ transaction.__prelude.uninstall() {
                 "$tgt" "$type" "$src" "$tgt_cache" -1 "$filter" ||
                 { log.inf "Remove $tgt ... Failed" && return 1; }
             # Like transaction.remove_tgt_file (rollback recreates it)
-            rmdir --ignore-fail-on-non-empty -- "${tgt%/*}" 2>/dev/null || :
+            transaction.__remove_created_parents "$tgt"
         }
         log.inf "Remove $tgt ... OK${why:+$__BDM_ROOT_TAG}"
 
@@ -1443,6 +1491,7 @@ transaction.db_add_meta_record() {
         time            # install time (seconds since epoch)
         bootstrap_cache # cache file for bootstrap.sh
         vars_file_cache # cache file for variables
+        dirs            # directories created by bdm for targets (one per line)
     )
     local -n __record_ref="$2"
 

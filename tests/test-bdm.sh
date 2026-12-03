@@ -1399,8 +1399,7 @@ dotfile.post_install() { :; }" "$(cat "$src_dir/bootstrap.sh")"
     assert_equals a "$(cat "$HOME/.addtest/a")"
     bdm.main uninstall -y -f test >/dev/null
     rm -rf "$HOME/.addtest" "$src_dir/a" "$src_dir/b" "$src_dir/c"
-    # (removing the last target also removed its empty parent dir)
-    mkdir -p "$tgt_dir" && echo b >|"$tgt_dir/b"
+    echo b >|"$tgt_dir/b" # (removed as a target; its dir stays: not bdm's)
 
     # No dotfile.install(): a new one is appended
     printf '%s\n' '#!/bin/bash' >|"$src_dir/bootstrap.sh"
