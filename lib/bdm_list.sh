@@ -24,6 +24,7 @@ bdm.__list_parse_args() {
             __options_ref[meta]=true
             ;;
         -t | --tree) __options_ref[tree]=true ;;
+        -g | --group) __options_ref[group]=true ;;
         -dc | --diff-cmd) shift && __options_ref[diff_cmd]="$1" ;;
         -*)
             log.err "Option $1 unrecognized"
@@ -583,6 +584,7 @@ bdm.list() {
         [meta]=false      # list metas, such as deps, tags, etc
         [tree]=false      # list deps tree
         [installed]=false # list only install dotfiles
+        [group]=false     # group dotfiles by tags
         [diff_cmd]=''     # diff command (default: from bdmrc, or diff)
     )
 
@@ -594,7 +596,9 @@ bdm.list() {
     cache.refresh_all_files_hash
     cache.assume_ro
     local __shopt='' && utils.shopt_save __shopt nullglob dotglob failglob
-    trap "cache.assume_rw; $__shopt trap - RETURN" RETURN
+    # Grouped by tags: write to a file, then print it under each of its tags
+    local out_file="$BDM_RUNTIME_DIR/list.$BASHPID"
+    trap "rm -f -- ${out_file@Q}; cache.assume_rw; $__shopt trap - RETURN" RETURN
 
     # dotfiles to list
     [[ "${#dotfiles[@]}" -gt 0 ]] || dotfiles=(all)
@@ -614,6 +618,10 @@ bdm.list() {
     [[ ${#root_reasons[@]} -eq 0 ]] ||
         utils.sudo_auth "${root_reasons[@]}" || return 1
 
+    local -a order=()
+    # shellcheck disable=SC2034 # filled by `read`
+    local -A outputs=()
+
     # list all entries of installed dotfiles
     shopt -s nullglob dotglob
     shopt -u failglob
@@ -628,107 +636,186 @@ bdm.list() {
         "${dotfiles_set["$df_name"]:-false}" || continue
         unset "dotfiles_set[$df_name]"
 
-        # Check if bootstrap.sh is missing or changed, and show its status
-        local record_def='' bootstrap_file='' bootstrap_sh_status='?' df_dir=''
-        transaction.db_get_meta_record tmp_db record_def
-        local -A record="$record_def"
-        utils.find_bootstrap_sh "$df_name" bootstrap_file || bootstrap_file=''
-        bdm.__list_prehash "$df_name" "${bootstrap_file%/*}" tmp_db
-        [[ -z "$bootstrap_file" ]] || {
-            local bootstrap_sh_status="✔" bootstrap_hash=''
-            cache.hash_file "$bootstrap_file" bootstrap_hash
-            [[ "${record[hash]}" == "$bootstrap_hash" ]] || bootstrap_sh_status="*"
+        "${list_options[group]}" || {
+            bdm.__list_installed "$df_name" tmp_db list_options || return 1
+            continue
         }
-
-        # shellcheck disable=SC2034
-        # Find new files and common files
-        local -a new_files=() comm_states=()
-        local -A changed_vars=()
-        [[ -z "$bootstrap_file" ]] || {
-            df_dir="${bootstrap_file%/*}"
-            # shellcheck disable=SC2034
-            local -a similar_recs=() similar_cmds=()
-            # List newly added files, and diff common files
-            pushd "$df_dir" >/dev/null || return 1
-            bdm.__check_new_files "$df_dir" tmp_db new_files similar_recs similar_cmds
-            bdm.__check_common_files "$df_name" similar_recs similar_cmds comm_states
-            popd >/dev/null || return 1
-            # Also check for vars files changes
-            bdm.__find_changed_vars "$df_name" "$df_dir" tmp_db changed_vars
-        }
-
-        # Find leftovers (to be removed)
-        local -a remaining_defs=() del_files=()
-        transaction.db_non_meta_records tmp_db remaining_defs
-        local def=''
-        for def in "${remaining_defs[@]}"; do
-            local -A record="$def"
-            local status="?✗" type=${record[type]:0:1}
-            # For remaining files, we still need to calculate status for target
-            [[ -e "${record[target]}" ]] || status="??"
-            local src="${record[source]}" tgt="${record[target]}"
-            del_files+=("  ${R}[$status]${N} ${type^^}: $src${src:+ --> }$tgt")
-        done
-
-        # Show dotfile status
-        local pkg_status="✔" C="$G"
-        local -A changes=()
-        [[ "$bootstrap_sh_status" == "✔" ]] || C="$Y"
-        [[ "${#new_files[@]}" -eq 0 ]] || { pkg_status="!" && C="$Y"; }
-        local entry=''
-        for entry in "${comm_states[@]}"; do
-            local -A state="$entry"
-            ! "${state[attr_changed]}" || { C="$Y" && changes['attr']=true; }
-            { ! "${state[src_changed]}" && ! "${state[tgt_changed]}"; } ||
-                { pkg_status="*" && C="$Y" && break; }
-        done
-        [[ "${changed_vars['/count']}" -eq 0 ]] || { C="$Y" && changes['vars']=true; }
-        [[ "${#del_files[@]}" -eq 0 || $pkg_status != "✔" ]] || pkg_status="✗"
-        echo -ne "\033[1m${C}[${bootstrap_sh_status}${pkg_status}]${N} "
-        echo -e "$df_name ${C}${changes[*]:+(}${!changes[*]}${changes[*]:+)}${N}\033[0m"
-
-        # Show file status
-        local entry=''
-        [[ -z "$bootstrap_file" ]] || {
-            # List details: deps, tags, etc
-            ! "${list_options[meta]}" || bdm.__list_meta "$df_dir" changed_vars
-            ! "${list_options[tree]}" || bdm.__list_deps "$df_name"
-            ! "${list_options[files]}" || {
-                for entry in "${new_files[@]}"; do echo "$entry"; done
-                pushd "$df_dir" >/dev/null || return 1
-                bdm.__list_common_files list_options comm_states
-                popd >/dev/null || return 1
-            }
-        }
-        "${list_options[files]}" || continue
-        for entry in "${del_files[@]}"; do echo "$entry"; done
+        order+=("$df_name")
+        bdm.__list_installed "$df_name" tmp_db list_options >|"$out_file" ||
+            return 1
+        IFS= read -r -d '' "outputs[$df_name]" <"$out_file" || :
     done
 
-    # Show not yet installed dotfiles
-    ! "${list_options[installed]}" || return 0
-    for df_name in "${!dotfiles_set[@]}"; do
-        local bootstrap_sh_status="!!" df_dir='' bootstrap_file=''
-        local -a install_cmds=()
-        utils.find_bootstrap_sh "$df_name" bootstrap_file || continue
-        echo -e "\033[1m[$bootstrap_sh_status] $df_name${N}"
+    # Show not yet installed dotfiles, sorted by name
+    local -a new_dfs=()
+    "${list_options[installed]}" || [[ ${#dotfiles_set[@]} -eq 0 ]] ||
+        mapfile -t new_dfs < <(printf '%s\n' "${!dotfiles_set[@]}" | sort)
+    for df_name in "${new_dfs[@]}"; do
+        "${list_options[group]}" || {
+            bdm.__list_new "$df_name" list_options || return 1
+            continue
+        }
+        order+=("$df_name")
+        bdm.__list_new "$df_name" list_options >|"$out_file" || return 1
+        IFS= read -r -d '' "outputs[$df_name]" <"$out_file" || :
+    done
 
+    ! "${list_options[group]}" || bdm.__list_groups order outputs
+}
+
+# List an installed dotfile. Uses the caller's colors (R, G, Y, N).
+# $1: Dotfile name
+# $2: Name of its loaded install db
+# $3: Name of the list options dict
+# shellcheck disable=SC2178
+bdm.__list_installed() {
+    local df_name="$1"
+    local -n __list_db="$2" __list_opts="$3"
+
+    # Check if bootstrap.sh is missing or changed, and show its status
+    local record_def='' bootstrap_file='' bootstrap_sh_status='?' df_dir=''
+    transaction.db_get_meta_record __list_db record_def
+    local -A record="$record_def"
+    utils.find_bootstrap_sh "$df_name" bootstrap_file || bootstrap_file=''
+    bdm.__list_prehash "$df_name" "${bootstrap_file%/*}" __list_db
+    [[ -z "$bootstrap_file" ]] || {
+        local bootstrap_sh_status="✔" bootstrap_hash=''
+        cache.hash_file "$bootstrap_file" bootstrap_hash
+        [[ "${record[hash]}" == "$bootstrap_hash" ]] || bootstrap_sh_status="*"
+    }
+
+    # shellcheck disable=SC2034
+    # Find new files and common files
+    local -a new_files=() comm_states=()
+    local -A changed_vars=()
+    [[ -z "$bootstrap_file" ]] || {
         df_dir="${bootstrap_file%/*}"
+        # shellcheck disable=SC2034
+        local -a similar_recs=() similar_cmds=()
+        # List newly added files, and diff common files
+        pushd "$df_dir" >/dev/null || return 1
+        bdm.__check_new_files "$df_dir" __list_db new_files similar_recs similar_cmds
+        bdm.__check_common_files "$df_name" similar_recs similar_cmds comm_states
+        popd >/dev/null || return 1
+        # Also check for vars files changes
+        bdm.__find_changed_vars "$df_name" "$df_dir" __list_db changed_vars
+    }
 
-        # List details: deps, tags, etc
-        local -A changed_vars=()
-        bdm.__find_new_vars "$df_dir" changed_vars
-        ! "${list_options[meta]}" || bdm.__list_meta "$df_dir" changed_vars
-        ! "${list_options[tree]}" || bdm.__list_deps "$df_name"
-
-        # Show newly added files
-        "${list_options[files]}" || continue
-        cache.dotfile_install_cmds "$df_dir" install_cmds || continue
-        for entry in "${install_cmds[@]}"; do
-            local -A cmd="$entry"
-            local status="!?"
-            echo "  [$status] ${cmd[cmd]}: ${cmd[src]}${cmd[src]:+ --> }${cmd[tgt]}"
-        done
+    # Find leftovers (to be removed)
+    local -a remaining_defs=() del_files=()
+    transaction.db_non_meta_records __list_db remaining_defs
+    local def=''
+    for def in "${remaining_defs[@]}"; do
+        local -A record="$def"
+        local status="?✗" type=${record[type]:0:1}
+        # For remaining files, we still need to calculate status for target
+        [[ -e "${record[target]}" ]] || status="??"
+        local src="${record[source]}" tgt="${record[target]}"
+        del_files+=("  ${R}[$status]${N} ${type^^}: $src${src:+ --> }$tgt")
     done
+
+    # Show dotfile status
+    local pkg_status="✔" C="$G"
+    local -A changes=()
+    [[ "$bootstrap_sh_status" == "✔" ]] || C="$Y"
+    [[ "${#new_files[@]}" -eq 0 ]] || { pkg_status="!" && C="$Y"; }
+    local entry=''
+    for entry in "${comm_states[@]}"; do
+        local -A state="$entry"
+        ! "${state[attr_changed]}" || { C="$Y" && changes['attr']=true; }
+        { ! "${state[src_changed]}" && ! "${state[tgt_changed]}"; } ||
+            { pkg_status="*" && C="$Y" && break; }
+    done
+    [[ "${changed_vars['/count']}" -eq 0 ]] || { C="$Y" && changes['vars']=true; }
+    [[ "${#del_files[@]}" -eq 0 || $pkg_status != "✔" ]] || pkg_status="✗"
+    echo -ne "\033[1m${C}[${bootstrap_sh_status}${pkg_status}]${N} "
+    echo -e "$df_name ${C}${changes[*]:+(}${!changes[*]}${changes[*]:+)}${N}\033[0m"
+
+    # Show file status
+    local entry=''
+    [[ -z "$bootstrap_file" ]] || {
+        # List details: deps, tags, etc
+        ! "${__list_opts[meta]}" || bdm.__list_meta "$df_dir" changed_vars
+        ! "${__list_opts[tree]}" || bdm.__list_deps "$df_name"
+        ! "${__list_opts[files]}" || {
+            for entry in "${new_files[@]}"; do echo "$entry"; done
+            pushd "$df_dir" >/dev/null || return 1
+            bdm.__list_common_files "$3" comm_states
+            popd >/dev/null || return 1
+        }
+    }
+    "${__list_opts[files]}" || return 0
+    for entry in "${del_files[@]}"; do echo "$entry"; done
+}
+
+# List a dotfile that is not installed yet. Uses the caller's colors.
+# $1: Dotfile name
+# $2: Name of the list options dict
+# shellcheck disable=SC2178
+bdm.__list_new() {
+    local df_name="$1" entry=''
+    local -n __list_opts="$2"
+
+    local bootstrap_sh_status="!!" df_dir='' bootstrap_file=''
+    local -a install_cmds=()
+    utils.find_bootstrap_sh "$df_name" bootstrap_file || return 0
+    echo -e "\033[1m[$bootstrap_sh_status] $df_name${N}"
+
+    df_dir="${bootstrap_file%/*}"
+
+    # List details: deps, tags, etc
+    local -A changed_vars=()
+    bdm.__find_new_vars "$df_dir" changed_vars
+    ! "${__list_opts[meta]}" || bdm.__list_meta "$df_dir" changed_vars
+    ! "${__list_opts[tree]}" || bdm.__list_deps "$df_name"
+
+    # Show newly added files
+    "${__list_opts[files]}" || return 0
+    cache.dotfile_install_cmds "$df_dir" install_cmds || return 0
+    for entry in "${install_cmds[@]}"; do
+        local -A cmd="$entry"
+        local status="!?"
+        echo "  [$status] ${cmd[cmd]}: ${cmd[src]}${cmd[src]:+ --> }${cmd[tgt]}"
+    done
+}
+
+# Print listed dotfiles grouped by tags (sorted, untagged ones last).
+# A dotfile with multiple tags is printed under each of them.
+# $1: Name of the array of dotfile names, in listing order
+# $2: Name of the dict mapping dotfile names to their listing
+bdm.__list_groups() {
+    local -n __order_ref="$1" __outputs_ref="$2"
+    local -A members=() # tag -> dotfiles (one per line)
+    local -a tags=() sorted=()
+    local df_name='' df_dir='' tag='' untagged=''
+    for df_name in "${__order_ref[@]}"; do
+        tags=()
+        ! utils.find_dotfile_dir "$df_name" df_dir || cache.dotfile_tags "$df_dir" tags
+        [[ ${#tags[@]} -gt 0 ]] || { untagged+="$df_name"$'\n' && continue; }
+        for tag in "${tags[@]}"; do members["$tag"]+="$df_name"$'\n'; done
+    done
+    [[ ${#members[@]} -eq 0 ]] ||
+        mapfile -t sorted < <(printf '%s\n' "${!members[@]}" | sort)
+
+    for tag in "${sorted[@]}"; do
+        bdm.__list_group "$tag" "${members["$tag"]}" "$2"
+    done
+    [[ -z "$untagged" ]] || bdm.__list_group "(no tags)" "$untagged" "$2"
+}
+
+# Print a tag and the listings of its dotfiles, indented
+# $1: Tag
+# $2: Dotfiles (one per line)
+# $3: Name of the dict mapping dotfile names to their listing
+bdm.__list_group() {
+    local -n __group_outputs_ref="$3"
+    local df_name='' out=''
+    echo -e "\033[1m\033[94m$1:\033[0m"
+    while IFS= read -r df_name; do
+        [[ -n "$df_name" ]] || continue
+        out="  ${__group_outputs_ref["$df_name"]//$'\n'/$'\n'  }"
+        printf '%s' "${out%  }"
+    done <<<"$2"
 }
 
 # Find information about dotfiles

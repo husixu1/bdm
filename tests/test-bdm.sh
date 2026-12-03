@@ -724,6 +724,35 @@ EOF
     unset CONF__bdm__diff_cmd
 } 1>&"$_OUT"
 
+test_list_group() {
+    local repo="$HOME/.config/bdm/test"
+    mkdir -p "$repo/test2" "$repo/test3"
+    cat >|"$src_dir/bootstrap.sh" <<<$'#!/bin/bash\ndotfile.tags() { T t-b; T t-a; }\ndotfile.install() { :; }'
+    echo "2" >|"$repo/test2/file2"
+    cat >|"$repo/test2/bootstrap.sh" <<EOF
+#!/bin/bash
+dotfile.tags() { T t-b; }
+dotfile.install() { C src=file2 tgt='$tgt_dir/copy2'; }
+EOF
+    cat >|"$repo/test3/bootstrap.sh" <<<$'#!/bin/bash\ndotfile.install() { :; }'
+    bdm.main install -y test2
+    assert_equals 0 $?
+
+    # Tags sorted, untagged last, dotfiles listed under each of their tags
+    local out='' expected=''
+    out="$(bdm.main list -g test test2 test3 2>&1 | sed 's/\x1b\[[0-9;]*m//g')"
+    assert_equals 0 $?
+    expected="$(grep -v '^  \[' <<<"$out")"
+    assert_equals $'t-a:\nt-b:\n(no tags):' "$expected"
+    assert_equals $'t-a:\n  [!!] test' "$(sed -n '1,2p' <<<"$out")"
+    assert_matches $'t-b:\n  \[✔✔\] test2 *\n  \[!!\] test\n' "$(sed -n '3,5p' <<<"$out")"$'\n'
+    assert_equals $'(no tags):\n  [!!] test3' "$(sed -n '6,7p' <<<"$out")"
+
+    # Not grouped: each listed once
+    out="$(bdm.main list test test2 test3 2>&1)"
+    assert_equals 3 "$(grep -c '\]' <<<"$out")"
+} 1>&"$_OUT"
+
 test_list_nothing() {
     # list dotfiles
     output="$(bdm.main list tag2 2>&1)"
