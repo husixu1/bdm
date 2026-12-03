@@ -411,11 +411,13 @@ bdm.__check_common_files() {
         local rec_def="${__similar_recs_ref[$i]}" entry="${__similar_cmds_ref[$i]}"
         local -A record="$rec_def" # Installed record
         local -A cmd="$entry"      # bootstrap.sh commands
-        local status="✔✔" type=${record[type]} C="$G"
+        # Source and target status symbols (kept apart: slicing a multibyte
+        # symbol breaks it in non-UTF-8 locales)
+        local ss="✔" ts="✔" type=${record[type]} C="$G"
         local src="${record[source]}" tgt="${record[target]}"
 
-        [[ -e "$src" ]] || { status="?${status:1:1}" && C="$Y"; }
-        [[ -e "$tgt" ]] || { status="${status:0:1}?" && C="$Y"; }
+        [[ -e "$src" ]] || { ss="?" && C="$Y"; }
+        [[ -e "$tgt" ]] || { ts="?" && C="$Y"; }
 
         # Always use the newest filter to check cache
         local -A state=(
@@ -428,19 +430,19 @@ bdm.__check_common_files() {
         [[ ! -e "$src" ]] || {
             transaction.check_cache \
                 "$df_name" "$src" "${record[src_cache]}" "${cmd[filter]}"
-        } || { status="*${status:1:1}" && C="$Y" && state[src_changed]=true; }
+        } || { ss="*" && C="$Y" && state[src_changed]=true; }
         [[ ! -e "$tgt" ]] || {
             transaction.check_cache \
                 "$df_name" "$tgt" "${record[tgt_cache]}" "${cmd[filter]}" &&
                 { [[ "${record[type]}" != link ]] ||
                     transaction.link_correctly_installed "$src" "$tgt"; }
-        } || { status="${status:0:1}*" && C="$Y" && state[tgt_changed]=true; }
+        } || { ts="*" && C="$Y" && state[tgt_changed]=true; }
 
         # If both changed, check whether they are still correctly installed
         ! { ${state[src_changed]} && ${state[tgt_changed]}; } || {
             ! { transaction.link_correctly_installed "$src" "$tgt" ||
                 transaction.copy_correctly_installed "$src" "$tgt" "${cmd[filter]}"; } ||
-                status="✔✔"
+                ss="✔" ts="✔"
         }
 
         # Plain text of an encrypted source changed after it was encrypted
@@ -449,7 +451,7 @@ bdm.__check_common_files() {
         local enc_outdated=false
         [[ ! -f "$src.bdmenc" || ! -f "$src" ]] || ! "${state[src_changed]}" ||
             [[ ! "$src" -nt "$src.bdmenc" ]] || {
-            enc_outdated=true && C="$Y" && status="*${status:1:1}"
+            enc_outdated=true && C="$Y" && ss="*"
         }
 
         # Check metadatas (permission, owner, group, etc)
@@ -467,7 +469,7 @@ bdm.__check_common_files() {
             transaction.check_permission "$tgt" "$cperm" ||
                 { perm=$(stat -c %a "$tgt") && C="$Y"; }
         }
-        state[state]="  ${C}[$status]${N} ${cmd[cmd]}: $src${src:+ --> }$tgt"
+        state[state]="  ${C}[$ss$ts]${N} ${cmd[cmd]}: $src${src:+ --> }$tgt"
         ! "$enc_outdated" ||
             state[state]+=$'\n'"    ${Y}ENC:${N} '$src.bdmenc' outdated, run \`bdm collect\`"
         [[ -z "$uid" && -z "$gid" && -z "$perm" ]] || {
@@ -916,13 +918,14 @@ bdm.__list_group() {
     done <<<"$2"
 }
 
-# Tell which dotfiles own the given files (or the dirs containing them)
+# Tell which dotfiles own the given files (or the dirs containing them), and
+# how: the installed target, its source and its status (as `list -f`)
 # ${@}: Files
 # return: 1 if any of them is not owned by any dotfile
 bdm.info() {
     [[ $# -gt 0 ]] || { log.err "No files specified." && return 1; }
     local file='' path='' db='' ret=0
-    local -r D=$'\033[90m' B=$'\033[1m' N=$'\033[0m'
+    local -r D=$'\033[90m' N=$'\033[0m'
     local -a dbs=()
     for file in "$@"; do
         # Absolute, lexically normalized (like `realpath -ms`, without a fork)
@@ -932,7 +935,66 @@ bdm.info() {
             log.inf "${D}File '$path' is not owned by any dotfile.${N}"
             ret=1 && continue
         }
-        for db in "${dbs[@]}"; do log.inf "File '$path' is owned by '$B$db$N'"; done
+        for db in "${dbs[@]}"; do bdm.__info_owned "$path" "$db"; done
     done
     return "$ret"
+}
+
+# Show how an installed dotfile owns a file
+# $1: File (absolute, normalized)
+# $2: Dotfile name
+# shellcheck disable=SC2034 disable=SC2178
+bdm.__info_owned() {
+    local path="$1" df_name="$2" def='' tgt='' rec_def=''
+    local -r B=$'\033[1m' D=$'\033[90m' R=$'\033[91m' N=$'\033[0m'
+    local -A info_db=()
+    local -a defs=()
+    db.load "$BDM_DB_DIR/$df_name.db" info_db
+    transaction.db_non_meta_records info_db defs
+
+    # The record of the target the file is, or is inside (the deepest one)
+    for def in "${defs[@]}"; do
+        local -A rec="$def"
+        { [[ "$path" == "${rec[target]}" || "$path" == "${rec[target]}"/* ]] &&
+            [[ ${#rec[target]} -gt ${#tgt} ]]; } || continue
+        tgt="${rec[target]}" && rec_def="$def"
+    done
+    local inside=''
+    [[ "$path" == "$tgt" ]] || inside=" (inside '$tgt')"
+    log.inf "File '$path' is owned by '$B$df_name$N'$inside"
+    [[ -n "$rec_def" ]] || return 0
+    local -A rec="$rec_def"
+    local src="${rec[source]}" status='' bootstrap_file='' df_dir=''
+
+    # Status, as `bdm list -f` shows it
+    ! utils.find_bootstrap_sh "$df_name" bootstrap_file || {
+        df_dir="${bootstrap_file%/*}"
+        local -a new_files=() similar_recs=() similar_cmds=() states=()
+        pushd "$df_dir" >/dev/null || return 1
+        bdm.__check_new_files "$df_dir" info_db new_files similar_recs similar_cmds
+        bdm.__check_common_files "$df_name" similar_recs similar_cmds states
+        popd >/dev/null || return 1
+        for def in "${states[@]}"; do
+            local -A state="$def"
+            [[ "${state[tgt]}" != "$tgt" ]] || status="${state[state]}"
+        done
+    }
+    [[ -n "$status" ]] || {
+        local type="${rec[type]:0:1}" st="?✗"
+        [[ -e "$tgt" ]] || st="??"
+        status="  ${R}[$st]${N} ${type^^}: $src --> $tgt ${D}(no longer"
+        status+=" in bootstrap.sh, removed at the next install)${N}"
+    }
+    echo "  ${status//$'\n'/$'\n'  }"
+
+    # Where it comes from
+    local how='Copy of'
+    case "${rec[type]}" in
+    link) how='Link to' ;;
+    template) how='Rendered from' ;;
+    esac
+    [[ "$src" == /* || -z "$df_dir" ]] || src="$df_dir/$src"
+    [[ -z "$inside" ]] || src+="${path#"$tgt"}"
+    [[ "$src" == /* ]] || src+=" (dotfile '$df_name' not found)"
+    echo "    $D$how$N $src"
 }

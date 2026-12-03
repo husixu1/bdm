@@ -1282,6 +1282,34 @@ test_info() {
     assert_matches ".*'$tgt_dir/nope' is not owned.*" "$(tr '\n' ' ' <<<"$stdout")"
     assert_matches ".*'$tgt_dir/dir1/link1' is owned by 'test'.*" "$(tr '\n' ' ' <<<"$stdout")"
     assert_matches ".*'/nope2' is not owned.*" "$(tr '\n' ' ' <<<"$stdout")"
+
+    # Details: status line (as list -f), and where the file comes from
+    echo "changed" >>"$tgt_dir/dir1/copy2"
+    stdout="$(bdm.main info "$tgt_dir/dir1/link1" "$tgt_dir/dir1/copy2" \
+        "$tgt_dir/dir1/rend3" | sed 's/\x1b\[[0-9;]*m//g')"
+    assert_equals "INF: File '$tgt_dir/dir1/link1' is owned by 'test'
+    [✔✔] L: file1 --> $tgt_dir/dir1/link1
+    Link to $src_dir/file1
+INF: File '$tgt_dir/dir1/copy2' is owned by 'test'
+    [✔*] C: file2 --> $tgt_dir/dir1/copy2
+    Copy of $src_dir/file2
+INF: File '$tgt_dir/dir1/rend3' is owned by 'test'
+    [✔✔] T: file3 --> $tgt_dir/dir1/rend3
+    Rendered from $src_dir/file3" "$stdout"
+
+    # A file inside an installed dir; a target no longer in bootstrap.sh
+    mkdir -p "$src_dir/d" && echo x >|"$src_dir/d/x"
+    sed -i "/^dotfile.install/,/^}/ s|^}|    C src=d tgt='$tgt_dir/d'\n}|" "$src_dir/bootstrap.sh"
+    bdm.main install -y -s -f test >/dev/null 2>&1 # (copy2 was changed)
+    assert_equals 0 $?
+    sed -i '/src="file2"/d' "$src_dir/bootstrap.sh"
+    stdout="$(bdm.main info "$tgt_dir/d/x" "$tgt_dir/dir1/copy2" | sed 's/\x1b\[[0-9;]*m//g')"
+    assert_equals "INF: File '$tgt_dir/d/x' is owned by 'test' (inside '$tgt_dir/d')
+    [✔✔] C: d --> $tgt_dir/d
+    Copy of $src_dir/d/x
+INF: File '$tgt_dir/dir1/copy2' is owned by 'test'
+    [?✗] F: file2 --> $tgt_dir/dir1/copy2 (no longer in bootstrap.sh, removed at the next install)
+    Copy of $src_dir/file2" "$stdout"
 } 1>&"$_OUT"
 
 test_edit() {
