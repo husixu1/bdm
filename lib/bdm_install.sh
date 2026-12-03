@@ -111,6 +111,21 @@ bdm.__install_parse_options() {
     }
 }
 
+# Warn about the arguments that match no dotfile or tag
+# $1: true to also accept names of installed dotfiles (whose source may be gone)
+# ${@:2}: Dotfiles or tags, as given to cache.filter_valid_dotfiles
+bdm.__warn_unmatched() {
+    local installed_ok="$1" arg='' && shift
+    local -a unmatched=()
+    cache.unmatched_args unmatched "$@"
+    for arg in "${unmatched[@]}"; do
+        local -a installed=()
+        ! "$installed_ok" || cache.filter_valid_installed_dbs installed "$arg"
+        [[ ${#installed[@]} -eq 0 ]] || continue
+        log.wrn "'$arg' matches no dotfile or tag, skipped."
+    done
+}
+
 # 'bdm.' namespace avoids function name overwrites
 bdm.install() {
     local -A install_options=(
@@ -123,6 +138,7 @@ bdm.install() {
 
     # Preparation install ######################################################
     # Filter a list of valid dotfiles
+    bdm.__warn_unmatched false "${dotfiles[@]}"
     cache.filter_valid_dotfiles dotfiles "${dotfiles[@]}" || return
     [[ "${#dotfiles[@]}" -ne 0 ]] || {
         log.wrn "No dotfile to install..."
@@ -319,6 +335,7 @@ bdm.uninstall() {
 
     # Installed dotfiles to uninstall: by name or by tag (including phony ones)
     local -a dotfiles=() matched=()
+    bdm.__warn_unmatched true "${args[@]}"
     cache.filter_valid_dotfiles matched "${args[@]}"
     cache.filter_valid_installed_dbs dotfiles "${args[@]}" "${matched[@]}"
     [[ "${#dotfiles[@]}" -gt 0 ]] || {

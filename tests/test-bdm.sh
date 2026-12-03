@@ -714,6 +714,33 @@ test_install_phony_tags() {
     assert "[[ ! -e '$BDM_DB_DIR/test2.db' ]]"
 } 1>&"$_OUT"
 
+test_unmatched_args() {
+    echo 1 >|"$src_dir/file1"
+    cat >|"$src_dir/bootstrap.sh" <<EOF
+#!/bin/bash
+dotfile.tags() { T t-a; }
+dotfile.install() { C src=file1 tgt='$tgt_dir/copy1'; }
+EOF
+    local out=''
+    out="$(bdm.main install -y -s test t-a t:t-a old fooo t:bar 2>&1)"
+    assert_equals 0 $?
+    assert_equals 2 "$(grep -c 'matches no dotfile or tag' <<<"$out")"
+    assert_matches ".*'fooo' matches no.*'t:bar' matches no.*" "$(tr '\n' ' ' <<<"$out")"
+    assert "[[ -f '$tgt_dir/copy1' ]]"
+
+    out="$(bdm.main list -nh test fooo 2>&1)"
+    assert_matches ".*'fooo' matches no.*" "$(tr '\n' ' ' <<<"$out")"
+
+    # An installed dotfile whose source is gone still matches (list, uninstall)
+    mv "$src_dir" "$src_dir.bak"
+    out="$(bdm.main list -nh test 2>&1)"
+    assert_not_matches ".*matches no.*" "$out"
+    out="$(bdm.main uninstall -y test 2>&1)"
+    assert_not_matches ".*matches no.*" "$out"
+    assert "[[ ! -e '$tgt_dir/copy1' ]]"
+    mv "$src_dir.bak" "$src_dir"
+} 1>&"$_OUT"
+
 test_uninstall_confirm() {
     echo 1 >|"$src_dir/file1"
     cat >|"$src_dir/bootstrap.sh" <<EOF
@@ -949,8 +976,9 @@ test_list_nothing() {
     output="$(bdm.main list tag2 2>&1)"
     assert_equals 0 $?
 
-    # if nothing is installed, should output nothing in both stderr and stdout
-    assert_equals "" "$output"
+    # No dotfile at all: nothing listed, only a warning about the tag
+    assert_equals "WRN: 'tag2' matches no dotfile or tag, skipped." \
+        "$(sed 's/\x1b\[[0-9;]*m//g' <<<"$output")"
 } 1>&"$_OUT"
 
 test_list_installed_file() {

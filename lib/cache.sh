@@ -1084,6 +1084,23 @@ cache.__prelude_df.filter_valid_dotfiles() {
     __res_ref=("${!valid_dotfiles[@]}")
 }
 
+# Find the arguments (as given to cache.filter_valid_dotfiles) that match
+# no dotfile: neither a phony tag, a dotfile name nor a tag with dotfiles.
+# $1: Result array
+# ${@:2}: list of dotfiles or tags
+cache.__prelude_df.unmatched_args() {
+    local -n __res_ref="$1" && shift
+    __res_ref=()
+    local __item='' __loaded=false
+    for __item in "$@"; do
+        [[ ! "${__item#t:}" =~ ^(all|old|new)$ ]] || continue
+        [[ "$__item" == t:* ]] || ! utils.find_dotfile_dir "$__item" || continue
+        "$__loaded" || { cache.__load_all_dfs && __loaded=true; }
+        [[ -z "${c_tags_df["${__item#t:}"]}" ]] || continue
+        __res_ref+=("$__item")
+    done
+}
+
 # $1: Path to the dotfile directory
 # $2: result string name
 cache.__prelude_df.dotfile_hash() {

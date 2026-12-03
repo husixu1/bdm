@@ -606,6 +606,7 @@ bdm.list() {
 
     # Filter out invalid dotfiles
     local -A dotfiles_set=()
+    bdm.__warn_unmatched true "${dotfiles[@]}"
     cache.filter_valid_dotfiles dotfiles "${dotfiles[@]}"
     cache.filter_valid_installed_dbs dbs "${dbs[@]}"
     local dotfile=''
