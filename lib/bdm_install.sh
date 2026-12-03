@@ -306,12 +306,15 @@ bdm.uninstall() {
         return 0
     }
 
-    # Only forced uninstall asks: it removes modified targets too
+    # Tags (e.g. 'old') may match many dotfiles: always confirm. Forced
+    # uninstall removes modified targets too, so it defaults to no.
+    echo "dotfiles to uninstall: ${dotfiles[*]}"
+    local default=Y
     ! "${uninstall_options[force]}" || {
-        echo "dotfiles to uninstall: ${dotfiles[*]}"
         log.wrn "Forced: targets modified since installation will be removed too."
-        bdm.__confirm "${uninstall_options[yes]}" N || return 0
+        default=N
     }
+    bdm.__confirm "${uninstall_options[yes]}" "$default" || return 0
 
     # Ask for root permission before removing anything, if needed
     local -a root_reasons=()

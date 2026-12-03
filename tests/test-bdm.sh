@@ -385,7 +385,7 @@ test_uninstall() {
     assert "[[ -f '$tgt_dir/dir1/rend3' ]]"
     assert_no_diff <(echo "test file 3 100") "$tgt_dir/dir1/rend3"
 
-    bdm.main uninstall test
+    bdm.main uninstall -y test
     assert_equals 0 $?
 
     # Verify that files are removed
@@ -423,7 +423,7 @@ EOF
     assert_no_diff "$src_dir/file1" "$tgt_dir/dir1/copy1"
 
     local stdout=""
-    stdout="$(bdm.main uninstall test)"
+    stdout="$(bdm.main uninstall -y test)"
     assert_equals 0 $?
 
     assert_fail "[[ -f $tgt_dir/dir1/copy1 ]]"
@@ -446,7 +446,7 @@ test_uninstall_without_src_dir() {
     assert_no_diff <(echo "test file 3 100") "$tgt_dir/dir1/rend3"
 
     sudo rm -rf "$src_dir"
-    bdm.main uninstall test
+    bdm.main uninstall -y test
     assert_equals 0 $?
     assert_fail "[[ -f '$BDM_DB_DIR/test.db' ]]"
 
@@ -465,7 +465,7 @@ test_uninstall_modified_target() {
 
     # A modified target is kept: uninstall fails and is rolled back
     echo "modified" >>"$tgt_dir/dir1/copy2"
-    bdm.main uninstall test
+    bdm.main uninstall -y test
     assert_not_equals 0 $?
     assert "[[ -f '$BDM_DB_DIR/test.db' ]]"
     assert "[[ -f '$tgt_dir/dir1/copy2' ]]"
@@ -565,7 +565,7 @@ EOF
 
     # Uninstall
     __BDM_SUDO_TIME=0
-    out="$(bdm.main uninstall test 2>&1 | sed 's/\x1b\[[0-9;]*m//g')"
+    out="$(bdm.main uninstall -y test 2>&1 | sed 's/\x1b\[[0-9;]*m//g')"
     assert_equals 1 "$(grep -c SUDO_ASKED <<<"$out")"
     assert_matches ".*test: modify '$root_dir/copy1' \(not owned by you\).*" \
         "$(tr '\n' ' ' <<<"$out")"
@@ -674,6 +674,27 @@ test_install_phony_tags() {
     assert "[[ ! -e '$BDM_DB_DIR/test2.db' ]]"
 } 1>&"$_OUT"
 
+test_uninstall_confirm() {
+    echo 1 >|"$src_dir/file1"
+    cat >|"$src_dir/bootstrap.sh" <<EOF
+#!/bin/bash
+dotfile.install() { C src=file1 tgt='$tgt_dir/copy1'; }
+EOF
+    bdm.main install -y -s test
+
+    # Lists what to uninstall, 'n' keeps everything
+    local out=''
+    out="$(bdm.main uninstall old <<<$'n\n' 2>&1)"
+    assert_equals 0 $?
+    assert_matches '.*dotfiles to uninstall: test.*' "$(tr '\n' ' ' <<<"$out")"
+    assert "[[ -f '$tgt_dir/copy1' && -f '$BDM_DB_DIR/test.db' ]]"
+
+    # Defaults to yes
+    bdm.main uninstall old <<<$'\n'
+    assert_equals 0 $?
+    assert "[[ ! -e '$tgt_dir/copy1' && ! -e '$BDM_DB_DIR/test.db' ]]"
+} 1>&"$_OUT"
+
 test_uninstall_by_tag() {
     local repo="$HOME/.config/bdm/test"
     mkdir -p "$repo/test2"
@@ -692,17 +713,17 @@ EOF
     assert "[[ -f '$tgt_dir/copy1' && -f '$tgt_dir/copy2' ]]"
 
     # By tag (also with a name of the same dotfile: once), only installed ones
-    bdm.main uninstall t-a test
+    bdm.main uninstall -y t-a test
     assert_equals 0 $?
     assert "[[ ! -e '$tgt_dir/copy1' && -f '$tgt_dir/copy2' ]]"
-    bdm.main uninstall t:t-b
+    bdm.main uninstall -y t:t-b
     assert "[[ ! -e '$tgt_dir/copy2' ]]"
 
     # Phony tags
     bdm.main install -y -s t:t-b
-    bdm.main uninstall new
+    bdm.main uninstall -y new
     assert "[[ -f '$tgt_dir/copy1' && -f '$tgt_dir/copy2' ]]"
-    bdm.main uninstall old
+    bdm.main uninstall -y old
     assert "[[ ! -e '$tgt_dir/copy1' && ! -e '$tgt_dir/copy2' ]]"
 } 1>&"$_OUT"
 
@@ -1603,7 +1624,7 @@ EOF
         cache.dotfile_vars "$src_dir" df_vars
         assert_equals "name" "${df_vars[*]}"
 
-        bdm.main uninstall test >/dev/null 2>&1
+        bdm.main uninstall -y test >/dev/null 2>&1
         rm -f "$src_dir/file1" "$src_dir/file1.bdmenc" "$src_dir/keyfile"
         unset CONF__bdm__openssl_keyfile CONF__bdm__openssl_iters
         __BDM_PASSWD=''
