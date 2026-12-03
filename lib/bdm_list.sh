@@ -640,10 +640,10 @@ bdm.list() {
     for db_file in "$BDM_DB_DIR"/*.db; do
         [[ -f "$db_file" ]] || continue
         df_name="${db_file%.db}" && df_name="${df_name##*/}"
+        "${dotfiles_set["$df_name"]:-false}" || continue
         local -A tmp_db=()
         db.load "$db_file" tmp_db
         [[ "${#tmp_db[@]}" -gt 0 ]] || continue
-        "${dotfiles_set["$df_name"]:-false}" || continue
         unset "dotfiles_set[$df_name]"
 
         bdm.__list_run "$df_name" bdm.__list_installed "$df_name" tmp_db \

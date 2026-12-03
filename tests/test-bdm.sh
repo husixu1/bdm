@@ -1097,7 +1097,24 @@ test_list_installed_file() {
 
     # if nothing is installed, should output nothing
     assert_matches '.*test.*' "$output"
+
+    # Dbs of dotfiles not asked for are not loaded
+    # (the db cache reads a changed db once)
+    echo 'echo LOADED >&2' >|"$BDM_DB_DIR/other.db"
+    bdm.main list test >/dev/null 2>&1
+    output="$(bdm.main list test 2>&1)"
+    assert_equals 0 $?
+    assert_not_matches '.*LOADED.*' "$output"
+    rm -f -- "$BDM_DB_DIR/other.db"
 } 1>&"$_OUT" 2>&1
+
+test_log_indent() {
+    local out=''
+    out="$(LOG_INDENT=3 log.inf one two 2>&1 | sed 's/\x1b\[[0-9;]*m//g')"
+    assert_equals $'   INF: one\n       two' "$out"
+    out="$(LOG_INDENT=x log.inf one 2>&1 | sed 's/\x1b\[[0-9;]*m//g')"
+    assert_equals 'INF: one' "$out"
+} 1>&"$_OUT"
 
 test_list_files_new_files() {
     __init_test_dotfile
@@ -1883,11 +1900,15 @@ test_prune() {
     mkdir -p "$BDM_PERSIST_DIR/test"
     : >|"$BDM_PERSIST_DIR/test/aaa"
 
-    # Prune removes the cache left without a db
-    bdm.main prune --yes
+    # Prune removes the cache left without a db, and stale db temp files
+    : >|"$BDM_DB_DIR/test.db.tmp.123"
+    local out=''
+    out="$(bdm.main prune --yes 2>&1)"
     assert_equals 0 $?
     assert_fail "[[ -f '$BDM_DB_DIR/test.db' ]]"
     assert_fail "[[ -e '$BDM_PERSIST_DIR/test' ]]"
+    assert_fail "[[ -e '$BDM_DB_DIR/test.db.tmp.123' ]]"
+    assert_not_matches ".*tmp.*" "$out"
 } 1>&"$_OUT"
 
 test_prune_args() {

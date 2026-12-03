@@ -619,7 +619,7 @@ log.__print() {
     local prefix="$1" && shift
     local indent=""
     [[ ! ${LOG_INDENT:-x} =~ ^[[:digit:]]+$ ]] ||
-        for _ in $(seq "$LOG_INDENT"); do indent+=" "; done
+        printf -v indent '%*s' "$LOG_INDENT" ''
 
     # First line
     echo -n "${indent}${prefix} "

@@ -437,8 +437,10 @@ bdm.prune() {
     # Iterate all cache, find all deleted and not installed dotfiles
     local __shopt='' && utils.shopt_save __shopt nullglob dotglob failglob
     shopt -s nullglob dotglob && shopt -u failglob
-    local -a dbs=("$BDM_DB_DIR"/*) persists=("$BDM_PERSIST_DIR"/*/)
+    local -a dbs=("$BDM_DB_DIR"/*.db) persists=("$BDM_PERSIST_DIR"/*/)
+    local -a stale=("$BDM_DB_DIR"/*.db.tmp.*) # left by an interrupted db.save
     eval "$__shopt"
+    [[ ${#stale[@]} -eq 0 ]] || rm -f -- "${stale[@]}"
 
     local db=''
     for db in "${dbs[@]}"; do
