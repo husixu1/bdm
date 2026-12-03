@@ -1167,6 +1167,15 @@ test_info() {
     stdout="$(bdm.main info "$tgt_dir/dir1/link1")"
     assert_equals 0 $?
     assert_matches 'link1.*is owned by.*test.*' "$stdout"
+
+    # Every file is reported, also after one that is not owned; fails if any
+    # is not owned. Relative paths are shown absolute.
+    stdout="$(cd "$tgt_dir" && bdm.main info nope dir1/./link1 /nope2)"
+    assert_not_equals 0 $?
+    stdout="$(sed 's/\x1b\[[0-9;]*m//g' <<<"$stdout")"
+    assert_matches ".*'$tgt_dir/nope' is not owned.*" "$(tr '\n' ' ' <<<"$stdout")"
+    assert_matches ".*'$tgt_dir/dir1/link1' is owned by 'test'.*" "$(tr '\n' ' ' <<<"$stdout")"
+    assert_matches ".*'/nope2' is not owned.*" "$(tr '\n' ' ' <<<"$stdout")"
 } 1>&"$_OUT"
 
 test_edit() {

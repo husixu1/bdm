@@ -881,36 +881,23 @@ bdm.__list_group() {
     done <<<"$2"
 }
 
-# Find information about dotfiles
+# Tell which dotfiles own the given files (or the dirs containing them)
+# ${@}: Files
+# return: 1 if any of them is not owned by any dotfile
 bdm.info() {
-    local -a files=("$@")
-    [[ "${#files[@]}" -gt 0 ]] || {
-        log.err "No files specified."
-        return 1
-    }
-
-    # Convert to absolute path
-    local i=''
-    for i in "${!files[@]}"; do
-        files["$i"]="$(realpath -ms "${files["$i"]}")"
-    done
-
-    # For each file, find its belonging dotfile
-    local file='' db='' && local -a dbs=() all_dbs=()
-    cache.find_installed_dbs_by_tgts dbs "${files[@]}" || {
-        for file in "${files[@]}"; do
-            log.inf "File '$file' is not owned by any dotfile."
-        done
-        return 1
-    }
-
-    for file in "${files[@]}"; do
-        dbs=()
-        cache.find_installed_dbs_by_tgts dbs "$file" || {
-            log.inf "File '$file' is not owned by any dotfile."
-            return 1
+    [[ $# -gt 0 ]] || { log.err "No files specified." && return 1; }
+    local file='' path='' db='' ret=0
+    local -r D=$'\033[90m' B=$'\033[1m' N=$'\033[0m'
+    local -a dbs=()
+    for file in "$@"; do
+        # Absolute, lexically normalized (like `realpath -ms`, without a fork)
+        path="$file" && [[ "$path" == /* ]] || path="$PWD/$path"
+        utils.normalize_path "$path" path || path="$(realpath -ms -- "$file")"
+        cache.find_installed_dbs_by_tgts dbs "$path" || {
+            log.inf "${D}File '$path' is not owned by any dotfile.${N}"
+            ret=1 && continue
         }
-        for db in "${dbs[@]}"; do log.inf "File '$file' is owned by '$db'"; done
-        all_dbs+=("${dbs[@]}")
+        for db in "${dbs[@]}"; do log.inf "File '$path' is owned by '$B$db$N'"; done
     done
+    return "$ret"
 }
