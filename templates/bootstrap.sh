@@ -21,7 +21,8 @@ dotfile.deps() {
     #       user: Userland package manager pkgsrc
     #       func: function specified by 'install'
     #   install: Install target. Defaults to name specified by 'check'
-    #   cond: Install condition
+    #   cond: Install condition: true, yes (any case) or a non-zero integer.
+    #       Anything else (false, no, 0, empty) skips it.
 
     # e.g.
     # D bash
@@ -47,7 +48,8 @@ dotfile.install() {
     #       0: no backup (default),
     #       >0: keep this many backup,
     #       <0: force overwrite, no backup.
-    #   cond: Install condition
+    #   cond: Install condition: true, yes (any case) or a non-zero integer.
+    #       Anything else (false, no, 0, empty) skips it.
 
     # e.g.
     # L src=a.conf tgt=/etc/a.conf bak=0

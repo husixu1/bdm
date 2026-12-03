@@ -399,6 +399,19 @@ test_parse_deps_invalid() {
     assert_matches '.*cannot be empty.*' "$stderr"
 } 1>&"$_OUT"
 
+test_cond_values() {
+    local cond=''
+    for cond in true TRUE yes Yes 1 -1 42 00; do
+        bootstrap.__cond_true "$cond" || fail "'$cond' should be true"
+    done
+    # Words are not evaluated as arithmetic (e.g. a variable's value)
+    local nonzero=1
+    for cond in false no NO 0 '' maybe nonzero 'nonzero+1' 'a[$(echo x >&2)]'; do
+        ! bootstrap.__cond_true "$cond" 2>&1 || fail "'$cond' should be false"
+    done
+    assert_equals "" "$(bootstrap.__cond_true 'a[$(echo x)]' 2>&1)"
+} 1>&"$_OUT"
+
 # shellcheck disable=SC2016
 test_prerender_cmds() {
     local -a cmds=(

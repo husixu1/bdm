@@ -203,6 +203,14 @@ bootstrap.collect_cmd_vars() {
     mapfile -t __res_ref < <(printf %s "${output%/}")
 }
 
+# Whether a command's condition (`cond=`) holds: true or yes (case insensitive),
+# or an integer other than 0 (compared as a string). Anything else (false, no,
+# 0, empty, other words) skips the command.
+# $1: Condition
+bootstrap.__cond_true() {
+    [[ "${1,,}" == true || "${1,,}" == yes || ("$1" =~ ^-?[0-9]+$ && "$1" != 0) ]]
+}
+
 # $1: Dotfile name
 # $2: Command. i.e. (L|C|T) src=... dst=... ...
 # $3: Process function name. Args will be passed as :
@@ -263,9 +271,7 @@ bootstrap.parse_install() {
     bak="${bak:-0}"
     cond="${cond:-true}"
 
-    # Determine install condition
-    # (anything except true|yes|<non-0 integer> is taken as true)
-    [[ "${cond,,}" == true || "${cond,,}" == yes || "$cond" -ne 0 ]] || return 0
+    bootstrap.__cond_true "$cond" || return 0
     "$process_fn" "$cmd" "$src" "$tgt" "$uid" "$gid" "$perm" "$bak" "$filter"
 }
 
@@ -343,8 +349,6 @@ bootstrap.parse_dep() {
     }
     cond="${cond:-true}"
 
-    # Determine install condition
-    # (anything except true|yes|<non-0 integer> is taken as true)
-    [[ "${cond,,}" == true || "${cond,,}" == yes || "$cond" -ne 0 ]] || return 0
+    bootstrap.__cond_true "$cond" || return 0
     "$process_fn" "$cmd" "$check" "$method" "$install"
 }
