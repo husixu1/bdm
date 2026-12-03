@@ -453,14 +453,17 @@ cache.__prelude_db.find_installed_dbs_by_tgts() {
 
 # Filter out invalid installed dbs
 # $1: result array name
-# ${@:1}: db names, or 'all' to specify all installed dbs
+# ${@:1}: db names. Phony tags (with or without 't:'): 'all' or 'old' for all
+#   installed dbs, 'new' (not installed dotfiles) matches none.
 cache.__prelude_db.filter_valid_installed_dbs() {
     cache.__load_dbs
     local -n __res_ref="$1" && shift
     __res_ref=()
     local db=''
+    local -A __seen=()
     for db in "$@"; do
-        [[ "$db" != "all" ]] || {
+        [[ "$db" != new && "$db" != t:new ]] || continue
+        [[ ! "$db" =~ ^(t:)?(all|old)$ ]] || {
             __res_ref=()
             local dbb=''
             for dbb in "${!c_db_uuid[@]}"; do
@@ -471,7 +474,8 @@ cache.__prelude_db.filter_valid_installed_dbs() {
         }
         # If no file installed, then it's not valid
         [[ "${c_db_uuid["$db"]}" && "${c_db_tgts["$db"]}" ]] || continue
-        __res_ref+=("$db")
+        ! "${__seen["$db"]:-false}" || continue
+        __seen["$db"]=true && __res_ref+=("$db")
     done
 }
 
@@ -1029,21 +1033,19 @@ cache.__prelude_df.find_dotfiles_by_tags() {
 }
 
 # $1: Result array
-# ${@:2}: list of dotfiles or tags. 'all' or 't:all' to specify all dotfiles.
+# ${@:2}: list of dotfiles or tags ('t:<tag>' if a dotfile has the same name).
+#   Phony tags: all (all dotfiles), old (installed), and new (not installed).
 cache.__prelude_df.filter_valid_dotfiles() {
     local -n __res_ref="$1" && shift
-    local -a items=("$@")
-    local all_df_loaded=false
-    [[ $# -eq 1 && ($1 == "all" || $1 == "t:all") ]] && {
-        cache.__load_all_dfs
-        items=("${!c_df_ctime[@]}") all_df_loaded=true
-    }
 
     # filter out invalid dotfiles and tags
-    local -A valid_dotfiles=()
+    local -A valid_dotfiles=() phony=()
     local -a filter_tags=()
     local __item=''
-    for __item in "${items[@]}"; do
+    for __item in "$@"; do
+        case "${__item#t:}" in
+        all | old | new) phony["${__item#t:}"]=true && continue ;;
+        esac
         [[ ! "$__item" =~ ^t: ]] || {
             filter_tags+=("${__item#t:}")
             continue
@@ -1054,12 +1056,26 @@ cache.__prelude_df.filter_valid_dotfiles() {
         }
         filter_tags+=("$__item")
     done
+    [[ ${#phony[@]} -eq 0 && ${#filter_tags[@]} -eq 0 ]] || cache.__load_all_dfs
+
+    # Phony tags, by whether the dotfiles are installed
+    [[ ${#phony[@]} -eq 0 ]] || {
+        local -a __installed=()
+        local -A __is_old=()
+        local __state=''
+        [[ ! -v phony[old] && ! -v phony[new] ]] ||
+            cache.filter_valid_installed_dbs __installed old
+        for __item in "${__installed[@]}"; do __is_old["$__item"]=true; done
+        for __item in "${!c_df_ctime[@]}"; do
+            __state=new && ! "${__is_old["$__item"]:-false}" || __state=old
+            "${phony[all]:-false}" || "${phony[$__state]:-false}" || continue
+            valid_dotfiles["$__item"]=true
+        done
+    }
 
     local -a extra_dotfiles=()
-    [[ "${#filter_tags[@]}" -eq 0 ]] || {
-        "$all_df_loaded" || cache.__load_all_dfs
+    [[ "${#filter_tags[@]}" -eq 0 ]] ||
         cache.find_dotfiles_by_tags extra_dotfiles "${filter_tags[@]}"
-    }
     local __dotfile=''
     for __dotfile in "${extra_dotfiles[@]}"; do valid_dotfiles["$__dotfile"]=true; done
     __res_ref=("${!valid_dotfiles[@]}")

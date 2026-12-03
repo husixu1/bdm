@@ -620,8 +620,11 @@ EOF
     assert_matches ".*test: read '$root_dir/copy1'.*" "$(tr '\n' ' ' <<<"$out")"
 } 1>&"$_OUT"
 
-test_update() {
+test_install_phony_tags() {
     __init_test_dotfile
+    local repo="$HOME/.config/bdm/test"
+    mkdir -p "$repo/test2"
+    cat >|"$repo/test2/bootstrap.sh" <<<$'#!/bin/bash\ndotfile.install() { :; }'
 
     bdm.main install --yes --install-depends test
     assert_equals 0 $?
@@ -640,8 +643,24 @@ test_update() {
     echo "test file 2 updated" >|"$src_dir/file2"
     echo "test file 3 updated" >|"$src_dir/file3"
 
-    # Update everything
-    bdm.main update
+    # old/new: installed or not, with or without 't:'
+    local -a res=()
+    cache.filter_valid_dotfiles res old
+    assert_equals "test" "${res[*]}"
+    cache.filter_valid_dotfiles res t:new
+    assert_equals "test2" "${res[*]}"
+    cache.filter_valid_dotfiles res t:old new
+    assert_equals 2 "${#res[@]}"
+    cache.filter_valid_installed_dbs res t:old
+    assert_equals "test" "${res[*]}"
+    cache.filter_valid_installed_dbs res new
+    assert_equals 0 "${#res[@]}"
+    assert_matches '.*test.*' "$(bdm.main list -nh old 2>&1)"
+    assert_not_matches '.*test2.*' "$(bdm.main list -nh old 2>&1)"
+    assert_equals 1 "$(bdm.main list -nh t:new 2>&1 | grep -c test2)"
+
+    # Update everything installed
+    bdm.main install -y -s t:old
     assert_equals 0 $?
 
     # Verify that files are updated
@@ -651,6 +670,40 @@ test_update() {
     assert_no_diff "$tgt_dir/dir1/copy2" "$src_dir/file2"
     assert "[[ -f '$tgt_dir/dir1/rend3' ]]"
     assert_no_diff <(echo "test file 3 updated") "$tgt_dir/dir1/rend3"
+    # New dotfiles are not installed by it
+    assert "[[ ! -e '$BDM_DB_DIR/test2.db' ]]"
+} 1>&"$_OUT"
+
+test_uninstall_by_tag() {
+    local repo="$HOME/.config/bdm/test"
+    mkdir -p "$repo/test2"
+    echo 1 >|"$src_dir/file1" && echo 2 >|"$repo/test2/file2"
+    cat >|"$src_dir/bootstrap.sh" <<EOF
+#!/bin/bash
+dotfile.tags() { T t-a; T t-b; }
+dotfile.install() { C src=file1 tgt='$tgt_dir/copy1'; }
+EOF
+    cat >|"$repo/test2/bootstrap.sh" <<EOF
+#!/bin/bash
+dotfile.tags() { T t-b; }
+dotfile.install() { C src=file2 tgt='$tgt_dir/copy2'; }
+EOF
+    bdm.main install -y -s test test2
+    assert "[[ -f '$tgt_dir/copy1' && -f '$tgt_dir/copy2' ]]"
+
+    # By tag (also with a name of the same dotfile: once), only installed ones
+    bdm.main uninstall t-a test
+    assert_equals 0 $?
+    assert "[[ ! -e '$tgt_dir/copy1' && -f '$tgt_dir/copy2' ]]"
+    bdm.main uninstall t:t-b
+    assert "[[ ! -e '$tgt_dir/copy2' ]]"
+
+    # Phony tags
+    bdm.main install -y -s t:t-b
+    bdm.main uninstall new
+    assert "[[ -f '$tgt_dir/copy1' && -f '$tgt_dir/copy2' ]]"
+    bdm.main uninstall old
+    assert "[[ ! -e '$tgt_dir/copy1' && ! -e '$tgt_dir/copy2' ]]"
 } 1>&"$_OUT"
 
 test_duplicate_dotfiles() {

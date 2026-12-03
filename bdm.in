@@ -246,7 +246,6 @@ bdm.main() {
     case $cmd in
     i | install) bdm.install "$@" ;;
     U | uninstall) bdm.uninstall "$@" ;;
-    u | update) bdm.update "${@:-all}" ;;
     l | list) bdm.list "${@:-all}" ;;
     I | info) bdm.info "$@" ;;
     e | edit) bdm.edit "$@" ;;
@@ -340,17 +339,25 @@ bdm.__read_rc_file() {
 
 bdm.__print_help() {
     local -r B=$'\033[1m' N=$'\033[0m' U=$'\033[4m'
+    echo "${B}NAME${N}"
+    echo "  BDM - Bash Dotfile Manager (v${BDM_VERSION})"
+    echo
     echo "${B}SYNOPSIS${N}"
     echo "  ${__BDM_SOURCE} ${U}CMD1${N} [OPTIONS] ${U}<name>|[t:]<tag>|all${N} ..."
-    echo "    ${U}CMD1${N} = (un)install | update | list | new | prune | collect"
+    echo "    ${U}CMD1${N} = (un)install | list | new | prune | collect"
     echo
     echo "  ${__BDM_SOURCE} ${U}CMD2${N} [OPTIONS] ${U}<file>${N} ..."
     echo "    ${U}CMD2${N} = info | edit | encrypt | decrypt | collect --add"
     echo
+    echo "${B}PHONY TAGS${N}"
+    echo "  ${U}all${N} (all dotfiles), ${U}old${N} (installed), ${U}new${N} (not installed)"
+    echo
     echo "${B}EXAMPLES${N}"
     echo "  ${__BDM_SOURCE} install -i t:all"
+    echo "  ${__BDM_SOURCE} install t:old       # update installed dotfiles"
     echo "  ${__BDM_SOURCE} install vim git"
     echo "  ${__BDM_SOURCE} uninstall git"
+    echo "  ${__BDM_SOURCE} list old            # installed dotfiles only"
     echo "  ${__BDM_SOURCE} list -f t:all"
     echo "  ${__BDM_SOURCE} new zsh"
     echo "  ${__BDM_SOURCE} collect vim"
@@ -380,9 +387,6 @@ bdm.__print_help() {
     echo "    -f, --force"
     echo "       Also remove targets modified since installation."
     echo
-    echo "  u, update"
-    echo "    No options available"
-    echo
     echo "  n, new"
     echo "    -s, --short"
     echo "       Use short template"
@@ -405,8 +409,6 @@ bdm.__print_help() {
     echo "       Name of the dotfile to add files to."
     echo
     echo "  l, list"
-    echo "    -i, --installed"
-    echo "       List only installed dotfiles."
     echo "    -f, --files"
     echo "       List files of dotfiles."
     echo "    -d, --diff"

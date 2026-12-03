@@ -297,9 +297,10 @@ bdm.uninstall() {
     local -a args=()
     bdm.__uninstall_parse_options uninstall_options args "$@" || return
 
-    # Filter a list of valid dotfiles to uninstall
-    local -a dotfiles=()
-    cache.filter_valid_installed_dbs dotfiles "${args[@]}"
+    # Installed dotfiles to uninstall: by name or by tag (including phony ones)
+    local -a dotfiles=() matched=()
+    cache.filter_valid_dotfiles matched "${args[@]}"
+    cache.filter_valid_installed_dbs dotfiles "${args[@]}" "${matched[@]}"
     [[ "${#dotfiles[@]}" -gt 0 ]] || {
         log.wrn "No dotfile to uninstall..."
         return 0
@@ -357,19 +358,6 @@ bdm.uninstall() {
                 echo "    dotfile.post_uninstall_all || exit"
             )
     done
-}
-
-bdm.update() {
-    # Filter a list of valid dotfiles to uninstall
-    local -a dotfiles=()
-    cache.filter_valid_installed_dbs dotfiles "$@"
-
-    [[ "${#dotfiles[@]}" -ne 0 ]] || {
-        log.wrn "No dotfile to update ..."
-        return 0
-    }
-
-    bdm.install --yes --skip-depends "${dotfiles[@]}"
 }
 
 # $1: Name of list options directory
@@ -775,9 +763,9 @@ bdm.collect() {
     [[ ${#args[@]} -gt 0 ]] ||
         { log.wrn "Nothing specified, nothing to collect." && return 0; }
 
-    # Each argument is a dotfile name, a tag ('all' must be explicit), or an
-    # installed file/dir (collected alone, in the dotfile owning it). Names
-    # win over files of the same name; anything with a '/' is a path.
+    # Each argument is a dotfile name, a tag (including phony ones, 'all' must
+    # be explicit), or an installed file/dir (collected alone, in the dotfile
+    # owning it). Names win over files of the same name.
     local -a dotfiles=() onlys=()
     local arg='' path='' dotfile=''
     for arg in "${args[@]}"; do

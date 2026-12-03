@@ -11,7 +11,6 @@ bdm.__list_parse_args() {
 
     while [[ $# -gt 0 ]]; do
         case "$1" in
-        -i | --installed) __options_ref[installed]=true ;;
         -f | --files) __options_ref[files]=true ;;
         -d | --diff)
             # implies files
@@ -580,14 +579,13 @@ bdm.__list_prehash() {
 # shellcheck disable=SC2064 disable=SC2178
 bdm.list() {
     local -A list_options=(
-        [files]=false     # list files
-        [diff]=false      # list file diffs
-        [meta]=false      # list metas, such as deps, tags, etc
-        [tree]=false      # list deps tree
-        [installed]=false # list only install dotfiles
-        [group]=false     # group dotfiles by tags
-        [headers]=true    # explain status symbols before/after the list
-        [diff_cmd]=''     # diff command (default: from bdmrc, or diff)
+        [files]=false  # list files
+        [diff]=false   # list file diffs
+        [meta]=false   # list metas, such as deps, tags, etc
+        [tree]=false   # list deps tree
+        [group]=false  # group dotfiles by tags
+        [headers]=true # explain status symbols before/after the list
+        [diff_cmd]=''  # diff command (default: from bdmrc, or diff)
     )
 
     local -a dotfiles=() dbs=()
@@ -654,7 +652,7 @@ bdm.list() {
 
     # Show not yet installed dotfiles, sorted by name
     local -a new_dfs=()
-    "${list_options[installed]}" || [[ ${#dotfiles_set[@]} -eq 0 ]] ||
+    [[ ${#dotfiles_set[@]} -eq 0 ]] ||
         mapfile -t new_dfs < <(printf '%s\n' "${!dotfiles_set[@]}" | sort)
     for df_name in "${new_dfs[@]}"; do
         "${list_options[group]}" || {
