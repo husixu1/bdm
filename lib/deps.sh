@@ -278,7 +278,7 @@ deps.install_depends() {
                 echo "${install_cmd[*]} || exit"
             )
             ;;
-        sys) cmd="distro.install_system_package_$DISTRO" ;;&
+        sys) cmd="distro.install_system_package" ;;&
         user) cmd="distro.install_userland_package_pkgsrc" ;;&
         aur) cmd="distro.install_aur_package" ;;&
         sys | user | aur) ( # Using native install method, no need for clean run

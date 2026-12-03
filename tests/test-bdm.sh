@@ -13,7 +13,7 @@ setup_suite() {
     export PATH="$tmp_dir/bin:$PATH"
 
     # fake a some command to work around side effects
-    fake_cmds=(pacman yay apt pkg yum)
+    fake_cmds=(pacman yay apt apt-get dnf zypper apk pkg yum)
     for cmd in "${fake_cmds[@]}"; do
         sudo tee "/usr/local/bin/$cmd" >/dev/null <<FAKECMDS
 #!/bin/bash
