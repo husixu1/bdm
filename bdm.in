@@ -359,7 +359,7 @@ bdm.__print_help() {
     echo "  ..."
     echo
     echo "${B}CMD1 & OPTIONS${N}"
-    echo "  install:"
+    echo "  i, install:"
     echo "    -d <DEP_POLICY>, --depends <DEP_POLICY>"
     echo "       Specify how to handle dependencies."
     echo "       <DEP_POLICY> = 'skip' | 'check' | 'install'"
@@ -374,16 +374,16 @@ bdm.__print_help() {
     echo "    -f, --force"
     echo "       Overwrite conflicting targets."
     echo
-    echo "  uninstall"
+    echo "  U, uninstall"
     echo "    -y, --yes"
     echo "       Automatically answer yes to all prompts."
     echo "    -f, --force"
     echo "       Also remove targets modified since installation."
     echo
-    echo "  update"
+    echo "  u, update"
     echo "    No options available"
     echo
-    echo "  new"
+    echo "  n, new"
     echo "    -s, --short"
     echo "       Use short template"
     echo "    -r <REPO>, --repo <REPO>"
@@ -391,10 +391,10 @@ bdm.__print_help() {
     echo "    -n <NAME>, --name <NAME>"
     echo "       Specify the name of the dotfile."
     echo
-    echo "  prune"
+    echo "  p, prune"
     echo "    -y, --yes"
     echo "       Automatically answer yes to all prompts."
-    echo "  collect"
+    echo "  c, collect"
     echo "    -y, --yes"
     echo "       Automatically answer yes to all prompts."
     echo "    -f, --force"
@@ -404,7 +404,7 @@ bdm.__print_help() {
     echo "    -n <NAME>, --name <NAME>"
     echo "       Name of the dotfile to add files to."
     echo
-    echo "  list"
+    echo "  l, list"
     echo "    -i, --installed"
     echo "       List only installed dotfiles."
     echo "    -f, --files"
@@ -419,7 +419,7 @@ bdm.__print_help() {
     echo "       Specify the diff command to use."
     echo
     echo "${B}CMD2 & OPTIONS${N}"
-    echo "  info | edit | encrypt | decrypt"
+    echo "  I, info | e, edit | E, encrypt | D, decrypt"
     echo "    No options available"
 }
 
