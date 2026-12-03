@@ -339,30 +339,31 @@ bdm.__read_rc_file() {
 
 bdm.__print_help() {
     local -r B=$'\033[1m' N=$'\033[0m' U=$'\033[4m'
+    local BDM_CMD="${__BDM_SOURCE##*/}"
     echo "${B}NAME${N}"
     echo "  BDM - Bash Dotfile Manager (v${BDM_VERSION})"
     echo
     echo "${B}SYNOPSIS${N}"
-    echo "  ${__BDM_SOURCE} ${U}CMD1${N} [OPTIONS] ${U}<name>|[t:]<tag>|all${N} ..."
+    echo "  ${BDM_CMD} ${U}CMD1${N} [OPTIONS] ${U}<name>|[t:]<tag>|all${N} ..."
     echo "    ${U}CMD1${N} = (un)install | list | new | prune | collect"
     echo
-    echo "  ${__BDM_SOURCE} ${U}CMD2${N} [OPTIONS] ${U}<file>${N} ..."
+    echo "  ${BDM_CMD} ${U}CMD2${N} [OPTIONS] ${U}<file>${N} ..."
     echo "    ${U}CMD2${N} = info | edit | encrypt | decrypt | collect --add"
     echo
     echo "${B}PHONY TAGS${N}"
     echo "  ${U}all${N} (all dotfiles), ${U}old${N} (installed), ${U}new${N} (not installed)"
     echo
     echo "${B}EXAMPLES${N}"
-    echo "  ${__BDM_SOURCE} install -i t:all"
-    echo "  ${__BDM_SOURCE} install t:old       # update installed dotfiles"
-    echo "  ${__BDM_SOURCE} install vim git"
-    echo "  ${__BDM_SOURCE} uninstall git"
-    echo "  ${__BDM_SOURCE} list old            # installed dotfiles only"
-    echo "  ${__BDM_SOURCE} list -f t:all"
-    echo "  ${__BDM_SOURCE} new zsh"
-    echo "  ${__BDM_SOURCE} collect vim"
-    echo "  ${__BDM_SOURCE} collect ~/.vimrc"
-    echo "  ${__BDM_SOURCE} collect -a -n vim ~/.vim/after"
+    echo "  ${BDM_CMD} install -i t:all"
+    echo "  ${BDM_CMD} install t:old       # update installed dotfiles"
+    echo "  ${BDM_CMD} install vim git"
+    echo "  ${BDM_CMD} uninstall git"
+    echo "  ${BDM_CMD} list old            # installed dotfiles only"
+    echo "  ${BDM_CMD} list -f t:all"
+    echo "  ${BDM_CMD} new zsh"
+    echo "  ${BDM_CMD} collect vim"
+    echo "  ${BDM_CMD} collect ~/.vimrc"
+    echo "  ${BDM_CMD} collect -a -n vim ~/.vim/after"
     echo "  ..."
     echo
     echo "${B}CMD1 & OPTIONS${N}"
@@ -398,6 +399,7 @@ bdm.__print_help() {
     echo "  p, prune"
     echo "    -y, --yes"
     echo "       Automatically answer yes to all prompts."
+    echo
     echo "  c, collect"
     echo "    -y, --yes"
     echo "       Automatically answer yes to all prompts."
@@ -427,6 +429,12 @@ bdm.__print_help() {
     echo "${B}CMD2 & OPTIONS${N}"
     echo "  I, info | e, edit | E, encrypt | D, decrypt"
     echo "    No options available"
+    echo
+    echo "${B}COPYRIGHT${N}"
+    echo "  Copyright (c) 2019 Hu Sixu."
+    echo "  License GPLv3+: GNU GPL version 3 or later <https://gnu.org/licenses/gpl.html>"
+    echo "  This is free software: you are free to change and redistribute it."
+    echo "  There is NO WARRANTY, to the extent permitted by law."
 }
 
 # Return 0 if sourced, otherwise run main function
