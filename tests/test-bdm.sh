@@ -900,6 +900,13 @@ EOF
     out="$(bdm.main list -d -dc 'diff -u' test 2>&1)"
     assert_matches ".*@@.*" "$out"
     assert_not_matches $'.*\033\\[[0-9;]*m> 2.*' "$out"
+
+    # A missing diff command: warned once (only with -d), files still listed
+    out="$(bdm.main list -d -dc 'nodiff -u' test 2>&1)"
+    assert_equals 1 "$(grep -c "'nodiff' not found" <<<"$out")"
+    assert_matches ".*copy1.*" "$out"
+    out="$(bdm.main list -f -dc nodiff test 2>&1)"
+    assert_not_matches ".*not found.*" "$out"
     unset CONF__bdm__diff_cmd
 } 1>&"$_OUT"
 

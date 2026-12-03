@@ -499,11 +499,6 @@ bdm.__check_common_files() {
 bdm.__list_common_files() {
     local -n __options_ref="$1" __common_files_ref="$2"
 
-    # Test whether diff exists
-    local has_diff=false
-    ! command -v diff >/dev/null 2>&1 || has_diff=true
-    $has_diff || log.wrn "'diff' not found, not showing file diffs"
-
     bdm.__show_diff() {
         local diff_cmd="$1" left="$BDM_PERSIST_DIR/$df_name/$2" right="$3"
         local filter="$4" loader="cat"
@@ -525,8 +520,8 @@ bdm.__list_common_files() {
         echo "${state[state]}"
 
         # Show file diff details
-        { "${__options_ref[diff]}" && $has_diff; } || continue
-        local diff_cmd="${__options_ref[diff_cmd]:-${CONF__bdm__diff_cmd:-diff}}"
+        "${__options_ref[diff]}" || continue
+        local diff_cmd="${__options_ref[diff_cmd]}"
 
         local src="${state[src]}" tgt="${state[tgt]}"
         local src_changed="${state[src_changed]}" tgt_changed="${state[tgt_changed]}"
@@ -591,6 +586,17 @@ bdm.list() {
     local -a dotfiles=() dbs=()
     local -r R=$'\033[91m' G=$'\033[92m' Y=$'\033[93m' N=$'\033[0m'
     bdm.__list_parse_args list_options dotfiles "$@" || return
+
+    # The diff command (its first word) must exist; checked once
+    ! "${list_options[diff]}" || {
+        local diff_exe=''
+        list_options[diff_cmd]="${list_options[diff_cmd]:-${CONF__bdm__diff_cmd:-diff}}"
+        read -r diff_exe _ <<<"${list_options[diff_cmd]}"
+        command -v "$diff_exe" >/dev/null 2>&1 || {
+            log.wrn "'$diff_exe' not found, not showing file diffs."
+            list_options[diff]=false
+        }
+    }
 
     # preload caches
     cache.refresh_all_files_hash
