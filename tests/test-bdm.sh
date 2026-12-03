@@ -1330,6 +1330,67 @@ test_collect_add() {
     assert "grep -qF \"tgt='$tgt_dir/rc'\" '$src_dir/bootstrap.sh'"
 } 1>&"$_OUT"
 
+# Added files' commands go to the end of dotfile.install(), with targets
+# under $HOME written as {{HOME}}
+test_collect_add_position() {
+    export EDITOR=true
+    mkdir -p "$HOME/.addtest"
+    echo a >|"$HOME/.addtest/a" && echo b >|"$tgt_dir/b" && echo c >|"$tgt_dir/c"
+    cat >|"$src_dir/bootstrap.sh" <<'EOF'
+#!/bin/bash
+dotfile.install() {
+    : # L - Link
+}
+
+dotfile.post_install() { :; }
+EOF
+    bdm.main collect -a -n test "$HOME/.addtest/a" "$tgt_dir/b" >/dev/null
+    assert_equals 0 $?
+    bdm.main collect -a -n test "$tgt_dir/c" >/dev/null
+    assert_equals 0 $?
+    assert_equals "#!/bin/bash
+dotfile.install() {
+    : # L - Link
+    # C src='a' tgt='{{HOME}}/.addtest/a'
+    # C src='b' tgt='$tgt_dir/b'
+    # C src='c' tgt='$tgt_dir/c'
+}
+
+dotfile.post_install() { :; }" "$(cat "$src_dir/bootstrap.sh")"
+
+    # Uncommented, they install ({{HOME}} is rendered)
+    sed -i 's/# C /C /' "$src_dir/bootstrap.sh"
+    rm "$HOME/.addtest/a"
+    bdm.main install -y -s test >/dev/null
+    assert_equals 0 $?
+    assert_equals a "$(cat "$HOME/.addtest/a")"
+    bdm.main uninstall -y -f test >/dev/null
+    rm -rf "$HOME/.addtest" "$src_dir/a" "$src_dir/b" "$src_dir/c"
+    # (removing the last target also removed its empty parent dir)
+    mkdir -p "$tgt_dir" && echo b >|"$tgt_dir/b"
+
+    # No dotfile.install(): a new one is appended
+    printf '%s\n' '#!/bin/bash' >|"$src_dir/bootstrap.sh"
+    bdm.main collect -a -n test "$tgt_dir/b" >/dev/null
+    assert_equals 0 $?
+    assert_equals "#!/bin/bash
+
+dotfile.install() {
+    # C src='b' tgt='$tgt_dir/b'
+}" "$(cat "$src_dir/bootstrap.sh")"
+    rm -f "$src_dir/b"
+
+    # A one-line dotfile.install(): added above it, with a warning
+    printf '%s\n' '#!/bin/bash' 'dotfile.install() { :; }' >|"$src_dir/bootstrap.sh"
+    local out=''
+    out="$(bdm.main collect -a -n test "$tgt_dir/b" 2>&1)"
+    assert_equals 0 $?
+    assert_matches ".*not a multi-line function.*" "$out"
+    assert_equals "#!/bin/bash
+# C src='b' tgt='$tgt_dir/b'
+dotfile.install() { :; }" "$(cat "$src_dir/bootstrap.sh")"
+} 1>&"$_OUT"
+
 # A changed copy is collected back to its source; templates are not
 test_collect() {
     __init_test_dotfile

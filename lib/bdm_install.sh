@@ -503,28 +503,9 @@ bdm.__collect_add() {
     }
     [[ $# -gt 0 ]] || { log.err "No file to add." && return 1; }
 
-    local tmp_file='' lineno=0
-    tmp_file="$(mktemp)" || {
-        log.err "Failed to create a temporary file."
-        return 1
-    }
-    # shellcheck disable=SC2064
-    trap "rm -f ${tmp_file@Q}; trap - RETURN" RETURN
-
-    # Keep whitespaces and the last line without trailing newline
-    local found_install=false line=''
-    while IFS= read -r line || [[ -n "$line" ]]; do
-        ((++lineno))
-        [[ ! "$line" =~ ^[[:space:]]*dotfile\.install[[:space:]]*\( ]] ||
-            { found_install=true && break; }
-        printf '%s\n' "$line" >>"$tmp_file"
-    done <"$df_dir/bootstrap.sh"
-    # If dotfile.install is not found, append to the end
-    local start_lineno=$lineno
-    $found_install || start_lineno=$((lineno + 1))
-
     # Check all files before copying any of them
     local file='' src_name='' file_path=''
+    local -a cmds=()
     local -A names=()
     for file in "$@"; do
         [[ -e "$file" ]] || { log.err "'$file' does not exist." && return 1; }
@@ -555,18 +536,48 @@ bdm.__collect_add() {
         file_path="${file%/}" && [[ "$file_path" == /* ]] ||
             file_path="$PWD/$file_path"
         utils.normalize_path "$file_path" file_path
-        echo "# C src=${src_name@Q} tgt=${file_path@Q}" >>"$tmp_file"
+        [[ "$file_path" != "$HOME"/* ]] ||
+            file_path="{{HOME}}/${file_path#"$HOME"/}"
+        cmds+=("    # C src=${src_name@Q} tgt=${file_path@Q}")
     done
 
-    lineno=0
-    while IFS= read -r line || [[ -n "$line" ]]; do
-        ((++lineno))
-        ((lineno >= start_lineno)) || continue
-        printf '%s\n' "$line" >>"$tmp_file"
-    done <"$df_dir/bootstrap.sh"
-    cp -f -- "$tmp_file" "$df_dir/bootstrap.sh"
-
+    bdm.__insert_install_cmds "$df_dir/bootstrap.sh" "${cmds[@]}" || return
     bdm.__edit_file "$df_dir/bootstrap.sh"
+}
+
+# Insert lines at the end of dotfile.install() (before its closing `}`, the
+# first one at the start of a line), or
+# append a new dotfile.install() if there is none. A one-line function gets
+# them above it, with a warning.
+# $1: bootstrap.sh
+# ${@:2}: Lines to insert
+bdm.__insert_install_cmds() {
+    local bs="$1" && shift
+    local -a lines=() out=()
+    mapfile -t lines <"$bs" || { log.err "Cannot read '$bs'." && return 1; }
+    local i=0 start=-1 end=-1
+    for ((i = 0; i < ${#lines[@]}; ++i)); do
+        ((start < 0)) || [[ ! "${lines[i]}" =~ ^\}[[:space:]]*$ ]] ||
+            { end=$i && break; }
+        ((start >= 0)) || [[ ! "${lines[i]}" =~ ^[[:space:]]*(function[[:space:]]+)?dotfile\.install[[:space:]]*\( ]] ||
+            start=$i
+    done
+
+    ((start >= 0)) || {
+        out=("${lines[@]}" '' 'dotfile.install() {' "$@" '}')
+        printf '%s\n' "${out[@]}" >|"$bs"
+        return
+    }
+    { ((end >= 0)) && [[ "${lines[start]}" != *\}* ]]; } || {
+        log.wrn "dotfile.install() is not a multi-line function: the" \
+            "commands are added above it, move them into it."
+        local -a cmds=("${@#    }")
+        out=("${lines[@]:0:start}" "${cmds[@]}" "${lines[@]:start}")
+        printf '%s\n' "${out[@]}" >|"$bs"
+        return
+    }
+    out=("${lines[@]:0:end}" "$@" "${lines[@]:end}")
+    printf '%s\n' "${out[@]}" >|"$bs"
 }
 
 # Whether the source of a copied file or dir is unchanged since installation.
