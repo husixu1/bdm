@@ -248,6 +248,36 @@ test_install_check_deps_message() {
     assert_not_matches ".*\[check\]=.*" "$out"
 } 1>&"$_OUT"
 
+# Dotfiles are installed (and listed) dependencies first, also with -s
+test_install_order() {
+    local repo="$HOME/.config/bdm/test" df='' inst='dotfile.install() { :; }'
+    for df in za zb zc la lb; do mkdir -p "$repo/$df"; done
+    # za -> zb -> zc (installed in reverse); la <-> lb (a loop); later zc
+    # needs a missing dotfile
+    cat >|"$repo/za/bootstrap.sh" <<<$'#!/bin/bash\ndotfile.deps() { D zb; }\n'"$inst"
+    cat >|"$repo/zb/bootstrap.sh" <<<$'#!/bin/bash\ndotfile.deps() { D zc; }\n'"$inst"
+    cat >|"$repo/zc/bootstrap.sh" <<<$'#!/bin/bash\n'"$inst"
+    cat >|"$repo/la/bootstrap.sh" <<<$'#!/bin/bash\ndotfile.deps() { D lb; }\n'"$inst"
+    cat >|"$repo/lb/bootstrap.sh" <<<$'#!/bin/bash\ndotfile.deps() { D la; }\n'"$inst"
+
+    local out='' opt=''
+    for opt in -s -c; do
+        out="$(bdm.main install -y "$opt" za zc zb 2>&1)"
+        assert_equals 0 $? "$opt"
+        assert_matches '.*dotfiles to install: zc zb za.*' "$(tr '\n' ' ' <<<"$out")"
+    done
+
+    # A loop (only possible with -s): by name
+    out="$(bdm.main install -y -s lb za la 2>&1)"
+    assert_equals 0 $?
+    assert_matches '.*dotfiles to install: la lb za.*' "$(tr '\n' ' ' <<<"$out")"
+    cat >|"$repo/zc/bootstrap.sh" <<<$'#!/bin/bash\ndotfile.deps() { D nope; }\n'"$inst"
+    out="$(bdm.main install -y -s zb zc 2>&1)"
+    assert_equals 0 $?
+    # A missing dependency (-s) is ignored: still dependencies first
+    assert_matches '.*dotfiles to install: zc zb.*' "$(tr '\n' ' ' <<<"$out")"
+} 1>&"$_OUT"
+
 test_install_check_dotfile_deps() {
     local repo="$HOME/.config/bdm/test" df=''
     mkdir -p "$repo/test1" "$repo/test2" "$repo/test3" "$repo/test4"

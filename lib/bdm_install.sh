@@ -126,6 +126,43 @@ bdm.__warn_unmatched() {
     done
 }
 
+# Sort dotfiles so that their dotfile dependencies (D) come first, otherwise
+# by name, keeping only the given ones. Missing dependencies are ignored.
+# $1: Result array
+# ${@:2}: Dotfiles
+bdm.__sort_by_deps() {
+    local -n __by_deps_ref="$1" && shift
+    local -a __names=() __order=()
+    local -A __state=() __requested=()
+    local __df='' __loop=false
+    mapfile -t __names < <(printf '%s\n' "$@" | sort)
+    for __df in "${__names[@]}"; do
+        __requested["$__df"]=true
+        bdm.__sort_by_deps_visit "$__df"
+    done
+    ! "$__loop" || __order=("${__names[@]}")
+    __by_deps_ref=()
+    for __df in "${__order[@]}"; do
+        ! "${__requested["$__df"]:-false}" || __by_deps_ref+=("$__df")
+    done
+}
+
+# Visit a dotfile for bdm.__sort_by_deps (uses its __state, __order, __loop)
+# $1: Dotfile
+bdm.__sort_by_deps_visit() {
+    local __df="$1" __dep=''
+    case "${__state["$__df"]:-}" in
+    done) return 0 ;;
+    visiting) __loop=true && return 0 ;;
+    esac
+    __state["$__df"]='visiting'
+    local -a __visit_deps=()
+    deps.extract_dotfile_depends "$__df" __visit_deps || :
+    for __dep in "${__visit_deps[@]}"; do bdm.__sort_by_deps_visit "$__dep"; done
+    __state["$__df"]='done'
+    __order+=("$__df")
+}
+
 # 'bdm.' namespace avoids function name overwrites
 bdm.install() {
     local -A install_options=(
@@ -165,24 +202,18 @@ bdm.install() {
 
         # check mode: dotfile dependencies must be installed or installing
         [[ ${install_options[depends]} != 'check' ]] || {
-            local -a unmet=() sorted_dotfiles=()
-            local dotfile=''
+            local -a unmet=()
             deps.check_dotfile_depends unmet "${dotfiles[@]}" || return 1
             [[ ${#unmet[@]} -eq 0 ]] || {
                 log.err "Dotfile dependencies not installed:" "${unmet[@]}"
                 log.err "Install them too (-i installs them), or skip checking (-s)."
                 return 1
             }
-            local -A requested=()
-            for dotfile in "${dotfiles[@]}"; do requested["$dotfile"]=true; done
-            deps.list_and_sort_dependencies sorted_dotfiles "${dotfiles[@]}" ||
-                return 1
-            dotfiles=()
-            for dotfile in "${sorted_dotfiles[@]}"; do
-                ! "${requested["$dotfile"]:-false}" || dotfiles+=("$dotfile")
-            done
         }
     }
+    # Dependencies first (already so with 'install')
+    [[ ${install_options[depends]} == 'install' ]] ||
+        bdm.__sort_by_deps dotfiles "${dotfiles[@]}"
 
     echo "dotfiles to install: ${dotfiles[*]}"
     local default=Y
