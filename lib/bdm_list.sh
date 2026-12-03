@@ -763,8 +763,11 @@ bdm.__list_installed() {
     done
     [[ "${changed_vars['/count']}" -eq 0 ]] || { C="$Y" && changes['vars']=true; }
     [[ "${#del_files[@]}" -eq 0 || $pkg_status != "✔" ]] || pkg_status="✗"
+    local tags_str=''
+    [[ -z "$bootstrap_file" ]] ||
+        bdm.__list_tags "${bootstrap_file%/*}" "$3" tags_str
     echo -ne "\033[1m${C}[${bootstrap_sh_status}${pkg_status}]${N} "
-    echo -e "$df_name ${C}${changes[*]:+(}${!changes[*]}${changes[*]:+)}${N}\033[0m"
+    echo -e "\033[1m$df_name${N}$tags_str ${C}${changes[*]:+(}${!changes[*]}${changes[*]:+)}${N}\033[0m"
 
     # Show file status
     local entry=''
@@ -783,6 +786,32 @@ bdm.__list_installed() {
     for entry in "${del_files[@]}"; do echo "$entry"; done
 }
 
+# Tags of a dotfile to show after its name, e.g. ' (tag1, tag2)' (dimmed),
+# unless they are shown otherwise (with --meta, or grouped by tags)
+# $1: Dotfile dir
+# $2: Name of the list options dict
+# $3: Name of the result string, '' if no tags (or not shown)
+bdm.__list_tags() {
+    local -n __tags_opts="$2" __tags_ref="$3"
+    __tags_ref=''
+    ! "${__tags_opts[meta]}" && ! "${__tags_opts[group]}" || return 0
+    local -a __tags=() __sorted=()
+    cache.dotfile_tags "$1" __tags || return 0
+    [[ ${#__tags[@]} -gt 0 ]] || return 0
+    # Sorted (insertion sort, a few tags only: no `sort` fork per dotfile)
+    local __tag='' __i=0
+    for __tag in "${__tags[@]}"; do
+        for ((__i = ${#__sorted[@]}; __i > 0; --__i)); do
+            [[ "${__sorted[__i - 1]}" > "$__tag" ]] || break
+            __sorted[__i]="${__sorted[__i - 1]}"
+        done
+        __sorted[__i]="$__tag"
+    done
+    local IFS=$'\n'
+    __tags_ref="${__sorted[*]}"
+    __tags_ref=$' \033[2m('"${__tags_ref//$'\n'/, }"$')\033[0m'
+}
+
 # List a dotfile that is not installed yet. Uses the caller's colors.
 # $1: Dotfile name
 # $2: Name of the list options dict
@@ -794,9 +823,10 @@ bdm.__list_new() {
     local bootstrap_sh_status="!!" df_dir='' bootstrap_file=''
     local -a install_cmds=()
     utils.find_bootstrap_sh "$df_name" bootstrap_file || return 0
-    echo -e "\033[1m[$bootstrap_sh_status] $df_name${N}"
-
     df_dir="${bootstrap_file%/*}"
+    local tags_str=''
+    bdm.__list_tags "$df_dir" "$2" tags_str
+    echo -e "\033[1m[$bootstrap_sh_status] $df_name${N}$tags_str"
 
     # List details: deps, tags, etc
     local -A changed_vars=()

@@ -751,6 +751,14 @@ EOF
     # Not grouped: each listed once
     out="$(bdm.main list test test2 test3 2>&1)"
     assert_equals 3 "$(grep -c '\]' <<<"$out")"
+
+    # Not grouped: tags (if any) after the names, unless listed with -m
+    out="$(bdm.main list -nh test test2 test3 2>&1 | sed 's/\x1b\[[0-9;]*m//g')"
+    assert_matches '^\[!!\] test \(t-a, t-b\)$' "$(grep ' test ' <<<"$out")"
+    assert_matches '^\[✔✔\] test2 \(t-b\) *$' "$(grep ' test2 ' <<<"$out")"
+    assert_matches '^\[!!\] test3$' "$(grep ' test3' <<<"$out")"
+    out="$(bdm.main list -nh -m test 2>&1)"
+    assert_not_matches '.*\(t-b.*' "$out"
 } 1>&"$_OUT"
 
 test_list_legends() {
