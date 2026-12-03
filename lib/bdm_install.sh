@@ -111,7 +111,7 @@ bdm.__install_parse_options() {
     }
 }
 
-# 'bdm.' namesapce avoids function name overwrites
+# 'bdm.' namespace avoids function name overwrites
 bdm.install() {
     local -A install_options=(
         [depends]="${CONF__bdm__depends:-check}"
@@ -196,7 +196,7 @@ bdm.install() {
             { log.err "Unable to find bootstrap.sh for $dotfile" && return 1; }
         bs_dir="${bootstrap_path%/*}"
 
-        # 1. check for misisng dependencies
+        # 1. check for missing dependencies
         [[ ${install_options[depends]} == 'skip' ]] || {
             # 1. check if all dependencies in the 'check' array,
             # if dependency is not met, check if there's a entry in the
@@ -528,7 +528,8 @@ bdm.__collect_add() {
 }
 
 # Whether the source of a copied file or dir is unchanged since installation.
-# An encrypted source (`<src>.bdmenc`) without its is decrypted to compare it.
+# An encrypted source (`<src>.bdmenc`) without its plaintext is decrypted to
+# compare it.
 # $1: Dotfile name
 # $2: Source path
 # $3: Source cache uuid
@@ -646,7 +647,7 @@ bdm.__collect_plan() {
                     continue
                 "$force" || {
                     local msg="$df_name: both '$tgt' and its source '$src'"
-                    msg+="changed (or the source is missing), skipped."
+                    msg+=" changed (or the source is missing), skipped."
                     log.wrn "$msg"
                     continue
                 }

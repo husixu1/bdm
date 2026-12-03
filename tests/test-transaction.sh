@@ -265,7 +265,7 @@ test_copy_file() {
     assert_no_diff "$BDM_PERSIST_DIR/pkg/${record[src_cache]}" file1
     assert_no_diff "$BDM_PERSIST_DIR/pkg/${record[tgt_cache]}" file1
 
-    # Check redundant files (boostrap.sh cache + vars cache + 2 src cache = 4)
+    # Check redundant files (bootstrap.sh cache + vars cache + 2 src cache = 4)
     assert_equals 4 "$(ls "$BDM_PERSIST_DIR/pkg" | wc -l)"
 } 1>&"$_OUT"
 
@@ -372,7 +372,7 @@ test_install_template() {
     assert_no_diff "$BDM_PERSIST_DIR/pkg/${record[tgt_cache]}" "$tgt_dir/rendered1"
 
     # Check redundant files
-    # (boostrap.sh cache + vars cache + 2 src cache + 2 dst cache = 6)
+    # (bootstrap.sh cache + vars cache + 2 src cache + 2 dst cache = 6)
     assert_equals 6 "$(ls "$BDM_PERSIST_DIR/pkg" | wc -l)"
 } 1>&"$_OUT"
 
@@ -427,7 +427,7 @@ test_install_twice_within_transaction_3() {
     assert_not_equals 0 $?
 } 1>&"$_OUT" 2>&1
 
-# if the same source -> target intalled in different transaction,
+# if the same source -> target installed in different transaction,
 # file and db should remain unchanged
 test_install_link_twice_across_transaction() {
     transaction.start pkg
@@ -933,7 +933,7 @@ test_install_over_foreign_file() {
     read -r -t1 -u3 stderr
     exec 3>&-
 
-    # Should complain taht the file is not managed
+    # Should complain that the file is not managed
     assert_matches '.*not managed.*' "$stderr"
 
     transaction.rollback pkg
@@ -2123,7 +2123,7 @@ test_cached_failed_error() {
     assert_no_diff file1 "$BDM_PERSIST_DIR/pkg/${record[tgt_cache]}"
     rm "$BDM_PERSIST_DIR/pkg/${record[tgt_cache]}"
 
-    # Re-install should compelte the records
+    # Re-install should complete the records
     transaction.start pkg
     transaction.install_copy pkg file1 "$tgt_dir/tgt1" "$(id -u)" "$(id -g)" 755
     assert_equals 0 $?
@@ -2298,7 +2298,7 @@ test_render_template_error() {
     assert_matches '.*seq.*invalid.*' "$stderr"
     read -r -t1 -u3 stderr
     assert_matches '.*Try.*seq.*' "$stderr"
-    read -r -t1 -u3 stderr # Thrid line report process terminated
+    read -r -t1 -u3 stderr # Third line report process terminated
     assert_matches '.*Terminated.*' "$stderr"
 
     read -r -t1 -u3 stderr # Last line raise the expected error

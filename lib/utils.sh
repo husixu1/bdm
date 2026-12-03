@@ -473,7 +473,7 @@ utils.encrypt_file() {
 # $2: Input file
 # $3: Output file name
 # Note: The out file will be overwritten if it exists,
-# and will be deleted if decryption fails, reardless its previous status.
+# and will be deleted if decryption fails, regardless of its previous status.
 utils.decrypt_file() {
     local key="$1" infile="$2" outfile="$3" params='' iters='' fd=''
     command -v openssl >/dev/null || { log.err "openssl not found" && return 1; }
@@ -495,8 +495,8 @@ utils.decrypt_file() {
 
 # Run command in a clean non-interactive-login shell
 # $1: Working directory
-# $3: (optional) package name, to import package-specific variables
-# $2: (optional) Fail message
+# $2: (optional) package name, to import package-specific variables
+# $3: (optional) Fail message
 # input: command to run
 # return: return code of the command
 # See: https://unix.stackexchange.com/a/291910

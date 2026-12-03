@@ -394,8 +394,8 @@ bdm.__check_new_files() {
 }
 
 # $1: Dotfile name
-# $2: Simlar records array name
-# $3: Simlar commands array name
+# $2: Similar records array name
+# $3: Similar commands array name
 # $4: Result array name, stores a list of
 #   ([state]="..." # Common files to print to stdout
 #    [attr_changed]=<true|false> # Metadata (owner, permission, etc) changed

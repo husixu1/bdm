@@ -5,7 +5,7 @@
 # $1: file to edit
 bdm.__edit_file() {
     { [[ $EDITOR ]] && command -v "$EDITOR" >/dev/null 2>&1; } || {
-        log.inf "\$EDITOR not avaialble, please edit $1 manually"
+        log.inf "\$EDITOR not available, please edit $1 manually"
         return 0
     }
     ($EDITOR "$1")
@@ -266,7 +266,7 @@ bdm.decrypt() {
     [[ "${#files[@]}" -gt 0 ]] || {
         local out=''
         out="$(utils.decrypt_file "$passwd" \
-            <(IFS= read -er -p "Cyphertext (^D to finish):"$'\n' -d $'\04' c && printf '%s' "$c") \
+            <(IFS= read -er -p "Ciphertext (^D to finish):"$'\n' -d $'\04' c && printf '%s' "$c") \
             /dev/stdout)" || return
         echo "$out"
         return

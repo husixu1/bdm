@@ -1,5 +1,5 @@
 #!/bin/bash
-# shellcheck source=boostrap.sh
+# shellcheck source=bootstrap.sh
 # shellcheck source=transaction.sh
 
 dotfile.__exec_cmd() {
@@ -76,13 +76,13 @@ dotfile.__install() (
         }
         # Purge old db and if installation is successful
         transaction.purge_leftovers "$pkg_name" "$force" || {
-            log.err "Failed to cleanup leftovrs for '$pkg_name'"
+            log.err "Failed to cleanup leftovers for '$pkg_name'"
             return 1
         }
     fi
 )
 
-# $1: dotfile name. The source dir may be delted, and uninstall will still work.
+# $1: dotfile name. The source dir may be deleted, and uninstall will still work.
 # $2: (optional) true to also remove targets modified externally
 # shellcheck disable=SC2031
 dotfile.__uninstall() (
@@ -96,7 +96,7 @@ dotfile.__uninstall() (
             unset LOG_INDENT
             trap - RETURN" RETURN
 
-    # Package_root might be missing, but that shouldn't affect unintsall
+    # Package_root might be missing, but that shouldn't affect uninstall
     transaction.start "$pkg_name" || return 1
     transaction.uninstall "$pkg_name" "$force" || {
         transaction.rollback "$pkg_name"

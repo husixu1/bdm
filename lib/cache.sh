@@ -261,7 +261,7 @@ cache.__prelude_wrapper_db() {
         typeset -p "${__PFX}_t_db" &>/dev/null || declare -gA "${__PFX}_t_db=()"
     }
 
-    # map adhoc uuids to dbs (basename without .db suffx)
+    # map adhoc uuids to dbs (basename without .db suffix)
     local -n c_uuid_db="${__PFX}_uuid_d"
     # map dbs to adhoc uuids
     local -n c_db_uuid="${__PFX}_d_uuid"
@@ -373,7 +373,7 @@ cache.__load_dbs() {
             cache.__remove_db "$db"
         }
 
-        # udpate everything
+        # update everything
         local db_uuid=''
         while
             utils.gen_uuid db_uuid

@@ -222,7 +222,7 @@ EOF
 } 1>&"$_OUT"
 
 test_install_depends() {
-    # Fake an apt commant
+    # Fake an apt command
     echo 'echo "apt: $@"' | sudo tee /usr/local/bin/apt
     sudo chmod +x /usr/local/bin/apt
     trap "sudo rm /usr/local/bin/apt; trap - RETURN" RETURN

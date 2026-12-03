@@ -17,7 +17,7 @@ setup() {
     # Test bdmrc file
     __test.update_bdmrc <<<""
 
-    # Test boostrap file
+    # Test bootstrap file
     mkdir -p "$BDM_DOTFILE_ROOT/test/test1"
     cat >|"$BDM_DOTFILE_ROOT/test/test1/bootstrap.sh" <<EOF
 dotfile.tags(){
@@ -104,7 +104,7 @@ test_find_df_by_tags_update_bootstrap() {
     assert_equals 2 "${#res[@]}"
     assert_equals $'test1\ntest2' "$(printf '%s\n' "${res[@]}" | sort)"
 
-    # Udpate bootstrap of test2
+    # Update bootstrap of test2
     cat >|"$BDM_DOTFILE_ROOT/test/test2/bootstrap.sh" <<EOF
 dotfile.tags(){
     T tag2

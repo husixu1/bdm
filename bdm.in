@@ -44,7 +44,7 @@ readonly BDM_VERSION="@BDM_VERSION@"
 export BDM_VERSION
 
 bdm.__init_runtime() {
-    # Runtime directory struture
+    # Runtime directory structure
     # /tmp/bdm-<uid>/    runtime root
     # + __bdm_lock       runtime lock
     # + __bdm_rc_result  result of reading rc file
@@ -56,7 +56,7 @@ bdm.__init_runtime() {
     # | + in.<pid>       input documents for bpt (see bootstrap.__bpt_infile)
     # + persist/
     # | + <pkg>/
-    # |   + <file>       files to presist for package <pkg> (canonical name).
+    # |   + <file>       files to persist for package <pkg> (canonical name).
     # + remove/
     #   + <pkg>/
     #     + <file>       files to remove for package <pkg> (canonical name).

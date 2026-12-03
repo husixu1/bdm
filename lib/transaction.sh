@@ -8,9 +8,9 @@
 ## Transaction functions #######################################################
 
 # Before executing the `install*/purge/clean` commands, `transaction.start`
-# should be called to properly clean the residue of last installlation.
+# should be called to properly clean the residue of last installation.
 #
-# When all install Ations are done, `transaction.commit` should be executed to
+# When all install actions are done, `transaction.commit` should be executed to
 # save the entries to $BDM_DB_DIR/<bootstrap-dir-name> file
 
 # $1: function name
@@ -255,7 +255,7 @@ transaction.__error_src_not_file() { log.err "'$1' is not a file."; }
 transaction.__error_unrecognized_type() { log.err "'$1' is neither a file nor a directory."; }
 transaction.__error_cache_failed() { log.err "Failed to cache '$1'."; }
 transaction.__error_install_once() { log.err "... --> '$1' can only be installed once in a transaction."; }
-transaciton.__error_managed_by_others() { log.err "Target '$1' is already managed by ${*:2}"; }
+transaction.__error_managed_by_others() { log.err "Target '$1' is already managed by ${*:2}"; }
 transaction.__error_tgt_not_managed() { log.err "Target '$1' is not managed by bdm."; }
 transaction.__error_remove_old_tgt() { log.err "Cannot remove old target '$1'."; }
 transaction.__error_backup_old_tgt() { log.err "Cannot backup old target '$1'."; }
@@ -438,7 +438,7 @@ transaction.check_tgt_path() {
     local -a other_dbs=()
     ! cache.find_installed_dbs_by_tgts other_dbs "$2" ||
         [[ "${other_dbs[*]}" == "$1" ]] || {
-        transaciton.__error_managed_by_others "$2" "${other_dbs[@]}"
+        transaction.__error_managed_by_others "$2" "${other_dbs[@]}"
         return 1
     }
 }
@@ -1288,7 +1288,7 @@ transaction.__prelude.install_template() {
 
     # Here, tgt is guaranteed to be either correctly installed or uninstalled
     [[ -e "$tgt" ]] || {
-        # Install tempalte
+        # Install template
         transaction.create_target_dir "$uid" "$(dirname "$tgt")" || return 1
         transaction.make_copy "$uid" "$rendered_file" "$tgt" || return 1
     }
@@ -1384,8 +1384,8 @@ transaction.__prelude.purge_leftovers() {
         local tgt filter="${record[filter]}"
         tgt="$(realpath -ms "${record[target]}")"
 
-        # If old record is a (link to) dir and matchs any prefix in new_db,
-        # we should not remove it, since newlly installed files can reside in
+        # If old record is a (link to) dir and matches any prefix in new_db,
+        # we should not remove it, since newly installed files can reside in
         # subdirectories of old dirs (to remove).
         [[ ! -d "$tgt" ]] || {
             # shellcheck disable=SC2317
@@ -1508,8 +1508,8 @@ transaction.db_add_record() {
     local -a __install_entries=(
         id         # a unique id to identify this record
         type       # type of the installation (dir|link|file|template)
-        source     # source path (relative to dotfiles dir, asbolute for link)
-        src_cache  # soruce file/dir cache
+        source     # source path (relative to dotfiles dir, absolute for link)
+        src_cache  # source file/dir cache
         target     # absolute resolved destination path
         tgt_cache  # rendered template cache. "" if source == target
         uid        # user id of the target file

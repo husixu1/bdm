@@ -11,8 +11,8 @@ declare -gA __BDM_RENDERED=()
 # $2: (optional) Name of a variable, set to 'true' if this call created the
 # decrypted vars file (caller is responsible to remove it), 'false' otherwise.
 # Generated file will be stored in "BDM_RUNTIME_DIR/dvar/<canonical-name>".
-# We assume BDM_RC_RESULT does not change during a bdm invokation,
-# thus repeated invokation is equivalent to the first invokation.
+# We assume BDM_RC_RESULT does not change during a bdm invocation,
+# thus repeated invocation is equivalent to the first invocation.
 bootstrap.decrypt_vars_strip_prefix() {
     local df_name="$1" c_name='' __dvsp_created=false # Canonical df_name
     local -n __created_ref="${2:-__dvsp_created}"
