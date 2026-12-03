@@ -1108,6 +1108,25 @@ test_list_installed_file() {
     rm -f -- "$BDM_DB_DIR/other.db"
 } 1>&"$_OUT" 2>&1
 
+# Repos are memoized, but one added later is still found, a removed one not
+test_find_dotfile_dir_repos() {
+    local r="$BDM_DOTFILE_ROOT" dir=''
+    mkdir -p "$r/repo_a/x" "$r/repo_b/y" && touch "$r/repo_a/x/bootstrap.sh"
+    utils.find_dotfile_dir x dir
+    assert_equals "$r/repo_a/x" "$dir"
+    touch "$r/repo_b/y/bootstrap.sh"
+    utils.find_dotfile_dir y dir
+    assert_equals "$r/repo_b/y" "$dir"
+    mkdir -p "$r/repo_c/z" && touch "$r/repo_c/z/bootstrap.sh"
+    utils.find_dotfile_dir z dir
+    assert_equals "$r/repo_c/z" "$dir"
+    rm -rf -- "${r:?}/repo_a"
+    utils.find_dotfile_dir x dir
+    assert_not_equals 0 $?
+    utils.find_dotfile_dir y
+    assert_equals 0 $?
+} 1>&"$_OUT"
+
 test_log_indent() {
     local out=''
     out="$(LOG_INDENT=3 log.inf one two 2>&1 | sed 's/\x1b\[[0-9;]*m//g')"

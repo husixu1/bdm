@@ -263,6 +263,12 @@ utils.shopt_save() {
     done
 }
 
+# Repos found by the last utils.get_repo_names, and the root they are in
+declare -g __BDM_REPOS_ROOT=''
+declare -ga __BDM_REPOS=()
+
+# Get Repos (dirs) in the dotfile root.
+# $1: Result array
 # shellcheck disable=SC2064 disable=SC2178
 utils.get_repo_names() {
     local -n __res_ref="$1"
@@ -279,21 +285,31 @@ utils.get_repo_names() {
         dir="${dir%/}"
         __res_ref+=("${dir##*/}")
     done
+    __BDM_REPOS_ROOT="$BDM_DOTFILE_ROOT" && __BDM_REPOS=("${__res_ref[@]}")
 }
 
-# find the directory of the dotfile
+# Find the directory of the dotfile
 # $1: name of the dotfile
 # $2: (optional) name of the result string
 # return: 1 if not found, 0 otherwise
 utils.find_dotfile_dir() {
+    [[ "$__BDM_REPOS_ROOT" != "$BDM_DOTFILE_ROOT" ]] ||
+        ! utils.__find_dotfile_dir_in "$1" "${2:-}" "${__BDM_REPOS[@]}" ||
+        return 0
+    local -a __repos=()
+    utils.get_repo_names __repos
+    utils.__find_dotfile_dir_in "$1" "${2:-}" "${__repos[@]}"
+}
+
+# $1: name of the dotfile
+# $2: name of the result string, or empty
+# ${@:3}: repos to look in, in order
+utils.__find_dotfile_dir_in() {
     [[ -z $2 ]] || local -n __res_path="$2"
-    local -a repo_names=()
-    utils.get_repo_names repo_names
-    local repo_name=''
-    for repo_name in "${repo_names[@]}"; do
-        [[ -d "$BDM_DOTFILE_ROOT/$repo_name/$1" &&
-            -f "$BDM_DOTFILE_ROOT/$repo_name/$1/bootstrap.sh" ]] || continue
-        [[ -z $2 ]] || __res_path="$BDM_DOTFILE_ROOT/$repo_name/$1"
+    local __repo=''
+    for __repo in "${@:3}"; do
+        [[ -f "$BDM_DOTFILE_ROOT/$__repo/$1/bootstrap.sh" ]] || continue
+        [[ -z $2 ]] || __res_path="$BDM_DOTFILE_ROOT/$__repo/$1"
         return 0
     done
     return 1

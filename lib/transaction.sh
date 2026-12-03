@@ -17,8 +17,8 @@
 # $2: dotfile directory (also passed to $1)
 # ${@:2} other function arguments
 transaction.__prelude_wrapper() {
-    local txn_name='' c_name=''
-    txn_name="$(basename "${2:?'Dotfile directory cannot be empty'}")"
+    local txn_name="${2:?'Dotfile directory cannot be empty'}" c_name=''
+    txn_name="${txn_name%/}" && txn_name="${txn_name##*/}"
     utils.canonical_pkg_name "$txn_name" c_name
     local txn_db_file="$BDM_DB_DIR/$txn_name.db"
     # name of in-memory database for handling transaction
