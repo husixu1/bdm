@@ -976,6 +976,34 @@ EOF
     # Grouped: aligned with the indented dotfiles
     out="$(bdm.main list -g test 2>&1 | sed 's/\x1b\[[0-9;]*m//g')"
     assert_matches '^   ┌── Dotfile ' "$(sed -n '1p' <<<"$out")"
+
+    # The file symbols go right after the last listed file, before dotfiles
+    # (listed later) that have no file
+    local other="${src_dir%/*}/zzz"
+    mkdir -p "$other"
+    printf '%s\n' '#!/bin/bash' 'dotfile.tags() { T t1; }' >|"$other/bootstrap.sh"
+    out="$(bdm.main list -m -f test zzz 2>&1 | sed 's/\x1b\[[0-9;]*m//g')"
+    assert_equals "[✔✔] test
+  [✔✔] C: file1 --> $tgt_dir/copy1
+   │└─ Target (✔:unchanged, *:changed, ?:missing, ✗:to be removed)
+   └── Source (✔:unchanged, *:changed, ?:missing, !:new)
+[!!] zzz
+  tags:
+    t1" "$(sed -n '3,$p' <<<"$out" | sed 's/ *$//')"
+
+    # Also when grouped (zzz's group comes after test's)
+    printf '%s\n' '#!/bin/bash' 'dotfile.tags() { T a; }' \
+        "dotfile.install() { C src=file1 tgt='$tgt_dir/copy1'; }" >|"$src_dir/bootstrap.sh"
+    out="$(bdm.main list -g -f -nh test zzz 2>&1)"
+    assert_equals 5 "$(wc -l <<<"$out")"
+    out="$(bdm.main list -g -f test zzz 2>&1 | sed 's/\x1b\[[0-9;]*m//g')"
+    assert_matches '^     └── Source ' "$(sed -n '7p' <<<"$out")"
+    assert_matches '^t1:' "$(sed -n '8p' <<<"$out")"
+
+    # No file listed at all: no file symbols
+    out="$(bdm.main list -f zzz 2>&1 | sed 's/\x1b\[[0-9;]*m//g')"
+    assert_not_matches '.*Source.*' "$out"
+    rm -rf "$other"
 } 1>&"$_OUT"
 
 test_stale_lock() {

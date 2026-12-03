@@ -624,8 +624,11 @@ bdm.list() {
     local -a order=()
     local listed=false indent='' # Whether anything is listed (for legends)
     ! "${list_options[group]}" || indent='  '
+    # Output held back until a dotfile with files is listed, so that the tail
+    # legend goes right after the last listed file (see bdm.__list_emit)
+    local pending='' any_files=false
     # shellcheck disable=SC2034 # filled by `read`
-    local -A outputs=()
+    local -A outputs=() has_files=()
 
     # list all entries of installed dotfiles
     shopt -s nullglob dotglob
@@ -641,16 +644,8 @@ bdm.list() {
         "${dotfiles_set["$df_name"]:-false}" || continue
         unset "dotfiles_set[$df_name]"
 
-        "${list_options[group]}" || {
-            "$listed" || bdm.__list_legend head '' list_options
-            listed=true
-            bdm.__list_installed "$df_name" tmp_db list_options || return 1
-            continue
-        }
-        order+=("$df_name")
-        bdm.__list_installed "$df_name" tmp_db list_options >|"$out_file" ||
-            return 1
-        IFS= read -r -d '' "outputs[$df_name]" <"$out_file" || :
+        bdm.__list_run "$df_name" bdm.__list_installed "$df_name" tmp_db \
+            list_options || return 1
     done
 
     # Show not yet installed dotfiles, sorted by name
@@ -658,24 +653,51 @@ bdm.list() {
     [[ ${#dotfiles_set[@]} -eq 0 ]] ||
         mapfile -t new_dfs < <(printf '%s\n' "${!dotfiles_set[@]}" | sort)
     for df_name in "${new_dfs[@]}"; do
-        "${list_options[group]}" || {
-            "$listed" || bdm.__list_legend head '' list_options
-            listed=true
-            bdm.__list_new "$df_name" list_options || return 1
-            continue
-        }
-        order+=("$df_name")
-        bdm.__list_new "$df_name" list_options >|"$out_file" || return 1
-        IFS= read -r -d '' "outputs[$df_name]" <"$out_file" || :
+        bdm.__list_run "$df_name" bdm.__list_new "$df_name" list_options ||
+            return 1
     done
 
     ! "${list_options[group]}" || [[ ${#order[@]} -eq 0 ]] || {
         bdm.__list_legend head "$indent" list_options
         listed=true
-        bdm.__list_groups order outputs
+        bdm.__list_groups order outputs has_files
     }
-    ! "$listed" || ! "${list_options[files]}" ||
-        bdm.__list_legend tail "$indent" list_options
+    ! "$any_files" || bdm.__list_legend tail "$indent" list_options
+    printf '%s' "$pending"
+}
+
+# List a dotfile: print it (with the head legend first), or store its output
+# for grouping. With files listed, its output goes through bdm.__list_emit.
+# $1: Dotfile name
+# ${@:2}: List command (bdm.__list_installed|new and its args), which gets
+#   the name of its "files listed" result appended
+bdm.__list_run() {
+    local __df="$1" __files_listed=false __out='' && shift
+    "${list_options[group]}" || {
+        "$listed" || bdm.__list_legend head '' list_options
+        listed=true
+        "${list_options[files]}" || { "$@" __files_listed && return; }
+    }
+    "$@" __files_listed >|"$out_file" || return 1
+    IFS= read -r -d '' __out <"$out_file" || :
+    "${list_options[group]}" || {
+        bdm.__list_emit "$__out" "$__files_listed"
+        return 0
+    }
+    order+=("$__df")
+    # shellcheck disable=SC2034 # bdm.list's
+    outputs["$__df"]="$__out"
+    # shellcheck disable=SC2034 # bdm.list's
+    has_files["$__df"]="$__files_listed"
+}
+
+# Print listed output, holding back output that doesn't end with listed files
+# $1: Output
+# $2: Whether it ends with listed files
+bdm.__list_emit() {
+    "$2" || { pending+="$1" && return 0; }
+    printf '%s' "$pending$1"
+    pending='' && any_files=true
 }
 
 # Explain the status symbols: those of dotfiles before the list (head), and
@@ -703,10 +725,12 @@ bdm.__list_legend() {
 # $1: Dotfile name
 # $2: Name of its loaded install db
 # $3: Name of the list options dict
+# $4: Result: true if any file is listed (its output then ends with them)
 # shellcheck disable=SC2178
 bdm.__list_installed() {
     local df_name="$1"
-    local -n __list_db="$2" __list_opts="$3"
+    local -n __list_db="$2" __list_opts="$3" __inst_files_ref="$4"
+    __inst_files_ref=false
 
     # Check if bootstrap.sh is missing or changed, and show its status
     local record_def='' bootstrap_file='' bootstrap_sh_status='?' df_dir=''
@@ -781,10 +805,13 @@ bdm.__list_installed() {
             pushd "$df_dir" >/dev/null || return 1
             bdm.__list_common_files "$3" comm_states
             popd >/dev/null || return 1
+            [[ ${#new_files[@]} -eq 0 && ${#comm_states[@]} -eq 0 ]] ||
+                __inst_files_ref=true
         }
     }
     "${__list_opts[files]}" || return 0
     for entry in "${del_files[@]}"; do echo "$entry"; done
+    [[ ${#del_files[@]} -eq 0 ]] || __inst_files_ref=true
 }
 
 # Tags of a dotfile to show after its name, e.g. ' (tag1, tag2)' (dimmed),
@@ -816,10 +843,12 @@ bdm.__list_tags() {
 # List a dotfile that is not installed yet. Uses the caller's colors.
 # $1: Dotfile name
 # $2: Name of the list options dict
+# $3: Result: true if any file is listed (its output then ends with them)
 # shellcheck disable=SC2178
 bdm.__list_new() {
     local df_name="$1" entry=''
-    local -n __list_opts="$2"
+    local -n __list_opts="$2" __new_files_ref="$3"
+    __new_files_ref=false
 
     local bootstrap_sh_status="!!" df_dir='' bootstrap_file=''
     local -a install_cmds=()
@@ -842,6 +871,7 @@ bdm.__list_new() {
         local -A cmd="$entry"
         local status="!?"
         echo "  [$status] ${cmd[cmd]}: ${cmd[src]}${cmd[src]:+ --> }${cmd[tgt]}"
+        __new_files_ref=true
     done
 }
 
@@ -849,8 +879,9 @@ bdm.__list_new() {
 # A dotfile with multiple tags is printed under each of them.
 # $1: Name of the array of dotfile names, in listing order
 # $2: Name of the dict mapping dotfile names to their listing
+# $3: Name of the dict mapping dotfile names to whether files are listed
 bdm.__list_groups() {
-    local -n __order_ref="$1" __outputs_ref="$2"
+    local -n __order_ref="$1"
     local -A members=() # tag -> dotfiles (one per line)
     local -a tags=() sorted=()
     local df_name='' df_dir='' tag='' untagged=''
@@ -864,23 +895,24 @@ bdm.__list_groups() {
         mapfile -t sorted < <(printf '%s\n' "${!members[@]}" | sort)
 
     for tag in "${sorted[@]}"; do
-        bdm.__list_group "$tag" "${members["$tag"]}" "$2"
+        bdm.__list_group "$tag" "${members["$tag"]}" "$2" "$3"
     done
-    [[ -z "$untagged" ]] || bdm.__list_group "(no tags)" "$untagged" "$2"
+    [[ -z "$untagged" ]] || bdm.__list_group "(no tags)" "$untagged" "$2" "$3"
 }
 
 # Print a tag and the listings of its dotfiles, indented
 # $1: Tag
 # $2: Dotfiles (one per line)
 # $3: Name of the dict mapping dotfile names to their listing
+# $4: Name of the dict mapping dotfile names to whether files are listed
 bdm.__list_group() {
-    local -n __group_outputs_ref="$3"
+    local -n __group_outputs_ref="$3" __group_files_ref="$4"
     local df_name='' out=''
-    echo -e "\033[1m\033[94m$1:\033[0m"
+    bdm.__list_emit $'\033[1m\033[94m'"$1:"$'\033[0m\n' false
     while IFS= read -r df_name; do
         [[ -n "$df_name" ]] || continue
         out="  ${__group_outputs_ref["$df_name"]//$'\n'/$'\n'  }"
-        printf '%s' "${out%  }"
+        bdm.__list_emit "${out%  }" "${__group_files_ref["$df_name"]}"
     done <<<"$2"
 }
 
