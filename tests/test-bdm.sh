@@ -237,6 +237,17 @@ test_install_check_deps() {
     assert_matches 'Dependency missing' "$stderr"
 } 1>&"$_OUT"
 
+# Missing dependencies are described in words, not as raw records
+test_install_check_deps_message() {
+    __init_test_dotfile
+    local out=''
+    out="$(bdm.main install -y -c test 2>&1 | sed 's/\x1b\[[0-9;]*m//g')"
+    assert_matches ".*executable 'cowsay' \(install 'cowsay' with the system package manager\).*" "$out"
+    assert_matches ".*executable 'ctags' \(install 'ctags' from the AUR\).*" "$out"
+    assert_matches ".*file '$tgt_dir/dep1' \(installed by function 'installfile1'\).*" "$out"
+    assert_not_matches ".*\[check\]=.*" "$out"
+} 1>&"$_OUT"
+
 test_install_check_dotfile_deps() {
     local repo="$HOME/.config/bdm/test" df=''
     mkdir -p "$repo/test1" "$repo/test2" "$repo/test3" "$repo/test4"
@@ -503,14 +514,25 @@ test_uninstall_modified_target() {
     bdm.main install --install-depends test <<<$'Y\n'
     assert_equals 0 $?
 
-    # A modified target is kept: uninstall fails and is rolled back
+    # A modified target is kept: uninstall fails and is rolled back, with a
+    # hint on how to keep or discard the change
     echo "modified" >>"$tgt_dir/dir1/copy2"
-    bdm.main uninstall -y test
+    local out=''
+    out="$(bdm.main uninstall -y test 2>&1)"
     assert_not_equals 0 $?
     assert "[[ -f '$BDM_DB_DIR/test.db' ]]"
     assert "[[ -f '$tgt_dir/dir1/copy2' ]]"
     assert "[[ -L '$tgt_dir/dir1/link1' ]]"
     assert "[[ -f '$tgt_dir/dir1/rend3' ]]"
+    out="$(tr '\n' ' ' <<<"$out" | tr -s ' ')"
+    assert_matches ".*Hint: '$tgt_dir/dir1/copy2' was modified.*bdm collect test.*bdm uninstall -f test.*" "$out"
+
+    # Same when installing over it
+    out="$(bdm.main install -y -s test 2>&1)"
+    assert_not_equals 0 $?
+    out="$(tr '\n' ' ' <<<"$out" | tr -s ' ')"
+    assert_matches ".*Hint: '$tgt_dir/dir1/copy2' was modified.*bdm install -f test.*" "$out"
+    assert_equals 1 "$(grep -o 'Hint:' <<<"$out" | wc -l)"
 } 1>&"$_OUT"
 
 test_install_force() {

@@ -148,6 +148,31 @@ deps.check_dotfile_depends() {
     done
 }
 
+# Describe a dependency for messages, e.g.
+# "executable 'nvim' (install 'neovim' from the AUR)"
+# $1: Dependency (dict definition, see cache.dotfile_deps)
+# $2: Result string name
+deps.__describe() {
+    local -A __dep="$1"
+    local -n __desc_ref="$2"
+    case "${__dep[cmd]}" in
+    E) __desc_ref="executable '${__dep[check]}'" ;;
+    F) __desc_ref="file '${__dep[check]}'" ;;
+    N) __desc_ref="check function '${__dep[check]}'" ;;
+    V) __desc_ref="'${__dep[check]}'" ;;
+    D) __desc_ref="dotfile '${__dep[check]}'" ;;
+    *) __desc_ref="${__dep[cmd]} '${__dep[check]}'" ;;
+    esac
+    case "${__dep[method]}" in
+    '') ;;
+    func) __desc_ref+=" (installed by function '${__dep[install]}')" ;;
+    sys) __desc_ref+=" (install '${__dep[install]}' with the system package manager)" ;;
+    aur) __desc_ref+=" (install '${__dep[install]}' from the AUR)" ;;
+    user) __desc_ref+=" (install '${__dep[install]}' with pkgsrc)" ;;
+    *) __desc_ref+=" (install '${__dep[install]}' with ${__dep[method]})" ;;
+    esac
+}
+
 # Check whether all dependencies is satisfied. The checking is executed inside
 # the dotfile directory so that relative paths are correctly handled.
 # $1: Dotfile dir name
@@ -200,9 +225,13 @@ deps.check_depends() {
         esac
     done
 
+    local desc=''
     [[ ${#__m_deps_ref[@]} -eq 0 ]] || {
         log.wrn "$1: Dependency missing:"
-        for dep_def in "${__m_deps_ref[@]}"; do log.wrn "  $dep_def"; done
+        for dep_def in "${__m_deps_ref[@]}"; do
+            deps.__describe "$dep_def" desc
+            log.wrn "  $desc"
+        done
     }
 
     local able_to_meet_dependency=true
@@ -210,7 +239,8 @@ deps.check_depends() {
         # Check whether this dependency can be met
         local -A dep="$dep_def"
         [[ ${dep[method]} ]] || {
-            log.err "$1: Dependency '$dep_def': installation method not specified."
+            deps.__describe "$dep_def" desc
+            log.err "$1: Dependency $desc: installation method not specified."
             able_to_meet_dependency=false
         }
     done
@@ -232,7 +262,8 @@ deps.install_depends() {
         local -a install_cmd=()
         local -A dep="$dep_def"
         read -ra install_cmd <<<"${dep[install]}"
-        local errmsg="$dotfile: Failed to process dependency $dep_def. Aborting ..."
+        local desc='' && deps.__describe "$dep_def" desc
+        local errmsg="$dotfile: Failed to process dependency $desc. Aborting ..."
 
         case "${dep[method]}" in
         func) # Use clean run for function installation

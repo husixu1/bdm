@@ -801,6 +801,17 @@ transaction.trash_or_backup_tgt_file() {
     return "$ret"
 }
 
+# Tell how to deal with a target modified since installation, if that is why
+# it could not be removed (and not e.g. a permission problem)
+# $1: Command to discard the changes with (e.g. 'bdm uninstall -f <name>')
+# ${@:2}: Arguments of transaction.__check_management_status
+transaction.__hint_modified() {
+    local cmd="$1" && shift
+    ! transaction.__check_management_status "$@" 2>/dev/null || return 0
+    log.inf "Hint: '$2' was modified since installation. Save the changes" \
+        "into the dotfile with \`bdm collect $1\`, or discard them with \`$cmd\`."
+}
+
 # Deal with old target file given conflict policy
 # $1: dotfile name
 # $2: tgt (to remove)
@@ -823,6 +834,8 @@ transaction.remove_or_backup_managed_tgt_file() {
     transaction.remove_managed_tgt_file "$txn_name" "$tgt" \
         "$old_type" "$old_src" "$old_tgt_cache" "$filter" || {
         transaction.__error_remove_old_tgt "$tgt"
+        transaction.__hint_modified "bdm install -f $txn_name" "$txn_name" \
+            "$tgt" "$old_type" "$old_src" "$old_tgt_cache" "$filter"
         return 1
     }
 }
@@ -1348,8 +1361,12 @@ transaction.__prelude.uninstall() {
         # Remove target. Forcibly removed ones are trashed (restorable)
         local why='' && transaction.root_reason "$tgt" '' '' why
         "$force" || transaction.remove_managed_tgt_file "$txn_name" \
-            "$tgt" "$type" "$src" "$tgt_cache" "$filter" ||
-            { log.inf "Remove $tgt ... Failed" && return 1; }
+            "$tgt" "$type" "$src" "$tgt_cache" "$filter" || {
+            log.inf "Remove $tgt ... Failed"
+            transaction.__hint_modified "bdm uninstall -f $txn_name" \
+                "$txn_name" "$tgt" "$type" "$src" "$tgt_cache" "$filter"
+            return 1
+        }
         ! "$force" || {
             transaction.remove_or_backup_managed_tgt_file "$txn_name" \
                 "$tgt" "$type" "$src" "$tgt_cache" -1 "$filter" ||
