@@ -437,7 +437,7 @@ bdm.__print_help() {
     echo "    -m, --meta"
     echo "       List meta information of dotfiles (tags, vars, deps)."
     echo "    -t, --tree"
-    echo "       List depending in a tree structure."
+    echo "       List dependencies as a tree."
     echo "    -g, --group"
     echo "       Group dotfiles by tags."
     echo "    -nh, --no-headers"
@@ -454,9 +454,11 @@ bdm.__print_help() {
     echo
     echo "  E, encrypt ${D}(encrypt source files to <file>.bdmenc)${N}"
     echo "    e.g. ${BDM_CMD} encrypt secret.conf"
+    echo "    Without files, encrypts typed text (e.g. for PRIV__* settings)."
     echo
     echo "  D, decrypt ${D}(decrypt <file>.bdmenc to <file>)${N}"
     echo "    e.g. ${BDM_CMD} decrypt secret.conf.bdmenc"
+    echo "    Without files, decrypts typed text."
     echo
     echo "  c, collect --add ${D}(add files to an existing dotfile)${N}"
     echo "    -a, --add"

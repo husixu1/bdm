@@ -40,11 +40,11 @@ declare -A CONF__bdm=(
 
 # pkgsrc configs
 declare -A CONF__pkgsrc=(
-    # Path to the pkgsrc installation dir
-    # Path can be relative (to the root of the repo), or absolute
+    # The pkgsrc source tree (absolute path). A dependency with method=user
+    # builds install=<category>/<package> from it, e.g. install=editors/vim
     [src_root]=""
 
-    # Path to the pkgsrc installation dir
+    # Where pkgsrc is installed (its bin/bmake is used to build packages)
     # Path must be absolute and contains no symlinks
     [prefix]=""
 
