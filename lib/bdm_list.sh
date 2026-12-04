@@ -413,7 +413,7 @@ bdm.__check_common_files() {
         local -A cmd="$entry"      # bootstrap.sh commands
         # Source and target status symbols (kept apart: slicing a multibyte
         # symbol breaks it in non-UTF-8 locales)
-        local ss="✔" ts="✔" type=${record[type]} C="$G"
+        local ss="✓" ts="✓" type=${record[type]} C="$G"
         local src="${record[source]}" tgt="${record[target]}"
 
         [[ -e "$src" ]] || { ss="?" && C="$Y"; }
@@ -442,7 +442,7 @@ bdm.__check_common_files() {
         ! { ${state[src_changed]} && ${state[tgt_changed]}; } || {
             ! { transaction.link_correctly_installed "$src" "$tgt" ||
                 transaction.copy_correctly_installed "$src" "$tgt" "${cmd[filter]}"; } ||
-                ss="✔" ts="✔"
+                ss="✓" ts="✓"
         }
 
         # Plain text of an encrypted source changed after it was encrypted
@@ -578,7 +578,7 @@ bdm.__list_prehash() {
 
 # For package, status shows [bootstrap_status package_status]
 # For files, status shows [src_status tgt_status]
-# Status icons: ! - new, * - updated, ? - missing, ✔ - good, ✗ - (to be) removed
+# Status icons: ! - new, * - updated, ? - missing, ✓ - good, ✗ - (to be) removed
 # shellcheck disable=SC2064 disable=SC2178
 bdm.list() {
     local -A list_options=(
@@ -727,12 +727,12 @@ bdm.__list_legend() {
     local D=$'\033[2m' N=$'\033[0m' i="$2"
     case "$1" in
     head)
-        echo "$i$D ┌── Dotfile (✔:bootstrap.sh unchanged, *:changed, ?:missing, !:not installed)$N"
-        echo "$i$D │┌─ Installation (✔:up to date, !:new files, *:changed files, ✗:files to remove)$N"
+        echo "$i$D ┌── Dotfile (✓:bootstrap.sh unchanged, *:changed, ?:missing, !:not installed)$N"
+        echo "$i$D │┌─ Installation (✓:up to date, !:new files, *:changed files, ✗:files to remove)$N"
         ;;
     tail)
-        echo "$i$D   │└─ Target (✔:unchanged, *:changed, ?:missing, ✗:to be removed)$N"
-        echo "$i$D   └── Source (✔:unchanged, *:changed, ?:missing, !:new)$N"
+        echo "$i$D   │└─ Target (✓:unchanged, *:changed, ?:missing, ✗:to be removed)$N"
+        echo "$i$D   └── Source (✓:unchanged, *:changed, ?:missing, !:new)$N"
         ;;
     esac
 }
@@ -755,7 +755,7 @@ bdm.__list_installed() {
     utils.find_bootstrap_sh "$df_name" bootstrap_file || bootstrap_file=''
     bdm.__list_prehash "$df_name" "${bootstrap_file%/*}" __list_db
     [[ -z "$bootstrap_file" ]] || {
-        local bootstrap_sh_status="✔" bootstrap_hash=''
+        local bootstrap_sh_status="✓" bootstrap_hash=''
         cache.hash_file "$bootstrap_file" bootstrap_hash
         [[ "${record[hash]}" == "$bootstrap_hash" ]] || bootstrap_sh_status="*"
     }
@@ -791,9 +791,9 @@ bdm.__list_installed() {
     done
 
     # Show dotfile status
-    local pkg_status="✔" C="$G"
+    local pkg_status="✓" C="$G"
     local -A changes=()
-    [[ "$bootstrap_sh_status" == "✔" ]] || C="$Y"
+    [[ "$bootstrap_sh_status" == "✓" ]] || C="$Y"
     [[ "${#new_files[@]}" -eq 0 ]] || { pkg_status="!" && C="$Y"; }
     local entry=''
     for entry in "${comm_states[@]}"; do
@@ -803,7 +803,7 @@ bdm.__list_installed() {
             { pkg_status="*" && C="$Y" && break; }
     done
     [[ "${changed_vars['/count']}" -eq 0 ]] || { C="$Y" && changes['vars']=true; }
-    [[ "${#del_files[@]}" -eq 0 || $pkg_status != "✔" ]] || pkg_status="✗"
+    [[ "${#del_files[@]}" -eq 0 || $pkg_status != "✓" ]] || pkg_status="✗"
     local tags_str=''
     [[ -z "$bootstrap_file" ]] ||
         bdm.__list_tags "${bootstrap_file%/*}" "$3" tags_str

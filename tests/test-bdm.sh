@@ -972,17 +972,17 @@ EOF
     echo x >|"$src_dir/data/plug/__pycache__/a.pyc"
     echo x >|"$tgt_dir/copy/plug/__pycache__/a.pyc"
     out="$(bdm.main list -nh -d test 2>&1 | sed "$strip")"
-    assert_matches ".*\[✔✔\] L: data.*\[✔✔\] C: data.*" "$(tr '\n' ' ' <<<"$out")"
+    assert_matches ".*\[✓✓\] L: data.*\[✓✓\] C: data.*" "$(tr '\n' ' ' <<<"$out")"
     assert_not_matches ".*Diff.*" "$out"
 
     # Other changes (hidden files too): listed, diffed without ignored ones
     echo h >|"$tgt_dir/copy/.hidden"
     out="$(bdm.main list -nh -f test 2>&1 | sed "$strip")"
-    assert_matches ".*\[✔\*\] C: data.*" "$(tr '\n' ' ' <<<"$out")"
+    assert_matches ".*\[✓\*\] C: data.*" "$(tr '\n' ' ' <<<"$out")"
     rm -f -- "$tgt_dir/copy/.hidden"
     echo "b" >|"$src_dir/data/plug/a.py"
     out="$(bdm.main list -nh -d test 2>&1 | sed "$strip")"
-    assert_matches ".*\[\*✔\] C: data.*" "$(tr '\n' ' ' <<<"$out")"
+    assert_matches ".*\[\*✓\] C: data.*" "$(tr '\n' ' ' <<<"$out")"
     assert_matches ".*Files cached/plug/a.py and new/plug/a.py differ.*" "$out"
     assert_not_matches ".*pycache.*" "$out"
     assert "[[ -z \"\$(find '$BDM_RUNTIME_DIR' -maxdepth 1 -name 'diff.*')\" ]]"
@@ -1009,7 +1009,7 @@ EOF
     expected="$(grep -v '^  \[' <<<"$out")"
     assert_equals $'t-a:\nt-b:\n(no tags):' "$expected"
     assert_equals $'t-a:\n  [!!] test' "$(sed -n '1,2p' <<<"$out")"
-    assert_matches $'t-b:\n  \[✔✔\] test2 *\n  \[!!\] test\n' "$(sed -n '3,5p' <<<"$out")"$'\n'
+    assert_matches $'t-b:\n  \[✓✓\] test2 *\n  \[!!\] test\n' "$(sed -n '3,5p' <<<"$out")"$'\n'
     assert_equals $'(no tags):\n  [!!] test3' "$(sed -n '6,7p' <<<"$out")"
 
     # Not grouped: each listed once
@@ -1019,7 +1019,7 @@ EOF
     # Not grouped: tags (if any) after the names, unless listed with -m
     out="$(bdm.main list -nh test test2 test3 2>&1 | sed 's/\x1b\[[0-9;]*m//g')"
     assert_matches '^\[!!\] test \(t-a, t-b\)$' "$(grep ' test ' <<<"$out")"
-    assert_matches '^\[✔✔\] test2 \(t-b\) *$' "$(grep ' test2 ' <<<"$out")"
+    assert_matches '^\[✓✓\] test2 \(t-b\) *$' "$(grep ' test2 ' <<<"$out")"
     assert_matches '^\[!!\] test3$' "$(grep ' test3' <<<"$out")"
     out="$(bdm.main list -nh -m test 2>&1)"
     assert_not_matches '.*\(t-b.*' "$out"
@@ -1038,7 +1038,7 @@ EOF
     out="$(bdm.main list -f test 2>&1 | sed 's/\x1b\[[0-9;]*m//g')"
     assert_matches '^ ┌── Dotfile ' "$(sed -n '1p' <<<"$out")"
     assert_matches '^ │┌─ Installation ' "$(sed -n '2p' <<<"$out")"
-    assert_matches '^\[✔✔\] test.*' "$(sed -n '3p' <<<"$out")"
+    assert_matches '^\[✓✓\] test.*' "$(sed -n '3p' <<<"$out")"
     assert_matches '^   │└─ Target ' "$(sed -n '5p' <<<"$out")"
     assert_matches '^   └── Source ' "$(sed -n '6p' <<<"$out")"
     assert_equals 6 "$(wc -l <<<"$out")"
@@ -1061,10 +1061,10 @@ EOF
     mkdir -p "$other"
     printf '%s\n' '#!/bin/bash' 'dotfile.tags() { T t1; }' >|"$other/bootstrap.sh"
     out="$(bdm.main list -m -f test zzz 2>&1 | sed 's/\x1b\[[0-9;]*m//g')"
-    assert_equals "[✔✔] test
-  [✔✔] C: file1 --> $tgt_dir/copy1
-   │└─ Target (✔:unchanged, *:changed, ?:missing, ✗:to be removed)
-   └── Source (✔:unchanged, *:changed, ?:missing, !:new)
+    assert_equals "[✓✓] test
+  [✓✓] C: file1 --> $tgt_dir/copy1
+   │└─ Target (✓:unchanged, *:changed, ?:missing, ✗:to be removed)
+   └── Source (✓:unchanged, *:changed, ?:missing, !:new)
 [!!] zzz
   tags:
     t1" "$(sed -n '3,$p' <<<"$out" | sed 's/ *$//')"
@@ -1426,11 +1426,11 @@ test_init() {
     local conf="$HOME/.config/bdm-example/hello.conf"
     sed -i 's/^# .*/# changed/' "$conf"
     out="$(bdm.main list -nh -f example 2>&1 | sed 's/\x1b\[[0-9;]*m//g')"
-    assert_matches ".*\[✔✔\] T: hello.conf.*" "$(tr '\n' ' ' <<<"$out")"
+    assert_matches ".*\[✓✓\] T: hello.conf.*" "$(tr '\n' ' ' <<<"$out")"
     assert_not_matches ".*Filter.*failed.*" "$out"
     echo "color=never" >>"$conf"
     out="$(bdm.main list -nh -f example 2>&1 | sed 's/\x1b\[[0-9;]*m//g')"
-    assert_matches ".*\[✔\*\] T: hello.conf.*" "$(tr '\n' ' ' <<<"$out")"
+    assert_matches ".*\[✓\*\] T: hello.conf.*" "$(tr '\n' ' ' <<<"$out")"
     bdm.main uninstall -y -f example >/dev/null
     assert "[[ ! -e '$HOME/.config/bdm-example' ]]"
 } 1>&"$_OUT"
@@ -1494,13 +1494,13 @@ test_info() {
     stdout="$(bdm.main info "$tgt_dir/dir1/link1" "$tgt_dir/dir1/copy2" \
         "$tgt_dir/dir1/rend3" | sed 's/\x1b\[[0-9;]*m//g')"
     assert_equals "INF: File '$tgt_dir/dir1/link1' is owned by 'test'
-    [✔✔] L: file1 --> $tgt_dir/dir1/link1
+    [✓✓] L: file1 --> $tgt_dir/dir1/link1
     Link to $src_dir/file1
 INF: File '$tgt_dir/dir1/copy2' is owned by 'test'
-    [✔*] C: file2 --> $tgt_dir/dir1/copy2
+    [✓*] C: file2 --> $tgt_dir/dir1/copy2
     Copy of $src_dir/file2
 INF: File '$tgt_dir/dir1/rend3' is owned by 'test'
-    [✔✔] T: file3 --> $tgt_dir/dir1/rend3
+    [✓✓] T: file3 --> $tgt_dir/dir1/rend3
     Rendered from $src_dir/file3" "$stdout"
 
     # A file inside an installed dir; a target no longer in bootstrap.sh
@@ -1511,7 +1511,7 @@ INF: File '$tgt_dir/dir1/rend3' is owned by 'test'
     sed -i '/src="file2"/d' "$src_dir/bootstrap.sh"
     stdout="$(bdm.main info "$tgt_dir/d/x" "$tgt_dir/dir1/copy2" | sed 's/\x1b\[[0-9;]*m//g')"
     assert_equals "INF: File '$tgt_dir/d/x' is owned by 'test' (inside '$tgt_dir/d')
-    [✔✔] C: d --> $tgt_dir/d
+    [✓✓] C: d --> $tgt_dir/d
     Copy of $src_dir/d/x
 INF: File '$tgt_dir/dir1/copy2' is owned by 'test'
     [?✗] F: file2 --> $tgt_dir/dir1/copy2 (no longer in bootstrap.sh, removed at the next install)
