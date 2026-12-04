@@ -2080,6 +2080,38 @@ EOF
     assert_no_diff "$tgt_dir/file1" "$tgt_dir/file3"
 } 1>&"$_OUT"
 
+# A file that fails doesn't stop the others, and is reported in the status;
+# a failed encryption keeps the existing .bdmenc
+test_encrypt_decrypt_failures() {
+    __test.update_bdmrc <<EOF
+CONF__bdm__openssl_keyfile="$tgt_dir/keyfile"
+CONF__bdm__openssl_iters=1000
+EOF
+    echo "some password" >|"$tgt_dir/keyfile"
+    echo "one" >|"$tgt_dir/file1"
+    echo "two" >|"$tgt_dir/file2"
+    bdm.encrypt "$tgt_dir/file1"
+    assert_equals 0 $?
+    local old=''
+    old="$(cat "$tgt_dir/file1.bdmenc")"
+
+    # file1 unreadable: fails, file2 still encrypted
+    chmod 000 "$tgt_dir/file1"
+    bdm.encrypt "$tgt_dir/file1" "$tgt_dir/file2" <<<y 2>/dev/null
+    assert_not_equals 0 $?
+    chmod 644 "$tgt_dir/file1"
+    assert_equals "$old" "$(cat "$tgt_dir/file1.bdmenc")"
+    assert "[[ ! -e '$tgt_dir/file1.bdmenc.tmp' && -f '$tgt_dir/file2.bdmenc' ]]"
+
+    # A corrupt .bdmenc fails, the other one is still decrypted
+    echo "garbage" >|"$tgt_dir/bad.bdmenc"
+    rm -f "$tgt_dir/file2"
+    bdm.decrypt "$tgt_dir/bad.bdmenc" "$tgt_dir/file2.bdmenc" 2>/dev/null
+    assert_not_equals 0 $?
+    assert "[[ ! -e '$tgt_dir/bad' ]]"
+    assert_equals "two" "$(cat "$tgt_dir/file2")"
+} 1>&"$_OUT"
+
 # Encrypt/decrypt stdin (no files): output is printed before returning
 test_encrypt_decrypt_stdin() {
     __test.update_bdmrc <<EOF

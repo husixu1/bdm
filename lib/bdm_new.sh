@@ -228,11 +228,19 @@ bdm.encrypt() {
         return
     }
 
-    # Encrypt files
+    # Encrypt files (all of them, even if one fails), through a temporary
+    # file: a failure keeps the existing .bdmenc
+    local ret=0
     for file in "${files[@]}"; do
         log.inf "Encrypting '$file'"
-        utils.encrypt_file "$passwd" "$file" "$file.bdmenc" "$iters"
+        { utils.encrypt_file "$passwd" "$file" "$file.bdmenc.tmp" "$iters" &&
+            mv -f -- "$file.bdmenc.tmp" "$file.bdmenc"; } || {
+            rm -f -- "$file.bdmenc.tmp"
+            log.err "Failed to encrypt '$file'."
+            ret=1
+        }
     done
+    return "$ret"
 }
 
 bdm.decrypt() {
@@ -272,11 +280,16 @@ bdm.decrypt() {
         return
     }
 
-    # Decrypt files
+    # Decrypt files (all of them, even if one fails)
+    local ret=0
     for file in "${files[@]}"; do
         log.inf "Decrypting '$file'"
-        utils.decrypt_file "$passwd" "$file" "${file%.bdmenc}"
+        utils.decrypt_file "$passwd" "$file" "${file%.bdmenc}" || {
+            log.err "Failed to decrypt '$file'."
+            ret=1
+        }
     done
+    return "$ret"
 }
 
 # Write a file unless it exists (never overwrite)
