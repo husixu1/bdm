@@ -347,7 +347,7 @@ bootstrap.parse_dep() {
     [[ $cmd == D ]] || {
         method="${method:-sys}"
         install=${install:-"$check"}
-        [[ "$method" =~ ^(sys|aur|user|func)$ ]] || {
+        [[ "$method" =~ ^(sys|aur|func)$ ]] || {
             log.err "$df_name: Unrecognized method '$method' in ${cmd_args[*]}."
             return 1
         }

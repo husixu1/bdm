@@ -7,7 +7,8 @@ declare -A CONF__bdm=(
     # Possible values:
     #   * skip: skip dependency checking. Install dotfiles only.
     #   * check: checks dependency, and refuse to install dotfile when check fails.
-    #   * install: install missing dependencies using package manager or pkgsrc.
+    #   * install: install missing dependencies (with the package manager, an
+    #     AUR helper or the dotfile's own functions).
     # Can be overridden with command-line arguments.
     [depends]=check
 
@@ -36,21 +37,6 @@ declare -A CONF__bdm=(
     # `<diff_cmd> <old> <new>`. Can be overridden with `-dc <cmd>`.
     # e.g. "diff --color", "git diff --no-index". (Default: diff)
     [diff_cmd]=""
-)
-
-# pkgsrc configs
-declare -A CONF__pkgsrc=(
-    # The pkgsrc source tree (absolute path). A dependency with method=user
-    # builds install=<category>/<package> from it, e.g. install=editors/vim
-    [src_root]=""
-
-    # Where pkgsrc is installed (its bin/bmake is used to build packages)
-    # Path must be absolute and contains no symlinks
-    [prefix]=""
-
-    # Custom additional pkgsrc packages for userland dotfile management
-    # use '~' at the beginning of the path to represent $HOME
-    [packages_dir]="$HOME/.config/bdm/pkgsrc_pkgs"
 )
 
 for var_name in "${!CONF__@}"; do

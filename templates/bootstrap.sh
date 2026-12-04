@@ -18,7 +18,6 @@ dotfile.deps() {
     #   method: Method for installing the target (ignored for 'D')
     #       sys: System package manager (default)
     #       aur: Archlinux AUR package manager
-    #       user: Userland package manager pkgsrc
     #       func: function specified by 'install'
     #   install: Install target. Defaults to name specified by 'check'
     #   cond: Install condition: true, yes (any case) or a non-zero integer.

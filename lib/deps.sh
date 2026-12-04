@@ -134,7 +134,6 @@ deps.__describe() {
     func) __desc_ref+=" (installed by function '${__dep[install]}')" ;;
     sys) __desc_ref+=" (install '${__dep[install]}' with the system package manager)" ;;
     aur) __desc_ref+=" (install '${__dep[install]}' from the AUR)" ;;
-    user) __desc_ref+=" (install '${__dep[install]}' with pkgsrc)" ;;
     *) __desc_ref+=" (install '${__dep[install]}' with ${__dep[method]})" ;;
     esac
 }
@@ -248,9 +247,8 @@ deps.install_depends() {
             )
             ;;
         sys) cmd="distro.install_system_package" ;;&
-        user) cmd="distro.install_userland_package_pkgsrc" ;;&
         aur) cmd="distro.install_aur_package" ;;&
-        sys | user | aur) ( # Using native install method, no need for clean run
+        sys | aur) ( # Using native install method, no need for clean run
             { utils.find_bootstrap_sh "$dotfile" bootstrap_path &&
                 source "$bootstrap_path" >/dev/null 2>&1; } || exit
             "$cmd" "${install_cmd[@]}" || exit

@@ -397,6 +397,11 @@ test_parse_deps_invalid() {
     read -r -t1 -u3 stderr
     exec 3>&-
     assert_matches '.*cannot be empty.*' "$stderr"
+
+    # Unrecognized method (pkgsrc's 'user' was dropped)
+    stderr="$(bootstrap.parse_dep test 'E abc method=user' __process 2>&1)"
+    assert_not_equals 0 $?
+    assert_matches ".*Unrecognized method 'user'.*" "$stderr"
 } 1>&"$_OUT"
 
 test_cond_values() {
