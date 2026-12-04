@@ -5,7 +5,7 @@
 # $1: file to edit
 bdm.__edit_file() {
     { [[ $EDITOR ]] && command -v "$EDITOR" >/dev/null 2>&1; } || {
-        log.inf "\$EDITOR not avaialble, please edit $1 manually"
+        log.inf "\$EDITOR not available, please edit $1 manually"
         return 0
     }
     ($EDITOR "$1")
@@ -27,7 +27,7 @@ bdm.__new_parse_args() {
         case "$1" in
         '-s' | '--short') __options_ref[template]='bootstrap_short' ;;
         '-n' | '--name') shift && __options_ref[name]="$1" ;;
-        '-r' | '--repo-name') shift && __options_ref[repo_name]="$1" ;;
+        '-r' | '--repo' | '--repo-name') shift && __options_ref[repo_name]="$1" ;;
         *)
             [[ -z "${__options_ref[name]}" ]] || {
                 log.err "Name '${__options_ref[name]}' already specified."
@@ -58,7 +58,7 @@ bdm.new() {
     }
 
     local old_dir=''
-    ! utils.find_dotfile_dir "$1" old_dir || {
+    ! utils.find_dotfile_dir "$df_name" old_dir || {
         log.err "$df_name already exists ($old_dir)"
         return 1
     }
@@ -85,6 +85,7 @@ bdm.new() {
         # ... if not, report error and exit
         [[ -n "$repo_name" ]] || {
             log.err "'${new_options[repo_name]}' invalid. Please use one of the following:"
+            local dir=''
             for dir in "${repo_names[@]}"; do log.err "  - $dir"; done
             return 1
         }
@@ -99,7 +100,8 @@ bdm.new() {
     # If target dir not specified, ask interactively
     [[ "$repo_name" ]] || {
         log.inf "Select one of the following directories to put the new dotfile package:"
-        for i in $(seq "${#repo_names[@]}"); do
+        local i=''
+        for ((i = 1; i <= ${#repo_names[@]}; ++i)); do
             echo "$i: ${repo_names[$((i - 1))]}"
         done
         local ans=1
@@ -108,7 +110,7 @@ bdm.new() {
             read -r ans
             [[ $ans ]] || break
             [[ $ans != 'q' ]] || return 0
-            [[ -z ${repo_names["$((ans - 1))"]} ]] || {
+            [[ ! $ans =~ ^[0-9]+$ || $ans -lt 1 || -z ${repo_names["$((ans - 1))"]} ]] || {
                 repo_name=${repo_names["$((ans - 1))"]}
                 break
             }
@@ -125,84 +127,6 @@ bdm.new() {
     }
 
     bdm.__edit_file "$ROOT/$repo_name/$df_name/bootstrap.sh"
-}
-
-# $1: Name of new options directory
-# ${@:2}: new options
-# shellcheck disable=SC2178
-bdm.__collect_parse_args() {
-    local -n __options_ref="$1" __files_ref="$2" && shift 2
-
-    __options_ref=(
-        [name]=''
-    )
-
-    while [[ $# -gt 0 ]]; do
-        case "$1" in
-        '-n' | '--name') shift && __options_ref[name]="$1" ;;
-        *) __files_ref+=("$1") ;;
-        esac
-        shift
-    done
-
-    [[ "${__options_ref[name]}" ]] || {
-        log.err "Please specify the dotfile name."
-        return 1
-    }
-}
-
-bdm.collect() {
-    local -A collect_options=()
-    local -a collect_files=()
-    bdm.__collect_parse_args collect_options collect_files "$@" || return
-
-    local df_dir=''
-    utils.find_dotfile_dir "${collect_options[name]}" df_dir || {
-        log.err "Dotfile '${collect_options[name]}' not found."
-        return 1
-    }
-
-    local tgt_name='' tmp_file='' lineno=0
-    tmp_file="$(mktemp)" || {
-        log.err "Failed to create a temporary file."
-        return 1
-    }
-    # shellcheck disable=SC2064
-    trap "rm -f ${tmp_file@Q}; trap - RETURN" RETURN
-
-    while read -r line; do
-        ((++lineno))
-        [[ ! "$line" =~ ^[[:space:]]*dotfile\.install[[:space:]]*\( ]] || break
-        echo "$line" >>"$tmp_file"
-    done <"$df_dir/bootstrap.sh"
-    local start_lineno=$lineno
-
-    for file in "${collect_files[@]}"; do
-        [[ -e "$file" ]] || continue
-        tgt_name="$(basename "$file")"
-
-        # Copy the files
-        log.inf "Collecting '$file' to '$df_dir/$tgt_name'"
-        cp -n -r -f -- "$file" "$df_dir/$tgt_name" || {
-            log.err "Failed to copy '$file' to '$df_dir/$tgt_name'."
-            return 1
-        }
-
-        # Add the files to bootstrap.sh
-        local file_path=''
-        file_path="$(realpath "$file")"
-        echo "# C src=${tgt_name@Q} tgt=${file_path@Q}" >>"$tmp_file"
-    done
-
-    lineno=0
-    while read -r line; do
-        ((++lineno))
-        ((lineno >= start_lineno)) || continue
-        echo "$line" >>"$tmp_file"
-    done <"$df_dir/bootstrap.sh"
-    cp -f -- "$tmp_file" "$df_dir/bootstrap.sh"
-
-    bdm.__edit_file "$df_dir/bootstrap.sh"
 }
 
 # shellcheck disable=SC2034 disable=SC2178 disable=SC2317
@@ -283,26 +207,40 @@ bdm.encrypt() {
         for file in "${existing_files[@]}"; do
             log.wrn "File '$file' already exists."
         done
+        local ans=''
         read -r -p "Overwrite? [y/N] " ans
         [[ $ans == [yY] ]] || return
     }
 
     local passwd='' iters=''
     utils.get_encrypt_params passwd iters || return
+    utils.confirm_passwd "$passwd" || return 1
 
     # If no files provided, read from stdin
+    # (Don't use `>(...)` since it is not waited by bash)
     [[ "${#files[@]}" -gt 0 ]] || {
-        utils.encrypt_file "$passwd" \
-            <(IFS= read -er -p "Cleartext (^D to finish):"$'\n' -d $'\04' c && printf '%s' "$c") \
-            >(c="$(cat)" && echo "$c") "$iters"
+        local out=''
+        out="$(utils.encrypt_file "$passwd" <(
+            IFS= read -er -p "Cleartext (^D to finish):"$'\n' -d $'\04' c &&
+                printf '%s' "$c"
+        ) /dev/stdout "$iters")" || return
+        echo "$out"
         return
     }
 
-    # Encrypt files
+    # Encrypt files (all of them, even if one fails), through a temporary
+    # file: a failure keeps the existing .bdmenc
+    local ret=0
     for file in "${files[@]}"; do
         log.inf "Encrypting '$file'"
-        utils.encrypt_file "$passwd" "$file" "$file.bdmenc" "$iters"
+        { utils.encrypt_file "$passwd" "$file" "$file.bdmenc.tmp" "$iters" &&
+            mv -f -- "$file.bdmenc.tmp" "$file.bdmenc"; } || {
+            rm -f -- "$file.bdmenc.tmp"
+            log.err "Failed to encrypt '$file'."
+            ret=1
+        }
     done
+    return "$ret"
 }
 
 bdm.decrypt() {
@@ -323,6 +261,7 @@ bdm.decrypt() {
         for file in "${existing_files[@]}"; do
             log.wrn "File '$file' already exists."
         done
+        local ans=''
         read -r -p "Overwrite? [y/N] " ans
         [[ $ans == [yY] ]] || { log.inf "Not decrypting anything." && return; }
     }
@@ -331,16 +270,77 @@ bdm.decrypt() {
     utils.get_encrypt_params passwd iters || return
 
     # If no files provided, read from stdin
+    # (Output captured synchronously, see bdm.encrypt)
     [[ "${#files[@]}" -gt 0 ]] || {
-        utils.decrypt_file "$passwd" \
-            <(IFS= read -er -p "Cyphertext (^D to finish):"$'\n' -d $'\04' c && printf '%s' "$c") \
-            >(c="$(cat)" && echo "$c")
+        local out=''
+        out="$(utils.decrypt_file "$passwd" \
+            <(IFS= read -er -p "Ciphertext (^D to finish):"$'\n' -d $'\04' c && printf '%s' "$c") \
+            /dev/stdout)" || return
+        echo "$out"
         return
     }
 
-    # Decrypt files
+    # Decrypt files (all of them, even if one fails)
+    local ret=0
     for file in "${files[@]}"; do
         log.inf "Decrypting '$file'"
-        utils.decrypt_file "$passwd" "$file" "${file%.bdmenc}"
+        utils.decrypt_file "$passwd" "$file" "${file%.bdmenc}" || {
+            log.err "Failed to decrypt '$file'."
+            ret=1
+        }
     done
+    return "$ret"
+}
+
+# Write a file unless it exists (never overwrite)
+# $1: File
+# $2: Content
+bdm.__init_file() {
+    [[ ! -e "$1" && ! -L "$1" ]] || {
+        log.inf "Kept '$1' (exists)"
+        return 0
+    }
+    { mkdir -p -- "${1%/*}" && printf '%s\n' "$2" >"$1"; } || {
+        log.err "Failed to create '$1'."
+        return 1
+    }
+    log.inf "Created '$1'"
+}
+
+# Initialize the dotfile root. Existing files are kept, so it is safe to rerun
+bdm.init() {
+    [[ $# -eq 0 ]] || { log.err "init takes no arguments." && return 1; }
+    local root="$BDM_DOTFILE_ROOT" tpl="$BDM_LIBDIR/templates" content=''
+    local machine_id='' profile='' date_str='' example_dir=''
+    [[ ! -r /etc/machine-id ]] || machine_id="$(</etc/machine-id)"
+    printf -v date_str '%(%F)T' -1
+    log.inf "Initializing '$root'"
+
+    content="$(<"$tpl/init_bdmrc")" &&
+        bdm.__init_file "$root/bdmrc" "$content" || return 1
+
+    # Named as bdmrc looks for it
+    profile="$root/.profile/bdmrc-$HOSTNAME${machine_id:+-$machine_id}"
+    content="$(<"$tpl/init_profile")" || return 1
+    content="${content//@HOSTNAME@/$HOSTNAME}"
+    content="${content//@DISTRO@/$DISTRO}"
+    content="${content//@MACHINE_ID@/${machine_id:-unknown}}"
+    content="${content//@DATE@/$date_str}"
+    bdm.__init_file "$profile" "$content" || return 1
+
+    content="$(<"$tpl/init_prelude")" &&
+        bdm.__init_file "$root/.prelude/default.sh" "$content" || return 1
+
+    # The example dotfile, in the first repository (or a new one)
+    utils.find_dotfile_dir example example_dir || {
+        local -a repos=()
+        utils.get_repo_names repos
+        example_dir="$root/${repos[0]:-dotfiles}/example"
+    }
+    content="$(<"$tpl/init_example_bootstrap")" &&
+        bdm.__init_file "$example_dir/bootstrap.sh" "$content" || return 1
+    content="$(<"$tpl/init_example_conf")" &&
+        bdm.__init_file "$example_dir/hello.conf" "$content" || return 1
+
+    log.inf "Done. Try \`${__BDM_SOURCE##*/} install example\`."
 }

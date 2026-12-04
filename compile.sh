@@ -4,10 +4,14 @@
 SOURCE=bdm.in
 TARGET=bdm
 declare -A MACROS=(
-    [BDM_VERSION]=0.3
+    [BDM_VERSION]=1.0
 )
 
 # Compiler ####################################################################
+
+# Hash of the embedded files, so that bdm re-extracts them when they change
+MACROS[BDM_LIBS_HASH]="$(cat lib/*.sh lib/bpt/bpt.sh templates/* | md5sum)"
+MACROS[BDM_LIBS_HASH]="${MACROS[BDM_LIBS_HASH]:0:32}"
 
 TEMP_DIR="$(mktemp -d)"
 trap 'rm -rf ${TEMP_DIR:?}' EXIT

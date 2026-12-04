@@ -8,95 +8,65 @@
 # Dependency Management ########################################################
 ################################################################################
 
-# $@: dotfiles to install
-# Return: 1 if loop detected, 0 otherwise.
-deps.dependency_loop_detection() {
-    local -a exam_queue
-    local -a exam_queue_level
-    for dotfile in "$@"; do
-        exam_queue+=("$dotfile")
-        exam_queue_level+=("1")
-    done
-
-    # non-recursive DFS to find all dependency loops
-    local -A deps_set
-    local -a deps_stack # deps_stack[-1] is stack top
-    while [[ ${#exam_queue[@]} -ne 0 ]]; do
-        local cur_dotfile="${exam_queue[0]}"
-        local cur_dotfile_level="${exam_queue_level[0]}"
-        exam_queue=("${exam_queue[@]:1}")
-        exam_queue_level=("${exam_queue_level[@]:1}")
-
-        # set depends stack to correct level
-        while [[ ${#deps_stack[@]} -ne $((cur_dotfile_level - 1)) ]]; do
-            unset "deps_set[${deps_stack[-1]}]"
-            deps_stack=("${deps_stack[@]::${#deps_stack[@]}-1}")
-        done
-
-        # check for dependency loop
-        [[ -z ${deps_set[$cur_dotfile]} ]] || {
-            local loop=''
-            for depend in "${deps_stack[@]}"; do
-                [[ "$depend" != "$cur_dotfile" ]] ||
-                    loop+="$(printf '%b' "\033[1m\033[31m")"
-                loop+="$(printf '%b' "${depend}\033[0m -> ")"
-            done
-            loop+="$(printf '%b' "\033[1m\033[31m${cur_dotfile}\033[0m")"
-            log.err "Dependency loop detected: $loop"
-            unset loop
-            return 1
-        }
-
-        # read all dependency of current dotfile
-        utils.find_dotfile_dir "$cur_dotfile" || {
-            local chain
-            chain=$(printf "%s -> " "${deps_stack[@]}")
-            chain+="$cur_dotfile"
-            log.err "Dependency chain: $chain," \
-                "but 'bootstrap.sh' script for '$cur_dotfile' does not exist."
-            return 1
-        }
-
-        local -a depends=()
-        deps.extract_dotfile_depends "$cur_dotfile" depends || return
-
-        [[ ${#depends[@]} -eq 0 ]] || {
-            exam_queue=("${depends[@]}" "${exam_queue[@]}")
-            for ((i = 0; i < ${#depends[@]}; ++i)); do
-                exam_queue_level=(
-                    "$((cur_dotfile_level + 1))" "${exam_queue_level[@]}")
-            done
-            deps_stack+=("$cur_dotfile")
-            deps_set["$cur_dotfile"]=1
-        }
-    done
-    return 0
+# DFS Walk the of dotfile dependencies, visiting each dotfile once
+# $1: Result array: the dotfiles and all their dependencies in DFS order
+# $2: true to skip missing dependencies, false to fail on them
+# ${@:3}: Dotfiles
+# return: 1 on a dependency loop or a missing dotfile (with an error)
+deps.walk_dotfile_depends() {
+    local -n __walk_ref="$1"
+    local __missing_ok="$2" __df='' && shift 2
+    local -A __state=() # dotfile -> visiting|done
+    local -a __stack=() # dotfiles being visited (the current chain)
+    __walk_ref=()
+    for __df in "$@"; do deps.__walk_visit "$__df" || return 1; done
 }
 
-# $1: Result array name
-# $@: All dotfiles to install
+# Visit a dotfile for deps.walk_dotfile_depends (uses its locals)
+# $1: Dotfile
+deps.__walk_visit() {
+    local __df="$1" __dep='' __chain='' __d=''
+    local -r R=$'\033[1m\033[31m' N=$'\033[0m'
+    case "${__state["$__df"]:-}" in
+    'done') return 0 ;;
+    'visiting')
+        for __d in "${__stack[@]}"; do
+            [[ "$__d" != "$__df" ]] || __d="$R$__d"
+            __chain+="$__d$N -> "
+        done
+        log.err "Dependency loop detected: $__chain$R$__df$N"
+        return 1
+        ;;
+    esac
+    utils.find_dotfile_dir "$__df" || {
+        ! "$__missing_ok" || return 0
+        for __d in "${__stack[@]}"; do __chain+="$__d -> "; done
+        log.err "Dependency chain: $__chain$__df," \
+            "but 'bootstrap.sh' script for '$__df' does not exist."
+        return 1
+    }
+    __state["$__df"]='visiting' && __stack+=("$__df")
+    local -a __deps=()
+    deps.extract_dotfile_depends "$__df" __deps || return 1
+    for __dep in "${__deps[@]}"; do
+        deps.__walk_visit "$__dep" || return 1
+    done
+    unset '__stack[-1]'
+    __state["$__df"]='done' && __walk_ref+=("$__df")
+}
+
+# Check that the dotfiles have no dependency loop (and no missing dependency)
+# ${@}: Dotfiles
+deps.dependency_loop_detection() {
+    local -a __order=()
+    deps.walk_dotfile_depends __order false "$@"
+}
+
+# $1: Result array name: the dotfiles and all their dependencies, sorted
+#   (dependencies first)
+# ${@:2}: All dotfiles to install
 deps.list_and_sort_dependencies() {
-    local -n __res_ref="$1" && shift
-    local -a exam_queue=("$@")
-
-    # Use BFS to get the topological order.
-    # Yeah I know this function can be merged with dependency_loop_detection,
-    # but for the sake of simplicity and readability I'll just use BFS here.
-    for ((i = 0; i < ${#exam_queue[@]}; ++i)); do
-        local cur_dotfile="${exam_queue[$i]}"
-        local -a depends=()
-        deps.extract_dotfile_depends "$cur_dotfile" depends || return
-        [[ ${#depends[@]} -eq 0 ]] || exam_queue+=("${depends[@]}")
-    done
-
-    __res_ref=()
-    local -A unique_set=()
-    for ((i = 1; i <= ${#exam_queue[@]}; ++i)); do
-        [[ ${unique_set[${exam_queue[-$i]}]} ]] || {
-            unique_set[${exam_queue[-$i]}]=1
-            __res_ref+=("${exam_queue[-$i]}")
-        }
-    done
+    deps.walk_dotfile_depends "$1" false "${@:2}"
 }
 
 # Extract dotfile (D) dependencies from dotfiles' bootstrap file
@@ -117,6 +87,55 @@ deps.extract_dotfile_depends() {
         local -A dep="$dep_def"
         [[ "${dep[cmd]}" != "D" ]] || __res_ref+=("${dep[check]}")
     done
+}
+
+# Find the dotfile dependencies (D) of the dotfiles to install that are not met
+# $1: Result array name, stores '<dotfile>: <dependency>' for each unmet one
+# ${@:2}: Dotfiles to install
+deps.check_dotfile_depends() {
+    local -n __unmet_ref="$1" && shift
+    __unmet_ref=()
+    local -A to_install=()
+    local dotfile='' dep='' dep_dir=''
+    for dotfile in "$@"; do to_install["$dotfile"]=true; done
+    for dotfile in "$@"; do
+        local -a depends=()
+        deps.extract_dotfile_depends "$dotfile" depends || return 1
+        for dep in "${depends[@]}"; do
+            ! "${to_install["$dep"]:-false}" || continue
+            local -a installed=() cmds=()
+            cache.filter_valid_installed_dbs installed "$dep"
+            [[ ${#installed[@]} -eq 0 ]] || continue
+            ! utils.find_dotfile_dir "$dep" dep_dir ||
+                cache.dotfile_install_cmds "$dep_dir" cmds
+            [[ ${#cmds[@]} -gt 0 ]] || continue
+            __unmet_ref+=("$dotfile: $dep")
+        done
+    done
+}
+
+# Describe a dependency for messages, e.g.
+# "executable 'nvim' (install 'neovim' from the AUR)"
+# $1: Dependency (dict definition, see cache.dotfile_deps)
+# $2: Result string name
+deps.__describe() {
+    local -A __dep="$1"
+    local -n __desc_ref="$2"
+    case "${__dep[cmd]}" in
+    E) __desc_ref="executable '${__dep[check]}'" ;;
+    F) __desc_ref="file '${__dep[check]}'" ;;
+    N) __desc_ref="check function '${__dep[check]}'" ;;
+    V) __desc_ref="'${__dep[check]}'" ;;
+    D) __desc_ref="dotfile '${__dep[check]}'" ;;
+    *) __desc_ref="${__dep[cmd]} '${__dep[check]}'" ;;
+    esac
+    case "${__dep[method]}" in
+    '') ;;
+    func) __desc_ref+=" (installed by function '${__dep[install]}')" ;;
+    sys) __desc_ref+=" (install '${__dep[install]}' with the system package manager)" ;;
+    aur) __desc_ref+=" (install '${__dep[install]}' from the AUR)" ;;
+    *) __desc_ref+=" (install '${__dep[install]}' with ${__dep[method]})" ;;
+    esac
 }
 
 # Check whether all dependencies is satisfied. The checking is executed inside
@@ -146,12 +165,14 @@ deps.check_depends() {
         local -A dep="$dep_def"
         case "${dep[cmd]}" in
         'F') # Test whether file exists
-            [[ -e "${dep[check]}" ]] || __m_deps_ref+=("$dep_def") ;;
+            [[ -e "${dep[check]}" ]] || __m_deps_ref+=("$dep_def")
+            ;;
         'V') # Item is virtual, skip checking, but list as install
-            ! "$count_virtual" || __m_deps_ref+=("$dep_def") ;;
+            ! "$count_virtual" || __m_deps_ref+=("$dep_def")
+            ;;
         'N') # Item is a function, run the function in a clean environment
             local _ret=0
-            { utils.clean_run "$bs_dir" "${bs_dir##*/}" || _ret="$?"; } < <(
+            { utils.clean_run "$dotfile_dir" "${dotfile_dir##*/}" || _ret="$?"; } < <(
                 utils.clean_run_prelude "${dotfile_dir##*/}"
                 echo "source ${bootstrap_path@Q} >/dev/null || exit 1"
                 echo "typeset -fp ${dep[check]@Q} >/dev/null 2>&1 || {"
@@ -166,14 +187,19 @@ deps.check_depends() {
         'E') # Test whether file is an executable or executable exists in $PATH
             [[ -f "${dep[check]}" && -x "${dep[check]}" ]] ||
                 command -v "${dep[check]}" >/dev/null 2>&1 ||
-                __m_deps_ref+=("$dep_def") ;;
+                __m_deps_ref+=("$dep_def")
+            ;;
         'D') : ;; # Dotfile dependency is already handled before checking.
         esac
     done
 
+    local desc=''
     [[ ${#__m_deps_ref[@]} -eq 0 ]] || {
-        log.wrn "$dotfile: Dependency missing:"
-        for dep_def in "${__m_deps_ref[@]}"; do log.wrn "  $dep_def"; done
+        log.wrn "$1: Dependency missing:"
+        for dep_def in "${__m_deps_ref[@]}"; do
+            deps.__describe "$dep_def" desc
+            log.wrn "  $desc"
+        done
     }
 
     local able_to_meet_dependency=true
@@ -181,7 +207,8 @@ deps.check_depends() {
         # Check whether this dependency can be met
         local -A dep="$dep_def"
         [[ ${dep[method]} ]] || {
-            log.err "$dotfile: Dependency '$dep_def': installation method not specified."
+            deps.__describe "$dep_def" desc
+            log.err "$1: Dependency $desc: installation method not specified."
             able_to_meet_dependency=false
         }
     done
@@ -203,7 +230,8 @@ deps.install_depends() {
         local -a install_cmd=()
         local -A dep="$dep_def"
         read -ra install_cmd <<<"${dep[install]}"
-        local errmsg="$dotfile: Failed to process dependency $dep_def. Aborting ..."
+        local desc='' && deps.__describe "$dep_def" desc
+        local errmsg="$dotfile: Failed to process dependency $desc. Aborting ..."
 
         case "${dep[method]}" in
         func) # Use clean run for function installation
@@ -218,10 +246,9 @@ deps.install_depends() {
                 echo "${install_cmd[*]} || exit"
             )
             ;;
-        sys) cmd="distro.install_system_package_$DISTRO" ;;&
-        user) cmd="distro.install_userland_package_pkgsrc" ;;&
+        sys) cmd="distro.install_system_package" ;;&
         aur) cmd="distro.install_aur_package" ;;&
-        sys | user | aur) ( # Using native install method, no need for clean run
+        sys | aur) ( # Using native install method, no need for clean run
             { utils.find_bootstrap_sh "$dotfile" bootstrap_path &&
                 source "$bootstrap_path" >/dev/null 2>&1; } || exit
             "$cmd" "${install_cmd[@]}" || exit

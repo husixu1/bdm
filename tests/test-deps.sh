@@ -99,10 +99,40 @@ test_list_sort_depends() {
     deps.list_and_sort_dependencies res test2
     assert_equals 'test3 test2' "${res[*]}"
 
+    # Depth-first: dependencies in declared order, each listed once
     __create_df_with_deps test1 test2 test4
     local -a res=()
     deps.list_and_sort_dependencies res test1
-    assert_equals 'test3 test4 test2 test1' "${res[*]}"
+    assert_equals 'test3 test2 test4 test1' "${res[*]}"
+    __create_df_with_deps test4 test3
+    deps.list_and_sort_dependencies res test1 test4
+    assert_equals 'test3 test2 test4 test1' "${res[*]}"
+
+    # A missing dependency fails, naming the chain
+    __create_df_with_deps test3 nope
+    local stderr=''
+    stderr="$(deps.list_and_sort_dependencies res test1 2>&1)"
+    assert_not_equals 0 $?
+    assert_matches ".*chain: test1 -> test2 -> test3 -> nope, but.*" "$(tr -s '\n ' '  ' <<<"$stderr")"
+} 1>&"$_OUT"
+
+# Many paths to the same dependencies: each visited once (no blowup)
+test_deps_many_paths() {
+    local i=0 j=0
+    __create_df_with_deps l0
+    for ((i = 1; i <= 20; ++i)); do
+        __create_df_with_deps "l$i" "l$((i - 1))" "l$((i - 1))"
+        for ((j = 0; j < i - 1; ++j)); do
+            sed -i "s/D l$((i - 1))$/D l$((i - 1))\n    D l$j/" "$root_dir/l$i/bootstrap.sh"
+        done
+    done
+    local -a res=()
+    deps.dependency_loop_detection l20
+    assert_equals 0 $?
+    deps.list_and_sort_dependencies res l20
+    assert_equals 21 "${#res[@]}"
+    assert_equals "l0 l1" "${res[*]:0:2}"
+    assert_equals "l20" "${res[-1]}"
 } 1>&"$_OUT"
 
 test_extract_depends() {
@@ -222,10 +252,10 @@ EOF
 } 1>&"$_OUT"
 
 test_install_depends() {
-    # Fake an apt commant
-    echo 'echo "apt: $@"' | sudo tee /usr/local/bin/apt
-    sudo chmod +x /usr/local/bin/apt
-    trap "sudo rm /usr/local/bin/apt; trap - RETURN" RETURN
+    # Fake an apt-get command (the CI image is Ubuntu)
+    echo 'echo "apt-get: $@"' | sudo tee /usr/local/bin/apt-get
+    sudo chmod +x /usr/local/bin/apt-get
+    trap "sudo rm /usr/local/bin/apt-get; trap - RETURN" RETURN
 
     mkdir -p "$root_dir/test1"
     cat >|"$root_dir/test1/bootstrap.sh" <<EOF
@@ -247,7 +277,7 @@ EOF
     stdout="$(deps.install_depends "$root_dir/test1" res)"
     assert_equals 0 $?
     # functions should be called by order
-    assert_matches ".*Func1.*Func2.*Func3.*apt:.*aaaabbbb.*" "$stdout"
+    assert_matches ".*Func1.*Func2.*Func3.*apt-get: install --yes aaaabbbb.*" "$stdout"
 } 1>&"$_OUT" 2>&1
 
 test_install_invalid_depends_undefined_func() {
@@ -294,3 +324,89 @@ EOF
     # functions should be called by order
     assert_matches ".*Failed to process dependency.*" "$stdout"
 } 1>&"$_OUT" 2>&1
+
+test_distro_family() {
+    local -A cases=(
+        ['arch']=arch
+        ['endeavouros arch']=arch
+        ['cachyos arch']=arch
+        ['manjaro arch']=arch
+        ['manjaro-arm manjaro arch']=arch
+        ['debian']=debian
+        ['ubuntu debian']=debian
+        ['linuxmint ubuntu debian']=debian
+        ['pop ubuntu debian']=debian
+        ['raspbian debian']=debian
+        ['fedora']=fedora
+        ['rhel fedora']=fedora
+        ['centos rhel fedora']=fedora
+        ['rocky rhel centos fedora']=fedora
+        ['almalinux rhel centos fedora']=fedora
+        ['opensuse-tumbleweed opensuse suse']=suse
+        ['opensuse-leap suse opensuse']=suse
+        ['sles']=suse
+        ['alpine']=alpine
+        ['Arch']=arch
+        ['void']=linux
+        ['gentoo']=linux
+        ['nixos']=linux
+        [' ']=linux
+    )
+    local ids='' family=''
+    for ids in "${!cases[@]}"; do
+        distro.__family "$ids" family
+        assert_equals "${cases[$ids]}" "$family" "IDs '$ids'"
+    done
+} 1>&"$_OUT"
+
+test_distro_detect() {
+    local f="$HOME/os-release" distro=''
+    printf '%s\n' 'NAME="EndeavourOS"' 'ID="endeavouros"' 'ID_LIKE="arch"' >|"$f"
+    distro.distro "$f" distro
+    assert_equals arch "$distro"
+
+    printf '%s\n' 'NAME="Linux Mint"' 'ID=linuxmint' "ID_LIKE='ubuntu debian'" >|"$f"
+    distro.distro "$f" distro
+    assert_equals debian "$distro"
+
+    printf '%s\n' 'ID="rocky"' 'ID_LIKE="rhel centos fedora"' >|"$f"
+    distro.distro "$f" distro
+    assert_equals fedora "$distro"
+
+    printf '%s\n' 'ID=void' >|"$f"
+    distro.distro "$f" distro
+    assert_equals linux "$distro"
+    rm -f "$f"
+} 1>&"$_OUT"
+
+# Each family uses its package manager (faked; sudo searches /usr/local/bin)
+test_distro_install_system_package() {
+    local -A pms=([arch]=pacman [debian]=apt-get [fedora]=dnf [suse]=zypper [alpine]=apk)
+    local -A expected=(
+        [arch]='pacman -S --noconfirm --needed p1 p2'
+        [debian]='apt-get install --yes p1 p2'
+        [fedora]='dnf install --assumeyes p1 p2'
+        [suse]='zypper --non-interactive install p1 p2'
+        [alpine]='apk add p1 p2'
+    )
+    local pm='' DISTRO='' out=''
+    for pm in "${pms[@]}"; do
+        printf '%s\n' '#!/bin/sh' "echo \"$pm \$*\"" | sudo tee "/usr/local/bin/$pm" >/dev/null
+        sudo chmod +x "/usr/local/bin/$pm"
+    done
+    # shellcheck disable=SC2064
+    trap "cd /usr/local/bin && sudo rm -f ${pms[*]}; cd - >/dev/null; trap - RETURN" RETURN
+
+    for DISTRO in "${!pms[@]}"; do
+        out="$(distro.install_system_package p1 p2 2>&1)"
+        assert_equals 0 $? "$DISTRO"
+        assert_equals "${expected[$DISTRO]}" "$out" "$DISTRO"
+    done
+
+    # Unknown systems fail with a hint, instead of claiming success
+    for DISTRO in linux unsupported; do
+        out="$(distro.install_system_package p1 2>&1)"
+        assert_not_equals 0 $? "$DISTRO"
+        assert_matches ".*not supported on this system \\($DISTRO\\).*p1.*" "$(tr -s '\n ' '  ' <<<"$out")"
+    done
+} 1>&"$_OUT"

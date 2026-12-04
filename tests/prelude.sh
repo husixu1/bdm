@@ -21,13 +21,13 @@ __test.update_bdmrc() {
     bdm.__init_runtime
     mkdir -p "$HOME/.config/bdm"
     cat >|"$HOME/.config/bdm/bdmrc"
-    bdm.__read_rc_file
+    bdm.__read_rc_file '' true
 }
 
 __test.setup() {
     mkdir -p "$HOME/.config/bdm"
     cat >|"$HOME/.config/bdm/bdmrc"
-    bdm.__setup
+    bdm.__setup true
 }
 
 __test.setup <<<""

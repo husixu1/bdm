@@ -39,3 +39,22 @@ test_db_save_load() {
     assert_equals 3 "${#new_db2[@]}"
     assert_equals 3 "${new_db2[0]}"
 }
+
+# Saved through a temporary file: a failed save keeps the old db intact
+test_db_save_atomic() {
+    local -A db=([a]="x y" [b]=$'1\n2')
+    db.save "$DB" db
+    assert_equals 0 $?
+    assert_equals "" "$(find "$BDM_DB_DIR" -name '*.tmp.*')"
+
+    local dir="$BDM_DB_DIR/ro"
+    mkdir -p "$dir" && db.save "$dir/x.db" db && chmod 500 "$dir"
+    local -A db2=([c]=z)
+    db.save "$dir/x.db" db2 2>/dev/null
+    assert_not_equals 0 $?
+    local -A loaded=()
+    db.load "$dir/x.db" loaded
+    assert_equals $'1\n2' "${loaded[b]}"
+    assert_equals "" "${loaded[c]:-}"
+    chmod 700 "$dir" && rm -rf -- "${dir:?}"
+}

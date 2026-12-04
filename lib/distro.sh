@@ -2,55 +2,92 @@
 if [[ -n $__DEFINED_DISTRO_SH ]]; then return; fi
 declare __DEFINED_DISTRO_SH=1
 
-# From https://unix.stackexchange.com/questions/6345
-distro.distro() { (
-    if [[ -f /etc/os-release ]]; then
-        # freedesktop.org and systemd
-        . /etc/os-release
-        OS=$NAME
-        VER=$VERSION_ID
-    elif type lsb_release >/dev/null 2>&1; then
-        # linuxbase.org
-        OS=$(lsb_release -si)
-        VER=$(lsb_release -sr)
-        VER=${VER%.*}
-    elif [[ -f /etc/lsb-release ]]; then
-        # For some versions of Debian/Ubuntu without lsb_release command
-        . /etc/lsb-release
-        OS=$DISTRIB_ID
-        VER=$DISTRIB_RELEASE
-        VER=${VER%.*}
-    elif [[ -f /etc/debian_version ]]; then
-        # Older Debian/Ubuntu/etc.
-        OS=Debian
-        VER=$(cat /etc/debian_version)
-        VER=${VER%.*}
-    elif command -v termux-setup-storage >/dev/null 2>&1; then
-        OS="Termux"
-        VER=$(uname -r)
-    else
-        # Fall back to uname, e.g. "Linux <version>", also works for BSD, etc.
-        OS=$(uname -s)
-        VER=$(uname -r)
-    fi
+# Distro family from os-release IDs. The first known ID wins, so a
+# derivative maps to its base (e.g. EndeavourOS, CachyOS, Mint, Pop!_OS).
+# $1: ID and ID_LIKE of os-release (space separated)
+# $2: Result string name: arch, debian, fedora (also RHEL, CentOS, Rocky,
+#   Alma), suse, alpine, or linux (other)
+distro.__family() {
+    local -n __family_ref="$2"
+    local -a ids=()
+    local id=''
+    read -ra ids <<<"${1,,}"
+    for id in "${ids[@]}"; do
+        case "$id" in
+        arch | archarm | manjaro*) __family_ref=arch && return ;;
+        debian | ubuntu | raspbian) __family_ref=debian && return ;;
+        fedora | rhel | centos) __family_ref=fedora && return ;;
+        opensuse* | suse | sles) __family_ref=suse && return ;;
+        alpine) __family_ref=alpine && return ;;
+        esac
+    done
+    __family_ref=linux
+}
 
-    if [[ ${OS} =~ ^(Arch|Manjaro) ]]; then
-        echo "arch"
-    elif [[ ${OS} =~ ^(Debian|Ubuntu) ]]; then
-        echo "debian"
-    elif [[ ${OS} == Termux ]]; then
-        echo "termux"
-    elif [[ ${OS} =~ ^Linux ]]; then
-        echo "linux" # general linux
-    else
-        echo "unsupported"
-    fi
-); }
+# Detect the distro: a distro family name, termux, or unsupported (not Linux)
+# $1: os-release file (normally /etc/os-release)
+# $2: Result string name
+distro.distro() {
+    local -n __distro_ref="$2"
+    ! command -v termux-setup-storage >/dev/null 2>&1 || {
+        __distro_ref=termux && return
+    }
+    local key='' value='' id='' like=''
+    [[ ! -r "$1" ]] || while IFS='=' read -r key value; do
+        value="${value#[\"\']}" && value="${value%[\"\']}"
+        case "$key" in
+        ID) id="$value" ;;
+        ID_LIKE) like="$value" ;;
+        esac
+    done <"$1"
+    # Without os-release (old systems)
+    [[ -n "$id" ]] || ! command -v lsb_release >/dev/null 2>&1 ||
+        id="$(lsb_release -si 2>/dev/null)"
+    [[ -n "$id" || ! -f /etc/debian_version ]] || id=debian
 
-distro.install_system_package_arch() { sudo --preserve-env pacman -S --noconfirm --needed "$@"; }
-distro.install_system_package_debian() { sudo --preserve-env apt install --yes "$@"; }
-distro.install_system_package_termux() { apt install --yes "$@"; }
-distro.install_system_package_linux() { log.err "General linux package not supported"; }
+    [[ "$OSTYPE" == linux* ]] || { __distro_ref=unsupported && return; }
+    distro.__family "$id $like" __distro_ref
+}
+
+# Install packages with the system package manager
+# ${@}: Packages
+distro.install_system_package() {
+    local fn="distro.install_system_package_$DISTRO"
+    declare -F "$fn" >/dev/null || {
+        log.err "Installing system packages is not supported on this" \
+            "system ($DISTRO). Install them manually: $*"
+        return 1
+    }
+    "$fn" "$@"
+}
+# Run a package manager as root, keeping the user's proxy settings. Variables
+# are named: sudo-rs (Ubuntu >= 25.10) ignores a bare --preserve-env, with a
+# warning.
+distro.__sudo_pkg() {
+    local env='http_proxy,https_proxy,ftp_proxy,all_proxy,no_proxy'
+    env+=',HTTP_PROXY,HTTPS_PROXY,FTP_PROXY,ALL_PROXY,NO_PROXY'
+    # Explain with the plain command; utils.sudo then needs no new auth
+    utils.sudo_auth "$*" || return 1
+    utils.sudo --preserve-env="$env" "$@"
+}
+distro.install_system_package_arch() {
+    distro.__sudo_pkg pacman -S --noconfirm --needed "$@"
+}
+distro.install_system_package_debian() {
+    distro.__sudo_pkg apt-get install --yes "$@"
+}
+distro.install_system_package_fedora() {
+    distro.__sudo_pkg dnf install --assumeyes "$@"
+}
+distro.install_system_package_suse() {
+    distro.__sudo_pkg zypper --non-interactive install "$@"
+}
+distro.install_system_package_alpine() {
+    distro.__sudo_pkg apk add "$@"
+}
+distro.install_system_package_termux() {
+    apt-get install --yes "$@"
+}
 
 distro.install_aur_package() {
     local err="AUR helper command not specified in config file."
@@ -64,32 +101,11 @@ distro.install_aur_package() {
     $cmd
 }
 
-distro.install_userland_package_pkgsrc() {
-    if [[ ! -e "${CONF__pkgsrc__prefix:?}/bin/bmake" ]]; then
-        log.err "command 'bmake' not found. \n" \
-            "Please check the installation of pkgsrc, and make sure \n" \
-            "the [pkgsrc] section in the config file is correctly configured."
-        return 1
-    fi
-    for pkg in "$@"; do
-        pushd "${CONF__pkgsrc__src_root:?}/$pkg" || {
-            log.err "Failed to find pkgsrc package: $pkg"
-            return 1
-        }
-        "${CONF__pkgsrc__prefix:?}/bin/bmake" install &&
-            "${CONF__pkgsrc__prefix:?}/bin/bmake" package
-        popd || {
-            log.err "Internal error: popd"
-            return 1
-        }
-    done
-}
-
 # EXPORTS ######################################################################
 ################################################################################
 
 XCHOME="${XDG_CONFIG_HOME:-"$HOME/.config"}"
 export XCHOME
 
-DISTRO=$(distro.distro)
+distro.distro /etc/os-release DISTRO
 export DISTRO

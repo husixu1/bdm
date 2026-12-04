@@ -17,7 +17,7 @@ setup() {
     # Test bdmrc file
     __test.update_bdmrc <<<""
 
-    # Test boostrap file
+    # Test bootstrap file
     mkdir -p "$BDM_DOTFILE_ROOT/test/test1"
     cat >|"$BDM_DOTFILE_ROOT/test/test1/bootstrap.sh" <<EOF
 dotfile.tags(){
@@ -104,7 +104,7 @@ test_find_df_by_tags_update_bootstrap() {
     assert_equals 2 "${#res[@]}"
     assert_equals $'test1\ntest2' "$(printf '%s\n' "${res[@]}" | sort)"
 
-    # Udpate bootstrap of test2
+    # Update bootstrap of test2
     cat >|"$BDM_DOTFILE_ROOT/test/test2/bootstrap.sh" <<EOF
 dotfile.tags(){
     T tag2
@@ -127,12 +127,46 @@ EOF
     assert_equals 'test1' "$(printf '%s\n' "${res[@]}" | sort)"
 } 1>&"$_OUT"
 
+# Dotfile names that are suffixes of each other must not interfere
+test_find_df_by_tags_name_suffix() {
+    mkdir -p "$BDM_DOTFILE_ROOT/test/vim" "$BDM_DOTFILE_ROOT/test/nvim"
+    printf 'dotfile.tags(){\n    T editor\n}\n' \
+        >|"$BDM_DOTFILE_ROOT/test/nvim/bootstrap.sh"
+    printf 'dotfile.tags(){\n    T editor\n}\n' \
+        >|"$BDM_DOTFILE_ROOT/test/vim/bootstrap.sh"
+
+    local -a res=()
+    cache.find_dotfiles_by_tags res 'editor'
+    assert_equals $'nvim\nvim' "$(printf '%s\n' "${res[@]}" | sort)"
+
+    # Removing 'vim' from the tag must not affect 'nvim'
+    printf 'dotfile.tags(){\n    T other\n}\n' \
+        >|"$BDM_DOTFILE_ROOT/test/vim/bootstrap.sh"
+    local -a res=()
+    cache.find_dotfiles_by_tags res 'editor'
+    assert_equals 'nvim' "$(printf '%s\n' "${res[@]}" | sort)"
+} 1>&"$_OUT"
+
 test_get_all_dotfiles() {
     # Test get all dotfiles
     local -a res=()
     cache.get_all_dotfiles res
     assert_equals 2 "${#res[@]}"
     assert_equals $'test1\ntest2' "$(printf '%s\n' "${res[@]}" | sort)"
+} 1>&"$_OUT"
+
+test_get_all_dotfiles_broken() {
+    # A broken bootstrap.sh (sorted first) doesn't hide the others
+    mkdir -p "$BDM_DOTFILE_ROOT/test/test0"
+    echo 'dotfile.tags() { T tag0' >|"$BDM_DOTFILE_ROOT/test/test0/bootstrap.sh"
+    local -a res=()
+    local stderr=''
+    stderr="$(cache.get_all_dotfiles res 2>&1 >/dev/null)"
+    cache.get_all_dotfiles res 2>/dev/null
+    assert_equals $'test1\ntest2' "$(printf '%s\n' "${res[@]}" | sort)"
+    assert_matches '.*test0: skipped.*' "$(tr '\n' ' ' <<<"$stderr")"
+    cache.find_dotfiles_by_tags res tag3 2>/dev/null
+    assert_equals "test2" "${res[*]}"
 } 1>&"$_OUT"
 
 test_filter_valid_dotfiles() {
@@ -315,7 +349,7 @@ test_dotfile_vars() {
     CONF__test3__var5=pqr
     CONF__test3__var6=stu
 EOF
-    bdm.__read_rc_file
+    bdm.__read_rc_file '' true
 
     mkdir -p "$BDM_DOTFILE_ROOT/test/test3"
     cat >|"$BDM_DOTFILE_ROOT/test/test3/bootstrap.sh" <<EOF
@@ -349,13 +383,13 @@ EOF
 
 test_dotfile_invalid_vars() {
     # Add a dotfile
-    bdm.__read_rc_file
+    bdm.__read_rc_file '' true
     cat >|"$HOME/.config/bdmrc" <<EOF
     CONF__test3__var2=999
     CONF__test3__var3=asd
     CONF__test3__var5=fgh
 EOF
-    bdm.__read_rc_file
+    bdm.__read_rc_file '' true
 
     mkdir -p "$BDM_DOTFILE_ROOT/test/test3"
     cat >|"$BDM_DOTFILE_ROOT/test/test3/bootstrap.sh" <<EOF

@@ -39,7 +39,15 @@ ABC
     tgt_dir="$(mktemp -d)"
 }
 
+# Read lines from fd 3 into the caller's `stderr` until one matches
+# $1: Regex
+__read_until() {
+    while read -r -t1 -u3 stderr; do [[ ! "$stderr" =~ $1 ]] || return 0; done
+    return 1
+}
+
 teardown() {
+    unset -f sudo # some tests stub it
     sudo rm -rf "$tgt_dir"
     sudo rm -rf "${root_dir:?}"
     __test.clear_bdm_storage
@@ -132,7 +140,7 @@ CONF__pkg__d=(1 2 3)
 CONF__pkg__b=42
 DEF
 
-    bdm.__read_rc_file
+    bdm.__read_rc_file '' true
     transaction.start pkg
     transaction.install_copy pkg file1 "$tgt_dir/file1_copy" "$(id -u)" "$(id -g)"
     transaction.commit pkg
@@ -257,8 +265,22 @@ test_copy_file() {
     assert_no_diff "$BDM_PERSIST_DIR/pkg/${record[src_cache]}" file1
     assert_no_diff "$BDM_PERSIST_DIR/pkg/${record[tgt_cache]}" file1
 
-    # Check redundant files (boostrap.sh cache + vars cache + 2 src cache = 4)
+    # Check redundant files (bootstrap.sh cache + vars cache + 2 src cache = 4)
     assert_equals 4 "$(ls "$BDM_PERSIST_DIR/pkg" | wc -l)"
+} 1>&"$_OUT"
+
+test_copy_special_file() {
+    # Neither a file nor a directory (a fifo): refused, nothing installed
+    mkfifo fifo1
+    transaction.start pkg
+    local stderr=''
+    stderr="$(transaction.install_copy pkg fifo1 "$tgt_dir/fifo1_copy" \
+        "$(id -u)" "$(id -g)" 2>&1)"
+    assert_not_equals 0 $?
+    transaction.rollback pkg
+    rm -f fifo1
+    assert_matches ".*neither a file nor a directory.*" "$stderr"
+    assert "[[ ! -e '$tgt_dir/fifo1_copy' && ! -L '$tgt_dir/fifo1_copy' ]]"
 } 1>&"$_OUT"
 
 test_copy_directory() {
@@ -350,7 +372,7 @@ test_install_template() {
     assert_no_diff "$BDM_PERSIST_DIR/pkg/${record[tgt_cache]}" "$tgt_dir/rendered1"
 
     # Check redundant files
-    # (boostrap.sh cache + vars cache + 2 src cache + 2 dst cache = 6)
+    # (bootstrap.sh cache + vars cache + 2 src cache + 2 dst cache = 6)
     assert_equals 6 "$(ls "$BDM_PERSIST_DIR/pkg" | wc -l)"
 } 1>&"$_OUT"
 
@@ -405,7 +427,7 @@ test_install_twice_within_transaction_3() {
     assert_not_equals 0 $?
 } 1>&"$_OUT" 2>&1
 
-# if the same source -> target intalled in different transaction,
+# if the same source -> target installed in different transaction,
 # file and db should remain unchanged
 test_install_link_twice_across_transaction() {
     transaction.start pkg
@@ -911,7 +933,7 @@ test_install_over_foreign_file() {
     read -r -t1 -u3 stderr
     exec 3>&-
 
-    # Should complain taht the file is not managed
+    # Should complain that the file is not managed
     assert_matches '.*not managed.*' "$stderr"
 
     transaction.rollback pkg
@@ -1134,6 +1156,71 @@ test_purge_preserve_new_files() {
 
     assert "[[ -f '$tgt_dir/dir1/file1' ]]"
     assert_no_diff file1 "$tgt_dir/dir1/file1"
+} 1>&"$_OUT"
+
+# A new target that only shares a name prefix with a leftover dir (dir1 vs
+# dir1x) doesn't keep the dir
+test_purge_dir_name_prefix() {
+    transaction.start pkg
+    transaction.install_link pkg dir1 "$tgt_dir/dir1" "$(id -u)" "$(id -g)"
+    transaction.commit pkg
+
+    transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/dir1x" "$(id -u)" "$(id -g)"
+    transaction.commit pkg
+    transaction.purge_leftovers pkg
+    assert_equals 0 $?
+
+    assert "[[ ! -e '$tgt_dir/dir1' && ! -L '$tgt_dir/dir1' ]]"
+    assert_no_diff file1 "$tgt_dir/dir1x"
+} 1>&"$_OUT"
+
+# Removing targets removes the (empty) parent dirs that bdm created for them,
+# but never dirs that existed before
+test_remove_created_parent_dirs() {
+    mkdir -p "$tgt_dir/user"
+    transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/a/b/f1" "$(id -u)" "$(id -g)"
+    transaction.install_copy pkg file2 "$tgt_dir/a/f2" "$(id -u)" "$(id -g)"
+    transaction.install_copy pkg file1 "$tgt_dir/user/f1" "$(id -u)" "$(id -g)"
+    transaction.commit pkg
+    assert_equals 0 $?
+
+    # Reinstall without a/b/f1: a/b goes, a stays (f2 is still in it)
+    transaction.start pkg
+    transaction.install_copy pkg file2 "$tgt_dir/a/f2" "$(id -u)" "$(id -g)"
+    transaction.install_copy pkg file1 "$tgt_dir/user/f1" "$(id -u)" "$(id -g)"
+    transaction.commit pkg
+    transaction.purge_leftovers pkg
+    assert_equals 0 $?
+    assert "[[ ! -e '$tgt_dir/a/b' && -f '$tgt_dir/a/f2' ]]"
+
+    # Uninstall: a (created by an earlier transaction) goes, user stays
+    transaction.start pkg
+    transaction.uninstall pkg
+    transaction.commit pkg
+    assert_equals 0 $?
+    assert "[[ ! -e '$tgt_dir/a' ]]"
+    assert "[[ -d '$tgt_dir/user' && ! -e '$tgt_dir/user/f1' ]]"
+    assert "[[ -d '$tgt_dir' ]]"
+
+    # Forced uninstall too; a dir that is not empty stays
+    transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/c/d/f1" "$(id -u)" "$(id -g)"
+    transaction.commit pkg
+    echo other >|"$tgt_dir/c/other"
+    transaction.start pkg
+    transaction.uninstall pkg true
+    transaction.commit pkg
+    assert_equals 0 $?
+    assert "[[ ! -e '$tgt_dir/c/d' && -f '$tgt_dir/c/other' ]]"
+    rm -rf "${tgt_dir:?}/c" "${tgt_dir:?}/user"
+
+    # Rolled back installs remove the dirs they created
+    transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/e/f1" "$(id -u)" "$(id -g)"
+    transaction.rollback pkg
+    assert "[[ ! -e '$tgt_dir/e' ]]"
 } 1>&"$_OUT"
 
 # If file is removed by user, subsequent removal by bdm should still work
@@ -1497,6 +1584,60 @@ test_forced_install_rollback() {
     assert_equals "some cat" "$(cat "$tgt_dir/tgt1")"
 } 1>&"$_OUT"
 
+# A forcibly replaced managed target that was modified is restored as it was
+test_forced_install_managed_rollback() {
+    transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/tgt1" "$(id -u)" "$(id -g)" 644
+    assert_equals 0 $?
+    transaction.commit pkg
+    echo "modified" >>"$tgt_dir/tgt1"
+    echo "some dog" >>"$tgt_dir/tgt2"
+
+    transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/tgt1" "$(id -u)" "$(id -g)" 644 -1
+    assert_equals 0 $?
+    assert_no_diff file1 "$tgt_dir/tgt1"
+    # This one should fail
+    transaction.install_copy pkg file2 "$tgt_dir/tgt2" "$(id -u)" "$(id -g)" 644
+    assert_not_equals 0 $?
+    transaction.rollback pkg
+    assert_equals 0 $?
+    assert_no_diff <(cat file1 && echo modified) "$tgt_dir/tgt1"
+} 1>&"$_OUT" 2>&1
+
+test_forced_uninstall() {
+    transaction.start pkg
+    transaction.install_copy pkg file1 "$tgt_dir/tgt1" "$(id -u)" "$(id -g)" 644
+    transaction.install_copy pkg file2 "$tgt_dir/tgt2" "$(id -u)" "$(id -g)" 644
+    transaction.commit pkg
+    echo "modified" >>"$tgt_dir/tgt2"
+
+    # Not forced: fails on the modified target
+    transaction.start pkg
+    transaction.uninstall pkg
+    assert_not_equals 0 $?
+    transaction.rollback pkg
+
+    # Forced, rolled back: restored as they were
+    transaction.start pkg
+    transaction.uninstall pkg true
+    assert_equals 0 $?
+    assert_fail "[[ -e '$tgt_dir/tgt1' || -e '$tgt_dir/tgt2' ]]"
+    transaction.rollback pkg
+    assert_equals 0 $?
+    assert_no_diff file1 "$tgt_dir/tgt1"
+    assert_no_diff <(cat file2 && echo modified) "$tgt_dir/tgt2"
+
+    # Forced, committed
+    transaction.start pkg
+    transaction.uninstall pkg true
+    assert_equals 0 $?
+    transaction.commit pkg
+    transaction.purge_leftovers pkg true
+    assert_fail "[[ -e '$tgt_dir/tgt1' || -e '$tgt_dir/tgt2' ]]"
+    assert_fail "[[ -f '$BDM_DB_DIR/pkg.db' ]]"
+} 1>&"$_OUT" 2>&1
+
 test_backup_not_managed_file() {
     # Create file in advance
     echo "some random text" >|"$tgt_dir/tgt1"
@@ -1585,6 +1726,41 @@ test_backup_changed_file() {
     assert_no_diff <(echo "some paprika") "$tgt_dir/tgt1.bdm_bak.2"
 } 1>&"$_OUT" 2>&1
 
+test_backup_user_file_in_root_dir() {
+    # A user-owned file inside a root-owned directory (e.g. /etc/pacman.conf
+    # owned by the user): the backup and removal need root even though the
+    # file itself is ours
+    local ro_dir="$tgt_dir/ro_dir"
+    sudo mkdir -p "$ro_dir" && sudo chown 0:0 "$ro_dir" && sudo chmod 755 "$ro_dir"
+    echo "user text" | sudo tee "$ro_dir/tgt1" >/dev/null
+    sudo chown "$(id -u):$(id -g)" "$ro_dir/tgt1"
+
+    transaction.start pkg
+    transaction.install_copy pkg file1 "$ro_dir/tgt1" 0 0 644 2
+    assert_equals 0 $?
+    transaction.commit pkg
+    assert_equals 0 $?
+    assert_no_diff file1 "$ro_dir/tgt1"
+    assert "[[ -f '$ro_dir/tgt1.bdm_bak.1' ]]"
+    assert_no_diff <(echo "user text") "$ro_dir/tgt1.bdm_bak.1"
+
+    # Rotating backups also works there
+    sudo chown "$(id -u):$(id -g)" "$ro_dir/tgt1.bdm_bak.1"
+    local text=""
+    for text in "text 2" "text 3"; do
+        echo "$text" | sudo tee "$ro_dir/tgt1" >/dev/null
+        transaction.start pkg
+        transaction.install_copy pkg file1 "$ro_dir/tgt1" 0 0 644 2
+        assert_equals 0 $?
+        transaction.commit pkg
+    done
+    assert_fail "[[ -e '$ro_dir/tgt1.bdm_bak.3' ]]"
+    assert_no_diff <(echo "text 2") "$ro_dir/tgt1.bdm_bak.1"
+    assert_no_diff <(echo "text 3") "$ro_dir/tgt1.bdm_bak.2"
+
+    sudo rm -rf "${ro_dir:?}"
+} 1>&"$_OUT" 2>&1
+
 test_backup_rollback() {
     echo "some cat" >>"$tgt_dir/tgt1"
     echo "some dog" >>"$tgt_dir/tgt2"
@@ -1668,7 +1844,7 @@ test_install_template_with_filter() {
 CONF__pkg__b=99
 CONF__pkg__a=1
 ABC
-    bdm.__read_rc_file
+    bdm.__read_rc_file '' true
 
     transaction.start pkg
     transaction.install_template pkg tpl1 "$tgt_dir/rendered1" "$(id -u)" "$(id -g)" 644 '' 'cut -d" " -f1'
@@ -1684,7 +1860,7 @@ ABC
 CONF__pkg__b=42
 CONF__pkg__a=2
 ABC
-    bdm.__read_rc_file
+    bdm.__read_rc_file '' true
 
     transaction.start pkg
     transaction.install_template pkg tpl1 "$tgt_dir/rendered1" "$(id -u)" "$(id -g)" 644 '' 'cut -d" " -f1'
@@ -1758,25 +1934,52 @@ test_filter_changes() {
     assert_equals 'head -n 2' "${record[filter]}"
 } 1>&"$_OUT" 2>&1
 
+# The filter of a directory selects which of its entries are compared
 test_filter_directory() {
+    cp -r dir1 "$tgt_dir/d"
+    utils.compare_directories dir1 "$tgt_dir/d"
+    assert_equals 0 $?
+    # Hidden entries count
+    echo x >|"$tgt_dir/d/.hidden"
+    utils.compare_directories dir1 "$tgt_dir/d"
+    assert_not_equals 0 $?
+    utils.compare_directories dir1 "$tgt_dir/d" 'grep -v hidden'
+    assert_equals 0 $?
+
+    echo changed >|"$tgt_dir/d/dir2/file5"
+    utils.compare_directories dir1 "$tgt_dir/d" 'grep -v hidden'
+    assert_not_equals 0 $?
+    utils.compare_directories dir1 "$tgt_dir/d" 'grep -v "hidden\|^dir2"'
+    assert_equals 0 $?
+    # Only the dir itself dropped: its entries still compared
+    utils.compare_directories dir1 "$tgt_dir/d" 'grep -v "hidden\|^dir2$"'
+    assert_not_equals 0 $?
+    # A failing filter keeps all entries
+    local err=''
+    err="$(utils.compare_directories dir1 "$tgt_dir/d" 'false' 2>&1)"
+    assert_not_equals 0 $?
+    assert_matches ".*Filter 'false' on 'dir1' failed.*" "$err"
+
+    # A view with the kept entries (and their parent dirs) only
+    utils.filtered_dir_view "$tgt_dir/d" 'grep "file5\|file4"' "$tgt_dir/view"
+    assert_equals 0 $?
+    assert_equals "dir2 dir2/file5 file4" \
+        "$(cd "$tgt_dir/view" && find . -mindepth 1 | sed 's|^\./||' | sort | xargs)"
+    assert_equals "changed" "$(cat "$tgt_dir/view/dir2/file5")"
+
+    # Installed with a filter: no warning, the filtered out changes ignored
     transaction.start pkg
-    transaction.install_copy pkg dir1 "$tgt_dir/copy1" "$(id -u)" "$(id -g)" 755 '' 'head -n 1'
+    transaction.install_copy pkg dir1 "$tgt_dir/copy1" "$(id -u)" "$(id -g)" \
+        755 '' 'grep -v file6' 2>"$tgt_dir/err"
     assert_equals 0 $?
     transaction.commit pkg
     assert_equals 0 $?
-
-    exec 3<> <(:)
-    transaction.start pkg
-    transaction.install_copy pkg dir1 "$tgt_dir/copy1" "$(id -u)" "$(id -g)" 755 '' 'head -n 1' 2>&3
+    assert_equals "" "$(cat "$tgt_dir/err")"
+    echo changed >|"$tgt_dir/copy1/dir2/file6"
+    transaction.copy_correctly_installed dir1 "$tgt_dir/copy1" 'grep -v file6'
     assert_equals 0 $?
-    read -r -t1 -u3 stderr
-    assert_matches '.*cannot be applied on directory.*' "$stderr"
-
-    assert_equals 0 $?
-    transaction.commit pkg
-    assert_equals 0 $?
-    transaction.purge_leftovers pkg
-    assert_equals 0 $?
+    transaction.copy_correctly_installed dir1 "$tgt_dir/copy1"
+    assert_not_equals 0 $?
 } 1>&"$_OUT"
 
 test_erroneous_filter() {
@@ -2012,7 +2215,7 @@ test_cached_failed_error() {
     assert_no_diff file1 "$BDM_PERSIST_DIR/pkg/${record[tgt_cache]}"
     rm "$BDM_PERSIST_DIR/pkg/${record[tgt_cache]}"
 
-    # Re-install should compelte the records
+    # Re-install should complete the records
     transaction.start pkg
     transaction.install_copy pkg file1 "$tgt_dir/tgt1" "$(id -u)" "$(id -g)" 755
     assert_equals 0 $?
@@ -2052,6 +2255,9 @@ test_remove_old_tgt_error() {
 
     echo "some spice" >>"$tgt_dir/tgt1"
     chmod 500 "$tgt_dir"
+    # A non-writable parent dir is handled with sudo, so make sudo fail too
+    # shellcheck disable=SC2317
+    sudo() { echo "sudo: a password is required" >&2 && return 1; }
 
     local stderr=''
     exec 3<> <(:)
@@ -2059,7 +2265,12 @@ test_remove_old_tgt_error() {
     transaction.install_copy pkg file1 "$tgt_dir/tgt1" "$(id -u)" "$(id -g)" 755 -1 2>&3
     assert_not_equals 0 $?
 
-    read -r -t1 -u3 stderr # Second line raise the expected error
+    # sudo is asked (with the reason) and fails, then the error is reported
+    __read_until '.*Root permission needed to:.*'
+    assert_matches '.*Root permission needed to:.*' "$stderr"
+    __read_until '.*sudo:.*'
+    assert_matches '.*sudo:.*' "$stderr"
+    __read_until '.*Cannot remove old target.*'
     assert_matches '.*Cannot remove old target.*tgt1.*' "$stderr"
     exec 3>&-
 } 1>&"$_OUT"
@@ -2073,6 +2284,9 @@ test_backup_old_tgt_error() {
 
     echo "some spice" >>"$tgt_dir/tgt1"
     chmod 500 "$tgt_dir"
+    # A non-writable parent dir is handled with sudo, so make sudo fail too
+    # shellcheck disable=SC2317
+    sudo() { echo "sudo: a password is required" >&2 && return 1; }
 
     local stderr=''
     exec 3<> <(:)
@@ -2080,9 +2294,12 @@ test_backup_old_tgt_error() {
     transaction.install_copy pkg file1 "$tgt_dir/tgt1" "$(id -u)" "$(id -g)" 755 2 2>&3
     assert_not_equals 0 $?
 
-    read -r -t1 -u3 stderr # First line reports cp failure
-    assert_matches '.*cp:.*Permission denied' "$stderr"
-    read -r -t1 -u3 stderr
+    # sudo is asked (with the reason) and fails, then the error is reported
+    __read_until '.*Root permission needed to:.*'
+    assert_matches '.*Root permission needed to:.*' "$stderr"
+    __read_until '.*sudo:.*'
+    assert_matches '.*sudo:.*' "$stderr"
+    __read_until '.*Cannot backup old target.*'
     assert_matches '.*Cannot backup old target.*tgt1.*' "$stderr"
     exec 3>&-
 } 1>&"$_OUT"
@@ -2110,8 +2327,10 @@ test_create_dir_error() {
     transaction.install_copy pkg file1 "$tgt_dir/dir/tgt1" "$(id -u)" "$(id -g)" 755 2>&3
     assert_not_equals 0 $?
 
-    read -r -t1 -u3 stderr # First line reports cp failure
-    assert_matches '.*cannot create.*' "$stderr"
+    # First line reports mkdir failure (wording differs between GNU coreutils
+    # and uutils)
+    read -r -t1 -u3 stderr
+    assert_matches '.*mkdir.*Permission denied.*' "$stderr"
     read -r -t1 -u3 stderr # Second line raise the expected error
     assert_matches '.*Cannot create directory.*' "$stderr"
     exec 3>&-
@@ -2124,16 +2343,19 @@ test_create_temp_file_error() {
     chmod 500 "$BDM_RUNTIME_DIR"
 
     transaction.install_template pkg tpl1 "$tgt_dir/rendered1" "$(id -u)" "$(id -g)" 755 2>&3
-    assert_not_equals 0 $?
+    local ret=$?
+    # Revert runtime dir permission for other tests before any assertion
+    # (a failed assertion ends the test)
+    chmod 755 "$BDM_RUNTIME_DIR"
+    assert_not_equals 0 "$ret"
 
-    read -r -t1 -u3 stderr # First line reports cp failure
-    assert_matches '.*mktemp.*failed to create.*' "$stderr"
+    # First line reports mktemp failure (wording differs between GNU coreutils
+    # and uutils)
+    read -r -t1 -u3 stderr
+    assert_matches '.*mktemp.*Permission denied.*' "$stderr"
     read -r -t1 -u3 stderr # Second line raise the expected error
     assert_matches '.*Cannot create temporary file.*' "$stderr"
     exec 3>&-
-
-    # Revert runtime dir permission for other tests
-    chmod 755 "$BDM_RUNTIME_DIR"
 } 1>&"$_OUT"
 
 test_installation_failed_error() {
@@ -2168,7 +2390,7 @@ test_render_template_error() {
     assert_matches '.*seq.*invalid.*' "$stderr"
     read -r -t1 -u3 stderr
     assert_matches '.*Try.*seq.*' "$stderr"
-    read -r -t1 -u3 stderr # Thrid line report process terminated
+    read -r -t1 -u3 stderr # Third line report process terminated
     assert_matches '.*Terminated.*' "$stderr"
 
     read -r -t1 -u3 stderr # Last line raise the expected error
@@ -2223,7 +2445,7 @@ test_set_owner_error() {
     transaction.install_copy pkg file1 "$tgt_dir/copy1" "$(id -u)" root 755 2>&3
     assert_not_equals 0 $?
 
-    read -r -t1 -u3 stderr
+    __read_until '.*Failed to set ownership.*'
     assert_matches '.*Failed to set ownership.*' "$stderr"
     exec 3>&-
 } 1>&"$_OUT"
@@ -2235,9 +2457,7 @@ test_set_uid_error() {
     transaction.install_copy pkg file1 "$tgt_dir/copy1" spice "$(id -g)" 755 2>&3
     assert_not_equals 0 $?
 
-    read -r -t1 -u3 stderr # First line reports id error
-    assert_matches '.*id.*spice.*no such user.*' "$stderr"
-    read -r -t1 -u3 stderr # Second line raises expected error
+    read -r -t1 -u3 stderr
     assert_matches '.*Cannot get uid of.*spice.*' "$stderr"
     echo "$stderr"
     exec 3>&-
@@ -2250,9 +2470,7 @@ test_set_gid_error() {
     transaction.install_copy pkg file1 "$tgt_dir/copy1" "$(id -u)" wolf 755 2>&3
     assert_not_equals 0 $?
 
-    read -r -t1 -u3 stderr # First line reports id error
-    assert_matches '.*id.*wolf.*no such user.*' "$stderr"
-    read -r -t1 -u3 stderr # Second line raises expected error
+    read -r -t1 -u3 stderr
     assert_matches '.*Cannot get gid of.*wolf.*' "$stderr"
     echo "$stderr"
     exec 3>&-

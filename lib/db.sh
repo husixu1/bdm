@@ -20,6 +20,8 @@ db.load() {
     source "$1"
 }
 
+# Save a db atomically (a temporary file renamed over it), so that an
+# interrupted write never leaves a truncated db
 # $1: db file
 # $2: db name
 db.save() {
@@ -29,10 +31,14 @@ db.save() {
         utils.get_stack
         return 1
     }
-    mkdir -p "$(dirname "$1")"
-    local cmd
-    cmd="$(declare -p "$2")"
-    echo "__db_ref=${cmd#*"$2"=}" >|"$1"
+    local def='' tmp="$1.tmp.$$"
+    mkdir -p -- "${1%/*}" || return 1
+    utils.dict_def "$2" def
+    { echo "__db_ref=$def" >|"$tmp" && mv -f -- "$tmp" "$1"; } || {
+        rm -f -- "$tmp"
+        log.err "Failed to save '$1'."
+        return 1
+    }
 }
 
 # add one record to currently loaded db

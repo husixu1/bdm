@@ -8,22 +8,22 @@
 ## Transaction functions #######################################################
 
 # Before executing the `install*/purge/clean` commands, `transaction.start`
-# should be called to properly clean the residue of last installlation.
+# should be called to properly clean the residue of last installation.
 #
-# When all install Ations are done, `transaction.commit` should be executed to
+# When all install actions are done, `transaction.commit` should be executed to
 # save the entries to $BDM_DB_DIR/<bootstrap-dir-name> file
 
 # $1: function name
 # $2: dotfile directory (also passed to $1)
 # ${@:2} other function arguments
 transaction.__prelude_wrapper() {
-    local txn_name='' c_name=''
-    txn_name="$(basename "${2:?'Dotfile directory cannot be empty'}")"
+    local txn_name="${2:?'Dotfile directory cannot be empty'}" c_name=''
+    txn_name="${txn_name%/}" && txn_name="${txn_name##*/}"
     utils.canonical_pkg_name "$txn_name" c_name
     local txn_db_file="$BDM_DB_DIR/$txn_name.db"
     # name of in-memory database for handling transaction
-    local old_db="${c_name}_old_db"
-    local new_db="${c_name}_new_db"
+    local old_db="__BDM_TXN_${c_name}_old"
+    local new_db="__BDM_TXN_${c_name}_new"
     unset c_name
     "$@"
 }
@@ -86,12 +86,19 @@ transaction.__prelude.start() {
     local bootstrap_hash=''
     [[ ! -f "bootstrap.sh" ]] || cache.hash_file "bootstrap.sh" bootstrap_hash
 
+    # Directories created by bdm, see transaction.create_target_dir
+    local dir='' dirs=''
+    while IFS= read -r dir; do
+        [[ -z "$dir" || ! -d "$dir" ]] || dirs+="$dir"$'\n'
+    done <<<"${record[dirs]}"
+
     # Record metadata
     # shellcheck disable=SC2034
     local -A meta_record=(
         [id]='meta' [hash]="$bootstrap_hash"
         [bdmver]="$BDM_VERSION" [time]="$(date +%s)"
         [bootstrap_cache]="$bootstrap_uuid" [vars_file_cache]="$vars_file_uuid"
+        [dirs]="$dirs"
     )
     transaction.db_add_meta_record "$new_db" meta_record
 }
@@ -125,11 +132,10 @@ transaction.__prelude.commit() {
     }
 
     # Commit persist files
-    # shellcheck disable=SC2064
-    trap "$(shopt -p nullglob dotglob failglob); trap - RETURN" RETURN
-    shopt -s nullglob dotglob
-    shopt -u failglob
+    local __shopt='' && utils.shopt_save __shopt nullglob dotglob failglob
+    shopt -s nullglob dotglob && shopt -u failglob
     local -a files=("$BDM_RUNTIME_DIR/persist/$txn_name/"*)
+    eval "$__shopt"
     [[ "${#files[@]}" -eq 0 ]] ||
         mv -t "$BDM_PERSIST_DIR/$txn_name" -- "${files[@]}" ||
         transaction.__error_cache_failed "${files[*]}"
@@ -159,23 +165,30 @@ transaction.__prelude.rollback() {
     transaction.db_non_meta_records "$new_db" record_defs
 
     # Remove newly installed targets
+    local record_def=''
+    local -A restored=() # Targets restored from the trash
     for record_def in "${record_defs[@]}"; do
         local -A record="$record_def"
-        local tgt="${record[target]}" res=''
+        local tgt="${record[target]}" res='' why='' as_root=false
 
         # Targets in new_db are what we just installed, so safe to directly rm
+        transaction.root_reason "$tgt" '' '' why
         transaction.remove_tgt_file "$tgt" || { res=Failed && ret=1; }
-        log.wrn "Remove installed target '$tgt' ... ${res:-OK}"
+        log.wrn "Remove installed target '$tgt' ... ${res:-OK}${why:+$__BDM_ROOT_TAG}"
 
         # Restore old targets if possible
         [[ ! -e "$BDM_RUNTIME_DIR/remove/$txn_name/$tgt" ]] || {
-            res=''
-            mkdir -p -- "$(dirname "$tgt")" || { res=Failed && ret=1; }
+            res='' why=''
+            local parent='' && utils.dirname "$tgt" parent
+            mkdir -p -- "$parent" || { res=Failed && ret=1; }
             [[ -n $res ]] ||
-                mv -- "$BDM_RUNTIME_DIR/remove/$txn_name/$tgt" "$tgt" ||
-                sudo mv -- "$BDM_RUNTIME_DIR/remove/$txn_name/$tgt" "$tgt" ||
-                { res=Failed && ret=1; }
-            log.wrn "Restore removed target '$tgt' ... ${res:-OK}"
+                mv -- "$BDM_RUNTIME_DIR/remove/$txn_name/$tgt" "$tgt" || {
+                as_root=true
+                utils.sudo mv -- "$BDM_RUNTIME_DIR/remove/$txn_name/$tgt" "$tgt"
+            } || { res=Failed && ret=1; }
+            [[ -n $res ]] || restored["$tgt"]=true
+            ! "$as_root" || why=root
+            log.wrn "Restore removed target '$tgt' ... ${res:-OK}${why:+$__BDM_ROOT_TAG}"
         }
     done
 
@@ -192,7 +205,25 @@ transaction.__prelude.rollback() {
 
         # Read old target location and cache name
         local tgt="${record[target]}"
-        local tgt_cache="${record[tgt_cache]}"
+        local tgt_cache="${record[tgt_cache]}" why='' as_root=false
+
+        # Already restored from the trash above
+        ! "${restored["$tgt"]:-false}" || continue
+
+        # Trashed (e.g. forcibly removed): restore it as it was
+        [[ ! -L "$BDM_RUNTIME_DIR/remove/$txn_name/$tgt" &&
+            ! -e "$BDM_RUNTIME_DIR/remove/$txn_name/$tgt" ]] || {
+            local res=''
+            local trashed="$BDM_RUNTIME_DIR/remove/$txn_name/$tgt" parent=''
+            utils.dirname "$tgt" parent
+            { transaction.create_target_dir "${record[uid]}" "$parent" && {
+                mv -- "$trashed" "$tgt" 2>/dev/null ||
+                    { as_root=true && utils.sudo mv -- "$trashed" "$tgt"; }
+            }; } || { res=Failed && ret=1; }
+            ! "$as_root" || why=root
+            log.wrn "Rollback old target '$tgt' ... ${res:-OK}${why:+$__BDM_ROOT_TAG}"
+            continue
+        }
 
         # Skip if no cache to restore
         [[ -e "$BDM_PERSIST_DIR/$txn_name/$tgt_cache" ]] || {
@@ -201,8 +232,9 @@ transaction.__prelude.rollback() {
         }
 
         # Restore old target from cache
-        local res=''
-        transaction.create_target_dir "${record[uid]}" "$(dirname "$tgt")"
+        local res='' parent=''
+        utils.dirname "$tgt" parent
+        transaction.create_target_dir "${record[uid]}" "$parent"
         if [[ "${record[type]}" == link ]]; then
             transaction.make_link "${record[uid]}" \
                 "${record[source]}" "$tgt" || { res=Failed && ret=1; }
@@ -215,7 +247,8 @@ transaction.__prelude.rollback() {
         fi
         [[ -n $res ]] ||
             transaction.set_ownership "$tgt" "${record[uid]}" "${record[gid]}"
-        log.wrn "Rollback old target '$tgt' ... ${res:-OK}"
+        transaction.root_reason "$tgt" "${record[uid]}" "${record[gid]}" why
+        log.wrn "Rollback old target '$tgt' ... ${res:-OK}${why:+$__BDM_ROOT_TAG}"
     done
     db.purge "$old_db"
     db.purge "$new_db"
@@ -231,7 +264,7 @@ transaction.__error_src_not_file() { log.err "'$1' is not a file."; }
 transaction.__error_unrecognized_type() { log.err "'$1' is neither a file nor a directory."; }
 transaction.__error_cache_failed() { log.err "Failed to cache '$1'."; }
 transaction.__error_install_once() { log.err "... --> '$1' can only be installed once in a transaction."; }
-transaciton.__error_managed_by_others() { log.err "Target '$1' is already managed by ${*:2}"; }
+transaction.__error_managed_by_others() { log.err "Target '$1' is already managed by ${*:2}"; }
 transaction.__error_tgt_not_managed() { log.err "Target '$1' is not managed by bdm."; }
 transaction.__error_remove_old_tgt() { log.err "Cannot remove old target '$1'."; }
 transaction.__error_backup_old_tgt() { log.err "Cannot backup old target '$1'."; }
@@ -249,7 +282,6 @@ transaction.__warn_missing() { log.wrn "'$1' missing, reinstalling ..."; }
 transaction.__warn_already_installed() { log.wrn "'$1' --> '$2' already installed, adding record ..."; }
 transaction.__warn_modified_externally() { log.wrn "Target '$1' modified externally."; }
 transaction.__warn_not_recorded() { log.wrn "'$1' is not recorded, Removing anyway ..."; }
-transaction.__warn_filter_applied_on_dir() { log.wrn "Filter ($1) cannot be applied on directory ($2)."; }
 
 ## Cache/utility functions #####################################################
 
@@ -259,20 +291,23 @@ transaction.__warn_filter_applied_on_dir() { log.wrn "Filter ($1) cannot be appl
 transaction.__filter_compare() {
     local filter="${3:-cat}" hash_1='' hash_2=''
 
-    local sudo="" && [[ -r "$1" ]] || sudo="sudo"
-    [[ "$filter" != cat ]] || cache.hash_file "$1" hash_1 "$sudo"
+    # Unreadable files are read as root ('sudo' loader for cache.hash_file)
+    local loader='' run=''
+    [[ -r "$1" ]] || loader=sudo run=utils.sudo
+    [[ "$filter" != cat ]] || cache.hash_file "$1" hash_1 "$loader"
     [[ "$filter" == cat ]] ||
-        hash_1="$(set -o pipefail && $sudo cat "$1" | eval "$filter" | utils.hash_file -)" || {
+        hash_1="$(set -o pipefail && $run cat "$1" | utils.run_filter "$filter" | utils.hash_file -)" || {
         log.err "Filter '$filter' on '$1' failed, using 'cat' instead"
-        cache.hash_file "$1" hash_1 "$sudo"
+        cache.hash_file "$1" hash_1 "$loader"
     }
 
-    local sudo="" && [[ -r "$2" ]] || sudo="sudo"
-    [[ "$filter" != cat ]] || cache.hash_file "$2" hash_2 "$sudo"
+    loader='' run=''
+    [[ -r "$2" ]] || loader=sudo run=utils.sudo
+    [[ "$filter" != cat ]] || cache.hash_file "$2" hash_2 "$loader"
     [[ "$filter" == cat ]] ||
-        hash_2="$(set -o pipefail && $sudo cat "$2" | eval "$filter" | utils.hash_file -)" || {
+        hash_2="$(set -o pipefail && $run cat "$2" | utils.run_filter "$filter" | utils.hash_file -)" || {
         log.err "Filter '$filter' on '$2' failed, using 'cat' instead"
-        cache.hash_file "$2" hash_2 "$sudo"
+        cache.hash_file "$2" hash_2 "$loader"
     }
 
     [[ "$hash_1" == "$hash_2" ]]
@@ -296,9 +331,8 @@ transaction.check_cache() {
         transaction.__filter_compare "$2" "$BDM_PERSIST_DIR/$1/$3" "$4"
         return $?
     elif [[ -d "$2" ]]; then
-        # Compare directories
-        [[ ! "$4" ]] || transaction.__warn_filter_applied_on_dir "$4" "$2"
-        utils.compare_directories "$2" "$BDM_PERSIST_DIR/$1/$3" || return 1
+        # Compare directories (the filter selects their entries)
+        utils.compare_directories "$2" "$BDM_PERSIST_DIR/$1/$3" "$4" || return 1
     else
         # block/character devices are not supported
         return 1
@@ -310,7 +344,7 @@ transaction.get_new_uuid() {
     # Generate uuid
     local uuid
     while
-        uuid="$(utils.gen_uuid)"
+        utils.gen_uuid uuid
         [[ -e "$BDM_PERSIST_DIR/$1/$uuid" ||
             -e "$BDM_RUNTIME_DIR/persist/$1/$uuid" ]]
     do :; done
@@ -341,10 +375,14 @@ transaction.remove_cache() {
     [[ ! -e "${BDM_PERSIST_DIR:?}/$1/$2" ]] || rm -rf "${BDM_PERSIST_DIR:?}/$1/$2"
 }
 
-# $1: src path
+# Decrypt '<src>.bdmenc' (if exists) to <src>. If <src> exists and differs:
+# update it if it is unchanged since installation, otherwise fail.
+# $1: dotfile name
+# $2: src path
+# $3: src cache uuid of the old record installing the same src ('' if none)
 # shellcheck disable=SC2064
 transaction.try_decrypt() {
-    local src="$1"
+    local txn_name="$1" src="$2" old_src_cache="$3"
 
     # If encrypted source does not exist, we assume the source is not encrypted
     [[ -f "$src.bdmenc" ]] || return 0
@@ -356,7 +394,8 @@ transaction.try_decrypt() {
     # If source exist, decrypt and compare.
     [[ ! -f "$src" ]] || {
         dec_src="$BDM_RUNTIME_DIR/decrypt/$src"
-        mkdir -p -- "$(dirname "$BDM_RUNTIME_DIR/decrypt/$src")"
+        local dec_dir='' && utils.dirname "$dec_src" dec_dir
+        mkdir -p -- "$dec_dir"
         trap "rm -f -- ${dec_src@Q}; trap - RETURN" RETURN
     }
 
@@ -368,16 +407,25 @@ transaction.try_decrypt() {
         return 1
     }
 
-    [[ "$dec_src" == "$src" ]] || {
-        local hash_src='' hash_dec='' &&
-            cache.hash_file "$src" hash_src &&
-            cache.hash_file "$dec_src" hash_dec &&
-            [[ "$hash_src" == "$hash_dec" ]]
-    } || {
-        log.err "Decrypted '$src.bdmenc' does not match '$src'."
-        log.err "Please either remove or encrypt '$src'."
+    [[ "$dec_src" != "$src" ]] || return 0
+    local hash_src='' hash_dec=''
+    { cache.hash_file "$src" hash_src && cache.hash_file "$dec_src" hash_dec; } ||
         return 1
+    [[ "$hash_src" != "$hash_dec" ]] || return 0
+
+    # Only the encrypted source changed since installation: update the plain one
+    [[ -z "$old_src_cache" ]] ||
+        ! transaction.check_cache "$txn_name" "$src" "$old_src_cache" '' || {
+        log.inf "'$src.bdmenc' changed, updating '$src' ..."
+        cat -- "$dec_src" >|"$src" || {
+            log.err "Failed to update '$src'."
+            return 1
+        }
+        return 0
     }
+    log.err "Decrypted '$src.bdmenc' does not match '$src', which changed."
+    log.err "Encrypt it with \`bdm collect\`, or remove it to use '$src.bdmenc'."
+    return 1
 }
 
 # $1: src path
@@ -398,7 +446,7 @@ transaction.check_tgt_path() {
     local -a other_dbs=()
     ! cache.find_installed_dbs_by_tgts other_dbs "$2" ||
         [[ "${other_dbs[*]}" == "$1" ]] || {
-        transaciton.__error_managed_by_others "$2" "${other_dbs[@]}"
+        transaction.__error_managed_by_others "$2" "${other_dbs[@]}"
         return 1
     }
 }
@@ -418,7 +466,7 @@ transaction.copy_correctly_installed() {
             transaction.__filter_compare "$2" "$1" "$3"
             return $?
         }
-        utils.compare_directories "$1" "$2"
+        utils.compare_directories "$1" "$2" "$3"
     }
 }
 
@@ -438,8 +486,8 @@ transaction.set_ownership() {
     transaction.check_ownership "$1" "$2" "$3" || {
         [[ -e "$1" ]] || return 1
         # chown can only be run by sudo regardless of the ownership
-        sudo chown "$2:$3" -- "$1" || {
-            transaction.__error_set_owner "$tgt" "$2:$3"
+        utils.sudo chown "$2:$3" -- "$1" || {
+            transaction.__error_set_owner "$1" "$2:$3"
             return 1
         }
     }
@@ -459,14 +507,16 @@ transaction.set_permission() {
     transaction.check_permission "$1" "$2" || {
         [[ -e "$1" ]] || return 1
         local cmd='chmod'
-        [[ $(stat -c %u "$1") == "$(id -u)" ]] || cmd='sudo chmod'
+        [[ $(stat -c %u "$1") == "$EUID" ]] || cmd='utils.sudo chmod'
         $cmd "$2" -- "$1" || {
-            transaction.__error_set_perm "$tgt" "$perm"
+            transaction.__error_set_perm "$1" "$2"
             return 1
         }
     }
 }
 
+# Create a target's directory and its missing parents. In a transaction,
+# the created ones are recorded in the new db's meta record (`dirs`).
 # $1: uid
 # $2: directory to creates
 transaction.create_target_dir() {
@@ -478,13 +528,54 @@ transaction.create_target_dir() {
             return 1
         }
 
+        local -a new_dirs=()
+        local dir="$tgt_dir"
+        while [[ -n "$dir" && ! -e "$dir" && ! -L "$dir" ]]; do
+            new_dirs+=("$dir") && dir="${dir%/*}"
+        done
+
         local cmd='mkdir'
-        [[ "$uid" == "$(id -u)" ]] || cmd='sudo mkdir'
+        [[ "$uid" == "$EUID" ]] || cmd='utils.sudo mkdir'
         $cmd -p -- "$tgt_dir" || {
             transaction.__error_create_dir "$tgt_dir"
             return 1
         }
+        [[ -z "${new_db:-}" ]] || transaction.__add_created_dirs "${new_dirs[@]}"
     }
+}
+
+# Record directories as created by bdm, in the new db's meta record
+# ${@}: Directories (absolute, normalized)
+transaction.__add_created_dirs() {
+    local meta_def='' dir='' def=''
+    transaction.db_get_meta_record "$new_db" meta_def || return 0
+    local -A meta="$meta_def"
+    for dir in "$@"; do meta[dirs]+="$dir"$'\n'; done
+    utils.dict_def meta def
+    db.add_record "$new_db" meta "$def"
+}
+
+# Remove the parent directories of a removed target, upwards, as long as
+# they are empty and were created by bdm (recorded in the old or new db)
+# $1: Removed target (absolute, normalized)
+transaction.__remove_created_parents() {
+    local dir="${1%/*}" db='' meta_def='' line=''
+    local -A bdm_dirs=()
+    for db in "$old_db" "$new_db"; do
+        meta_def=''
+        transaction.db_get_meta_record "$db" meta_def || continue
+        local -A meta="$meta_def"
+        while IFS= read -r line; do
+            [[ -z "$line" ]] || bdm_dirs["$line"]=true
+        done <<<"${meta[dirs]}"
+    done
+    while [[ -n "$dir" ]] && "${bdm_dirs["$dir"]:-false}" &&
+        [[ -d "$dir" && ! -L "$dir" ]]; do
+        rmdir -- "$dir" 2>/dev/null || {
+            [[ ! -w "${dir%/*}/" ]] && utils.sudo rmdir -- "$dir" 2>/dev/null
+        } || break
+        dir="${dir%/*}"
+    done
 }
 
 # Make direct link from src to tgt
@@ -494,8 +585,8 @@ transaction.create_target_dir() {
 transaction.make_link() {
     # We cannot directly link $src to $tgt, since $src is relative.
     case $1 in
-    "$(id -u)") ln -s "$(realpath -ms "$2")" "$3" ;;
-    *) sudo ln -s "$(realpath -ms "$2")" "$3" ;;
+    "$EUID") ln -s "$(realpath -ms "$2")" "$3" ;;
+    *) utils.sudo ln -s "$(realpath -ms "$2")" "$3" ;;
     esac || {
         transaction.__error_installation_failed "$2" "$3"
         return 1
@@ -508,8 +599,8 @@ transaction.make_link() {
 # $3: tgt
 transaction.make_copy() {
     case "$1" in
-    "$(id -u)") cp -r "$2" "$3" ;;
-    *) sudo cp -r "$2" "$3" ;;
+    "$EUID") cp -r "$2" "$3" ;;
+    *) utils.sudo cp -r "$2" "$3" ;;
     esac || {
         transaction.__error_installation_failed "$2" "$3"
         return 1
@@ -537,8 +628,11 @@ transaction.__check_management_status() {
     local filter="$6"
 
     # Check if old target is modified externally
-    [[ (-L "$tgt" && "$old_type" == link &&
-        "$(realpath -m "$tgt" == "$BDM_DOTFILE_ROOT/"*"/$txn_name/$old_src")") ]] ||
+    # Note: newlines inside [[ ]] are only allowed after && and ||
+    local link_src='' df_root=''
+    { [[ -L "$tgt" && "$old_type" == link ]] &&
+        link_src="$(realpath -m -- "$tgt")" && df_root="$(realpath -m -- "$BDM_DOTFILE_ROOT")" &&
+        [[ "$link_src" == "$df_root/"*"/$txn_name/$old_src" ]]; } ||
         { [[ (-f "$tgt" && ("$old_type" == file || "$old_type" == template)) ||
             (-d "$tgt" && "$old_type" == dir) ]] &&
             transaction.check_cache "$txn_name" "$tgt" "$old_tgt_cache" "$filter"; } || {
@@ -547,39 +641,74 @@ transaction.__check_management_status() {
     }
 }
 
+# Decide why installing, replacing or removing a target needs root permission,
+# to ask for it before running a command. Builtin tests only (no forks).
+# $1: Target (absolute path)
+# $2: uid it is installed as ('' when removing it)
+# $3: gid it is installed as ('' when removing it)
+# $4: Name of the result string: the reason, '' if root is not needed
+transaction.root_reason() {
+    local __tgt="$1" __uid="$2" __gid="$3"
+    local -n __why_ref="$4"
+    __why_ref=''
+    [[ -z "$__uid" || "$__uid" == "$EUID" ]] ||
+        { __why_ref="install '$__tgt' as uid $__uid" && return 0; }
+    [[ -z "$__gid" || "$__gid" == "${GROUPS[0]}" ]] ||
+        { __why_ref="install '$__tgt' as gid $__gid" && return 0; }
+    # An existing target is replaced/removed (see transaction.__sudo_for_entry)
+    [[ -e "$__tgt" || -L "$__tgt" ]] || return 0
+    [[ -L "$__tgt" || -O "$__tgt" ]] ||
+        { __why_ref="modify '$__tgt' (not owned by you)" && return 0; }
+    [[ -w "${__tgt%/*}/" ]] || __why_ref="modify '$__tgt' (in '${__tgt%/*}/')"
+}
+
+# Decide whether creating/moving/removing a directory entry needs root: it
+# does when the entry is not owned by us (to preserve its ownership) or its
+# parent directory is not writable (e.g. a user-owned file in /etc).
+# $1: result var, set to 'utils.sudo' or ''
+# $2: path (absolute)
+transaction.__sudo_for_entry() {
+    local -n __sudo_ref="$1"
+    local __parent="${2%/*}"
+    __sudo_ref=''
+    [[ -w "${__parent:-/}" && "$(stat -c %u -- "$2")" == "$EUID" ]] ||
+        __sudo_ref='utils.sudo'
+}
+
 # $1: tgt (to remove)
 transaction.remove_tgt_file() {
-    local tgt="$1" ret=0
+    local tgt="$1" ret=0 sudo=''
     # Remove old target (still managed by bdm)
-    if [[ "$(stat -c %u "$tgt")" == "$(id -u)" ]]; then
+    transaction.__sudo_for_entry sudo "$tgt"
+    if [[ -z "$sudo" ]]; then
         rm -rf "${tgt:?}" &>/dev/null || ret=$?
         [[ $ret -eq 0 || ! -d "$tgt" ]] ||
-            { ret=0 && sudo rm -rf "${tgt:?}"; } || ret=$?
-        rmdir --ignore-fail-on-non-empty "$(dirname "$tgt")"
-        return "$ret"
+            { ret=0 && utils.sudo rm -rf "${tgt:?}"; } || ret=$?
     else
-        sudo rm -rf "${tgt:?}" || ret=$?
-        sudo rmdir --ignore-fail-on-non-empty "$(dirname "$tgt")"
-        return "$ret"
+        utils.sudo rm -rf "${tgt:?}" || ret=$?
     fi
+    [[ $ret -ne 0 ]] || transaction.__remove_created_parents "$tgt"
+    return "$ret"
 }
 
 # $1: dotfile name
 # $2: tgt (to remove)
 transaction.trash_tgt_file() {
     local txn_name="$1" tgt="$2" trash_dir='' ret=0
-    trash_dir="${BDM_RUNTIME_DIR}/remove/${txn_name}/$(dirname "$tgt")"
+    utils.dirname "$tgt" trash_dir
+    trash_dir="${BDM_RUNTIME_DIR}/remove/${txn_name}/$trash_dir"
     mkdir -p "$trash_dir" || {
         transaction.__error_create_dir "$trash_dir"
         return 1
     }
-    if [[ "$(stat -c %u "$tgt")" == "$(id -u)" ]]; then
+    local sudo='' && transaction.__sudo_for_entry sudo "$tgt"
+    if [[ -z "$sudo" ]]; then
         mv -t "$trash_dir/" -- "$tgt" &>/dev/null || ret=$?
         [[ $ret -eq 0 || ! -d "$tgt" ]] ||
-            { ret=0 && sudo mv -t "$trash_dir/" -- "$tgt"; } || ret=$?
+            { ret=0 && utils.sudo mv -t "$trash_dir/" -- "$tgt"; } || ret=$?
         return "$ret"
     else
-        sudo mv -t "$trash_dir/" -- "$tgt" || ret=$?
+        utils.sudo mv -t "$trash_dir/" -- "$tgt" || ret=$?
         return "$ret"
     fi
 }
@@ -641,38 +770,37 @@ transaction.backup_tgt_file() {
         return 1
     }
 
-    # shellcheck disable=SC2064
-    trap "$(shopt -p nullglob dotglob failglob); trap - RETURN" RETURN
-    shopt -s nullglob dotglob
-    shopt -u failglob
-
     # Find backup slot, cleanup old backups if necessary
-    local old_bks=("$tgt.bdm_bak."*)
+    local __shopt='' && utils.shopt_save __shopt nullglob dotglob failglob
+    shopt -s nullglob dotglob && shopt -u failglob
+    local -a old_bks=("$tgt.bdm_bak."*)
+    eval "$__shopt"
     [[ "${#old_bks[@]}" -eq 0 ]] ||
         mapfile -t old_bks < <(printf '%s\n' "${old_bks[@]}" | sort -V)
     local slot="$((${#old_bks[@]} + 1))" i=''
     [[ "${#old_bks[@]}" -lt "$count" ]] || {
-        local i=1
+        local i=1 file='' sudo=''
         for file in "${old_bks[@]}"; do
+            transaction.__sudo_for_entry sudo "$file"
             if [[ $i -le "$((${#old_bks[@]} - count + 1))" ]]; then
-                local cmd='rm'
-                [[ "$(stat -c %u "$file")" == "$(id -u)" ]] || cmd='sudo rm'
-                $cmd -rf -- "${file:?}"
+                $sudo rm -rf -- "${file:?}"
             else
-                local cmd='mv'
-                [[ "$(stat -c %u "$file")" == "$(id -u)" ]] || cmd='sudo mv'
-                $cmd -- "$file" "$tgt.bdm_bak.$((count - ${#old_bks[@]} + i - 1))"
+                $sudo mv -- "$file" "$tgt.bdm_bak.$((count - ${#old_bks[@]} + i - 1))"
             fi
             ((++i))
         done
         slot="$count"
     }
 
-    # Backup target
-    log.inf "Backup $tgt --> .../$(basename "$tgt").bdm_bak.$slot ..."
-    local cmd='cp -a'
-    [[ "$(stat -c %u "$tgt")" == "$(id -u)" ]] || cmd='sudo cp -a'
-    $cmd -- "$tgt" "$tgt.bdm_bak.$slot" || return
+    # Backup target (the backup is created next to the target, so the parent
+    # directory must be writable too)
+    local sudo=''
+    transaction.__sudo_for_entry sudo "$tgt"
+    $sudo cp -a -- "$tgt" "$tgt.bdm_bak.$slot" || {
+        log.err "Backup $tgt --> .../${tgt##*/}.bdm_bak.$slot ... Failed"
+        return 1
+    }
+    log.inf "Backup $tgt --> .../${tgt##*/}.bdm_bak.$slot ... OK${sudo:+$__BDM_ROOT_TAG}"
     transaction.trash_tgt_file "$txn_name" "$tgt"
 }
 
@@ -723,6 +851,17 @@ transaction.trash_or_backup_tgt_file() {
     return "$ret"
 }
 
+# Tell how to deal with a target modified since installation, if that is why
+# it could not be removed (and not e.g. a permission problem)
+# $1: Command to discard the changes with (e.g. 'bdm uninstall -f <name>')
+# ${@:2}: Arguments of transaction.__check_management_status
+transaction.__hint_modified() {
+    local cmd="$1" && shift
+    ! transaction.__check_management_status "$@" 2>/dev/null || return 0
+    log.inf "Hint: '$2' was modified since installation. Save the changes" \
+        "into the dotfile with \`bdm collect $1\`, or discard them with \`$cmd\`."
+}
+
 # Deal with old target file given conflict policy
 # $1: dotfile name
 # $2: tgt (to remove)
@@ -735,12 +874,18 @@ transaction.remove_or_backup_managed_tgt_file() {
     local txn_name="$1" tgt="$2" old_type="$3" old_src="$4" old_tgt_cache="$5"
     local conflict="${6:-0}" filter="$7"
     [[ $conflict -eq 0 ]] || {
-        transaction.remove_or_backup_tgt_file "$txn_name" "$tgt" "$conflict"
+        # Already removed externally
+        [[ -L "$tgt" || -e "$tgt" ]] || return 0
+        # Trashed (not removed), so that a rollback restores it as it was,
+        # even if it was modified
+        transaction.trash_or_backup_tgt_file "$txn_name" "$tgt" "$conflict"
         return $?
     }
     transaction.remove_managed_tgt_file "$txn_name" "$tgt" \
         "$old_type" "$old_src" "$old_tgt_cache" "$filter" || {
         transaction.__error_remove_old_tgt "$tgt"
+        transaction.__hint_modified "bdm install -f $txn_name" "$txn_name" \
+            "$tgt" "$old_type" "$old_src" "$old_tgt_cache" "$filter"
         return 1
     }
 }
@@ -777,16 +922,15 @@ transaction.fingerprint_template() {
 # $6 (optional): conflict policy
 # shellcheck disable=SC2034
 transaction.__prelude.install_link() {
-    local src tgt uid gid perm uuid conflict
+    local src tgt uid gid perm uuid conflict filter
     src="$(realpath --relative-base=. "$2")"
     tgt="$(realpath -ms "$3")"
-    uid="$(id -u "$4")" || { transaction.__error_uid_not_found "$4" && return 1; }
-    gid="$(id -g "$5")" || { transaction.__error_gid_not_found "$5" && return 1; }
+    utils.resolve_uid "$4" uid ||
+        { transaction.__error_uid_not_found "$4" && return 1; }
+    utils.resolve_gid "$5" gid ||
+        { transaction.__error_gid_not_found "$5" && return 1; }
     conflict="$6"
     filter="$7"
-
-    transaction.try_decrypt "$src" || return
-    transaction.check_src_path "$src" || return
 
     # error if same target installed twice
     # shellcheck disable=SC2317
@@ -802,6 +946,16 @@ transaction.__prelude.install_link() {
         transaction.__error_install_once "$tgt"
         return 1
     }
+
+    # Decrypt source. The cache in the old record tells which side changed.
+    local installed_src_cache=''
+    [[ ${#old_defs[@]} -ne 1 ]] || {
+        local -A record="${old_defs[0]}"
+        [[ "${record[source]}" != "$src" ]] ||
+            installed_src_cache="${record[src_cache]}"
+    }
+    transaction.try_decrypt "$txn_name" "$src" "$installed_src_cache" || return
+    transaction.check_src_path "$src" || return
 
     transaction.check_tgt_path "$txn_name" "$tgt" || return 1
 
@@ -867,7 +1021,8 @@ transaction.__prelude.install_link() {
     # Here, tgt is guaranteed to be either correctly installed or uninstalled
     [[ -e "$tgt" ]] || {
         # Install link
-        transaction.create_target_dir "$uid" "$(dirname "$tgt")" || return 1
+        local parent='' && utils.dirname "$tgt" parent
+        transaction.create_target_dir "$uid" "$parent" || return 1
         transaction.make_link "$uid" "$src" "$tgt" || return 1
     }
 
@@ -888,7 +1043,8 @@ transaction.__prelude.install_link() {
         [filter]="$filter"
     )
     transaction.db_add_record "$new_db" record
-    log.inf "Link $src --> $tgt ... OK"
+    local why='' && transaction.root_reason "$tgt" "$uid" "$gid" why
+    log.inf "Link $src --> $tgt ... OK${why:+$__BDM_ROOT_TAG}"
 }
 
 # $1: dotfile directory
@@ -901,27 +1057,16 @@ transaction.__prelude.install_link() {
 # $8 (optional): filter
 # shellcheck disable=SC2034
 transaction.__prelude.install_copy() {
-    local src tgt uid gid perm uuid src_type conflict
+    local src tgt uid gid perm uuid src_type conflict filter
     src="$(realpath --relative-base=. "$2")"
     tgt="$(realpath -ms "$3")"
-    uid="$(id -u "$4")" || { transaction.__error_uid_not_found "$4" && return 1; }
-    gid="$(id -g "$5")" || { transaction.__error_gid_not_found "$5" && return 1; }
+    utils.resolve_uid "$4" uid ||
+        { transaction.__error_uid_not_found "$4" && return 1; }
+    utils.resolve_gid "$5" gid ||
+        { transaction.__error_gid_not_found "$5" && return 1; }
     perm="$6"
     conflict="$7"
     filter="$8"
-
-    transaction.try_decrypt "$src" || return
-    transaction.check_src_path "$src" || return
-    # Decide type and default permission
-    if [[ -f "$src" ]]; then
-        src_type='file'
-        perm="${perm:-${CONF__bdm__file_copy_default_perm:-644}}"
-    elif [[ -d "$src" ]]; then
-        src_type='dir'
-        perm="${perm:-${CONF__bdm__dir_copy_default_perm:-755}}"
-    else
-        transaction.__error_unrecognized_type "$src"
-    fi
 
     # error if same target installed twice
     # shellcheck disable=SC2317
@@ -938,6 +1083,27 @@ transaction.__prelude.install_copy() {
         transaction.__error_install_once "$tgt"
         return 1
     }
+
+    # Decrypt source. The cache in the old record tells which side changed.
+    local installed_src_cache=''
+    [[ ${#old_defs[@]} -ne 1 ]] || {
+        local -A record="${old_defs[0]}"
+        [[ "${record[source]}" != "$src" ]] ||
+            installed_src_cache="${record[src_cache]}"
+    }
+    transaction.try_decrypt "$txn_name" "$src" "$installed_src_cache" || return
+    transaction.check_src_path "$src" || return
+    # Decide type and default permission
+    if [[ -f "$src" ]]; then
+        src_type='file'
+        perm="${perm:-${CONF__bdm__file_copy_default_perm:-644}}"
+    elif [[ -d "$src" ]]; then
+        src_type='dir'
+        perm="${perm:-${CONF__bdm__dir_copy_default_perm:-755}}"
+    else
+        transaction.__error_unrecognized_type "$src"
+        return 1
+    fi
 
     transaction.check_tgt_path "$txn_name" "$tgt" || return 1
 
@@ -958,7 +1124,7 @@ transaction.__prelude.install_copy() {
         ! transaction.copy_correctly_installed "$src" "$tgt" "$filter" || {
             # If src != cache, update cache
             uuid="$old_src_cache"
-            delete=''
+            local delete=''
             transaction.check_cache "$txn_name" "$src" "$old_src_cache" "$filter" || {
                 uuid="$(transaction.add_cache "$txn_name" "$src")" || {
                     transaction.__error_cache_failed "$src"
@@ -1007,7 +1173,8 @@ transaction.__prelude.install_copy() {
     # Here, tgt is guaranteed to be either correctly installed or uninstalled
     [[ -e "$tgt" ]] || {
         # Install copy
-        transaction.create_target_dir "$uid" "$(dirname "$tgt")" || return 1
+        local parent='' && utils.dirname "$tgt" parent
+        transaction.create_target_dir "$uid" "$parent" || return 1
         transaction.make_copy "$uid" "$src" "$tgt" || return 1
     }
 
@@ -1029,7 +1196,8 @@ transaction.__prelude.install_copy() {
         [filter]="$filter"
     )
     transaction.db_add_record "$new_db" record
-    log.inf "Copy $src --> $tgt ... OK"
+    local why='' && transaction.root_reason "$tgt" "$uid" "$gid" why
+    log.inf "Copy $src --> $tgt ... OK${why:+$__BDM_ROOT_TAG}"
 }
 
 # $1: dotfile directory
@@ -1042,23 +1210,16 @@ transaction.__prelude.install_copy() {
 # $7: (optional) filter
 # shellcheck disable=SC2064
 transaction.__prelude.install_template() {
-    local src tgt uid gid perm conflict
+    local src tgt uid gid perm conflict filter
     src="$(realpath --relative-base=. "$2")"
     tgt="$(realpath -ms "$3")"
-    uid="$(id -u "$4")" || { transaction.__error_uid_not_found "$4" && return 1; }
-    gid="$(id -g "$5")" || { transaction.__error_gid_not_found "$5" && return 1; }
+    utils.resolve_uid "$4" uid ||
+        { transaction.__error_uid_not_found "$4" && return 1; }
+    utils.resolve_gid "$5" gid ||
+        { transaction.__error_gid_not_found "$5" && return 1; }
     perm="$6"
     conflict="$7"
     filter="$8"
-
-    transaction.try_decrypt "$src" || return
-    transaction.check_src_path "$src" || return
-    # Src must be a file
-    [[ -f "$src" ]] || {
-        transaction.__error_src_not_file "$src"
-        return 1
-    }
-    perm="${perm:-${CONF__bdm__file_copy_default_perm:-644}}"
 
     # error if same target installed twice
     # shellcheck disable=SC2317
@@ -1074,6 +1235,23 @@ transaction.__prelude.install_template() {
         transaction.__error_install_once "$tgt"
         return 1
     }
+
+    # Decrypt source. The cache of the same source in the old record (if any)
+    # tells which side changed.
+    local installed_src_cache=''
+    [[ ${#old_defs[@]} -ne 1 ]] || {
+        local -A record="${old_defs[0]}"
+        [[ "${record[source]}" != "$src" ]] ||
+            installed_src_cache="${record[src_cache]}"
+    }
+    transaction.try_decrypt "$txn_name" "$src" "$installed_src_cache" || return
+    transaction.check_src_path "$src" || return
+    # Src must be a file
+    [[ -f "$src" ]] || {
+        transaction.__error_src_not_file "$src"
+        return 1
+    }
+    perm="${perm:-${CONF__bdm__file_copy_default_perm:-644}}"
 
     transaction.check_tgt_path "$txn_name" "$tgt" || return 1
 
@@ -1091,8 +1269,9 @@ transaction.__prelude.install_template() {
 
     # The goal of this block is to get a valid $rendered_file (for the new src)
     # for comparison, and try to avoid rendering/fingerprinting (since it's an expensive operation)
-    local fingerprint='' return_trap="bootstrap.remove_decrypt_vars ${txn_name@Q}"
-    bootstrap.decrypt_vars_strip_prefix "$txn_name" || return 1
+    local fingerprint='' return_trap=':' created=false
+    bootstrap.decrypt_vars_strip_prefix "$txn_name" created || return 1
+    ! $created || return_trap="bootstrap.remove_decrypt_vars ${txn_name@Q}"
     trap "$return_trap; trap - RETURN" RETURN # Auto cleanup decrypted vars
     transaction.fingerprint_template "$txn_name" "$src" fingerprint || {
         transaction.__error_fingerprint_template "$src"
@@ -1174,8 +1353,9 @@ transaction.__prelude.install_template() {
 
     # Here, tgt is guaranteed to be either correctly installed or uninstalled
     [[ -e "$tgt" ]] || {
-        # Install tempalte
-        transaction.create_target_dir "$uid" "$(dirname "$tgt")" || return 1
+        # Install template
+        local parent='' && utils.dirname "$tgt" parent
+        transaction.create_target_dir "$uid" "$parent" || return 1
         transaction.make_copy "$uid" "$rendered_file" "$tgt" || return 1
     }
 
@@ -1203,11 +1383,14 @@ transaction.__prelude.install_template() {
         [fingerprint]="$fingerprint"
     )
     transaction.db_add_record "$new_db" record
-    log.inf "Tmpl $src --> $tgt ... OK"
+    local why='' && transaction.root_reason "$tgt" "$uid" "$gid" why
+    log.inf "Tmpl $src --> $tgt ... OK${why:+$__BDM_ROOT_TAG}"
 }
 
 # $1: dotfile directory
+# $2: (optional) true to also remove targets modified externally
 transaction.__prelude.uninstall() {
+    local force="${2:-false}"
     local -a record_defs=()
     transaction.db_non_meta_records "$old_db" record_defs
     [[ "${#record_defs[@]}" -gt 0 ]] || return 0
@@ -1228,10 +1411,23 @@ transaction.__prelude.uninstall() {
             rm -f -- "${src:?}" # No need to sudo since it's in the source dir
         }
 
-        # Trash target
-        log.inf "Removing $tgt ..."
-        transaction.remove_managed_tgt_file "$txn_name" \
-            "$tgt" "$type" "$src" "$tgt_cache" "$filter" || return 1
+        # Remove target. Forcibly removed ones are trashed (restorable)
+        local why='' && transaction.root_reason "$tgt" '' '' why
+        "$force" || transaction.remove_managed_tgt_file "$txn_name" \
+            "$tgt" "$type" "$src" "$tgt_cache" "$filter" || {
+            log.inf "Remove $tgt ... Failed"
+            transaction.__hint_modified "bdm uninstall -f $txn_name" \
+                "$txn_name" "$tgt" "$type" "$src" "$tgt_cache" "$filter"
+            return 1
+        }
+        ! "$force" || {
+            transaction.remove_or_backup_managed_tgt_file "$txn_name" \
+                "$tgt" "$type" "$src" "$tgt_cache" -1 "$filter" ||
+                { log.inf "Remove $tgt ... Failed" && return 1; }
+            # Like transaction.remove_tgt_file (rollback recreates it)
+            transaction.__remove_created_parents "$tgt"
+        }
+        log.inf "Remove $tgt ... OK${why:+$__BDM_ROOT_TAG}"
 
         # Mark old record to be removed later
         transaction.db_mark_record "$old_db" "${record[id]}" '.rec..src..tgt.'
@@ -1239,11 +1435,14 @@ transaction.__prelude.uninstall() {
 }
 
 # Remove all records left in old_db and also remove associated targets.
+# Targets modified externally are kept (and no longer managed), unless forced.
 # $1: dotfile directory
+# $2: (optional) true to also remove targets modified externally
 transaction.__prelude.purge_leftovers() {
+    local force="${2:-false}"
     local -a record_defs=()
     transaction.db_non_meta_records "$old_db" record_defs
-    [[ -n "${#record_defs[@]}" ]] || return 0
+    [[ "${#record_defs[@]}" -gt 0 ]] || return 0
 
     local record_def=''
     for record_def in "${record_defs[@]}"; do
@@ -1255,14 +1454,14 @@ transaction.__prelude.purge_leftovers() {
         local tgt filter="${record[filter]}"
         tgt="$(realpath -ms "${record[target]}")"
 
-        # If old record is a (link to) dir and matchs any prefix in new_db,
-        # we should not remove it, since newlly installed files can reside in
+        # If old record is a (link to) dir and matches any prefix in new_db,
+        # we should not remove it, since newly installed files can reside in
         # subdirectories of old dirs (to remove).
         [[ ! -d "$tgt" ]] || {
             # shellcheck disable=SC2317
             transaction.__filter_tgt() {
                 local -n rec="$1"
-                [[ ${rec[target]} == "$tgt"* ]]
+                [[ ${rec[target]} == "$tgt" || ${rec[target]} == "$tgt"/* ]]
             }
             local -a new_defs=()
             transaction.db_filter_records "$new_db" transaction.__filter_tgt new_defs
@@ -1270,11 +1469,13 @@ transaction.__prelude.purge_leftovers() {
             [[ "${#new_defs[@]}" -eq 0 ]] || continue
         }
 
-        local -A record="${old_defs[*]}"
-        log.inf "Removing $tgt ..."
-        transaction.remove_managed_tgt_file "$txn_name" \
+        local res='' why='' && transaction.root_reason "$tgt" '' '' why
+        "$force" || transaction.remove_managed_tgt_file "$txn_name" \
             "${record[target]}" "${record[type]}" \
-            "${record[source]}" "${record[tgt_cache]}" "$filter"
+            "${record[source]}" "${record[tgt_cache]}" "$filter" || res=Kept
+        ! "$force" || [[ ! -L "${record[target]}" && ! -e "${record[target]}" ]] ||
+            transaction.remove_tgt_file "${record[target]}" || res=Failed
+        log.inf "Remove $tgt ... ${res:-OK}${why:+$__BDM_ROOT_TAG}"
         db.remove_record "$old_db" "${record[id]}"
         transaction.remove_cache "$txn_name" "${record[src_cache]}"
         transaction.remove_cache "$txn_name" "${record[tgt_cache]}"
@@ -1295,13 +1496,15 @@ transaction.db_add_meta_record() {
         time            # install time (seconds since epoch)
         bootstrap_cache # cache file for bootstrap.sh
         vars_file_cache # cache file for variables
+        dirs            # directories created by bdm for targets (one per line)
     )
     local -n __record_ref="$2"
 
     # Sanity check
-    for key in "${__meta_entries[@]}"; do
-        [[ -v __record_ref["$key"] ]] || {
-            log.err "$key must exist in meta record"
+    local __key=''
+    for __key in "${__meta_entries[@]}"; do
+        [[ -v __record_ref["$__key"] ]] || {
+            log.err "$__key must exist in meta record"
             return 1
         }
     done
@@ -1312,8 +1515,8 @@ transaction.db_add_meta_record() {
 
     # Add to db
     local record_cmd=''
-    record_cmd="$(typeset -p "$2")"
-    db.add_record "$1" "${__record_ref[id]}" "${record_cmd/*"$2"=/}"
+    utils.dict_def "$2" record_cmd
+    db.add_record "$1" "${__record_ref[id]}" "$record_cmd"
 }
 
 # $1: db name
@@ -1322,11 +1525,12 @@ transaction.db_get_meta_record() {
     local -n __db_ref="$1"
     local -n __res_ref="$2"
     [[ "${#__db_ref[@]}" -ge 0 ]] || return
-    for record_def in "${__db_ref[@]}"; do
-        [[ -n $record_def ]] || continue
-        local -A record="$record_def"
-        [[ "${record[id]}" == meta ]] || continue
-        __res_ref="$record_def"
+    local __rec_def=''
+    for __rec_def in "${__db_ref[@]}"; do
+        [[ -n $__rec_def ]] || continue
+        local -A __rec="$__rec_def"
+        [[ "${__rec[id]}" == meta ]] || continue
+        __res_ref="$__rec_def"
         return 0
     done
     return 1
@@ -1341,16 +1545,21 @@ transaction.db_filter_records() {
     local -n __db_ref="$1"
     local -n __res_ref="$3"
     __res_ref=()
-    [[ "${#__db_ref[@]}" -ge 0 ]] || return
-    while IFS='' read -r id; do
+    # Sort the keys by id without forking: indexed arrays iterate in index
+    # order. Non-numeric keys (e.g. meta) go first, like `sort -n` does.
+    local -a __ids=() __others=()
+    local id=''
+    for id in "${!__db_ref[@]}"; do
+        [[ ! "$id" =~ ^(0|[1-9][0-9]{0,17})$ ]] || { __ids[id]="$id" && continue; }
+        __others+=("$id")
+    done
+    for id in "${__others[@]}" "${__ids[@]}"; do
         local record_def="${__db_ref[$id]}"
         [[ "$record_def" ]] || continue
         local -A record="$record_def"
         [[ "${record[id]}" != meta ]] || continue
         ! "$2" record || __res_ref+=("$record_def")
-    done < <(# Sort the keys
-        for key in "${!__db_ref[@]}"; do printf '%s\n' "$key"; done | sort -n
-    )
+    done
 }
 
 # Find install records with a filter (excluding the meta record)
@@ -1370,8 +1579,8 @@ transaction.db_add_record() {
     local -a __install_entries=(
         id         # a unique id to identify this record
         type       # type of the installation (dir|link|file|template)
-        source     # source path (relative to dotfiles dir, asbolute for link)
-        src_cache  # soruce file/dir cache
+        source     # source path (relative to dotfiles dir, absolute for link)
+        src_cache  # source file/dir cache
         target     # absolute resolved destination path
         tgt_cache  # rendered template cache. "" if source == target
         uid        # user id of the target file
@@ -1392,25 +1601,27 @@ transaction.db_add_record() {
     }
 
     local record_cmd=''
-    record_cmd="$(typeset -p "$2")"
-    local -A "$2_copy=${record_cmd#*"$2"=}"
+    utils.dict_def "$2" record_cmd
+    local -A "$2_copy=$record_cmd"
 
     local -n __record_ref="$2_copy"
-    for key in "${__install_entries[@]}"; do
-        [[ -v __record_ref["$key"] ]] || {
-            log.err "$key must exist in record"
+    local __key=''
+    for __key in "${__install_entries[@]}"; do
+        [[ -v __record_ref["$__key"] ]] || {
+            log.err "$__key must exist in record"
             return 1
         }
     done
 
     [[ "${__record_ref[id]}" ]] || {
+        local max_id=''
         max_id="$(printf '%s\n' "${!__db_ref[@]}" | sort -n | tail -n 1)"
         max_id="${max_id:-0}"
         __record_ref[id]="$((max_id + 1))"
     }
 
-    record_cmd="$(typeset -p "$2_copy")"
-    db.add_record "$1" "${__record_ref[id]}" "${record_cmd#*"$2_copy"=}"
+    utils.dict_def "$2_copy" record_cmd
+    db.add_record "$1" "${__record_ref[id]}" "$record_cmd"
 }
 
 # Mark record for removal later
@@ -1422,8 +1633,8 @@ transaction.db_mark_record() {
     local record_def="${__db_ref["$2"]}"
     local -A record="$record_def"
     record[del]="$3"
-    record_def="$(typeset -p record)"
-    db.add_record "$1" "$2" "${record_def#*record=}"
+    utils.dict_def record record_def
+    db.add_record "$1" "$2" "$record_def"
 }
 
 transaction.__wrap_functions
