@@ -60,20 +60,30 @@ distro.install_system_package() {
     }
     "$fn" "$@"
 }
+# Run a package manager as root, keeping the user's proxy settings. Variables
+# are named: sudo-rs (Ubuntu >= 25.10) ignores a bare --preserve-env, with a
+# warning.
+distro.__sudo_pkg() {
+    local env='http_proxy,https_proxy,ftp_proxy,all_proxy,no_proxy'
+    env+=',HTTP_PROXY,HTTPS_PROXY,FTP_PROXY,ALL_PROXY,NO_PROXY'
+    # Explain with the plain command; utils.sudo then needs no new auth
+    utils.sudo_auth "$*" || return 1
+    utils.sudo --preserve-env="$env" "$@"
+}
 distro.install_system_package_arch() {
-    utils.sudo --preserve-env pacman -S --noconfirm --needed "$@"
+    distro.__sudo_pkg pacman -S --noconfirm --needed "$@"
 }
 distro.install_system_package_debian() {
-    utils.sudo --preserve-env apt-get install --yes "$@"
+    distro.__sudo_pkg apt-get install --yes "$@"
 }
 distro.install_system_package_fedora() {
-    utils.sudo --preserve-env dnf install --assumeyes "$@"
+    distro.__sudo_pkg dnf install --assumeyes "$@"
 }
 distro.install_system_package_suse() {
-    utils.sudo --preserve-env zypper --non-interactive install "$@"
+    distro.__sudo_pkg zypper --non-interactive install "$@"
 }
 distro.install_system_package_alpine() {
-    utils.sudo --preserve-env apk add "$@"
+    distro.__sudo_pkg apk add "$@"
 }
 distro.install_system_package_termux() {
     apt-get install --yes "$@"
