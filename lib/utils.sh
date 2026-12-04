@@ -213,6 +213,21 @@ utils.diff_color_always() {
     __diff_ref="${__words[*]}"
 }
 
+# The parent directory of a path, like `dirname` but without forking
+# (trailing slashes ignored; 'a' -> '.', '/a' and '/' -> '/')
+# $1: Path
+# $2: Result string name
+utils.dirname() {
+    local -n __dn_ref="$2"
+    local __p="$1"
+    while [[ "$__p" == */ ]]; do __p="${__p%/}"; done
+    [[ -n "$__p" || -z "$1" ]] || { __dn_ref=/ && return 0; }
+    [[ "$__p" == */* ]] || { __dn_ref=. && return 0; }
+    __p="${__p%/*}"
+    while [[ "$__p" == */ ]]; do __p="${__p%/}"; done
+    __dn_ref="${__p:-/}"
+}
+
 # Generate a random uuid without forking
 # $1: Result string name
 utils.gen_uuid() {

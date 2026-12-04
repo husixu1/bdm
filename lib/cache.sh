@@ -443,7 +443,7 @@ cache.__prelude_db.find_installed_dbs_by_tgts() {
         for file in "$@"; do
             while [[ $file != / && $file != . ]]; do
                 [[ -z "${c_tgts_db["$file"]}" ]] || printf %s "${c_tgts_db["$file"]}"
-                file="$(dirname "$file")"
+                utils.dirname "$file" file
             done
         done | sort -u
     )

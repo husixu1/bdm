@@ -101,7 +101,7 @@ bdm.new() {
     [[ "$repo_name" ]] || {
         log.inf "Select one of the following directories to put the new dotfile package:"
         local i=''
-        for i in $(seq "${#repo_names[@]}"); do
+        for ((i = 1; i <= ${#repo_names[@]}; ++i)); do
             echo "$i: ${repo_names[$((i - 1))]}"
         done
         local ans=1

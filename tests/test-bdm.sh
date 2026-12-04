@@ -1175,6 +1175,15 @@ test_find_dotfile_dir_repos() {
     assert_equals 0 $?
 } 1>&"$_OUT"
 
+# utils.dirname behaves like dirname
+test_utils_dirname() {
+    local p='' r=''
+    for p in "" a a/ a/b a/b/ /a /a/ / // /a/b /a//b "a b/c d" ../x . a//b//; do
+        utils.dirname "$p" r
+        assert_equals "$(dirname -- "$p")" "$r" "dirname of '$p'"
+    done
+} 1>&"$_OUT"
+
 test_log_indent() {
     local out=''
     out="$(LOG_INDENT=3 log.inf one two 2>&1 | sed 's/\x1b\[[0-9;]*m//g')"

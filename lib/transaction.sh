@@ -179,7 +179,8 @@ transaction.__prelude.rollback() {
         # Restore old targets if possible
         [[ ! -e "$BDM_RUNTIME_DIR/remove/$txn_name/$tgt" ]] || {
             res='' why=''
-            mkdir -p -- "$(dirname "$tgt")" || { res=Failed && ret=1; }
+            local parent='' && utils.dirname "$tgt" parent
+            mkdir -p -- "$parent" || { res=Failed && ret=1; }
             [[ -n $res ]] ||
                 mv -- "$BDM_RUNTIME_DIR/remove/$txn_name/$tgt" "$tgt" || {
                 as_root=true
@@ -213,9 +214,9 @@ transaction.__prelude.rollback() {
         [[ ! -L "$BDM_RUNTIME_DIR/remove/$txn_name/$tgt" &&
             ! -e "$BDM_RUNTIME_DIR/remove/$txn_name/$tgt" ]] || {
             local res=''
-            local trashed="$BDM_RUNTIME_DIR/remove/$txn_name/$tgt"
-            { transaction.create_target_dir \
-                "${record[uid]}" "$(dirname "$tgt")" && {
+            local trashed="$BDM_RUNTIME_DIR/remove/$txn_name/$tgt" parent=''
+            utils.dirname "$tgt" parent
+            { transaction.create_target_dir "${record[uid]}" "$parent" && {
                 mv -- "$trashed" "$tgt" 2>/dev/null ||
                     { as_root=true && utils.sudo mv -- "$trashed" "$tgt"; }
             }; } || { res=Failed && ret=1; }
@@ -231,8 +232,9 @@ transaction.__prelude.rollback() {
         }
 
         # Restore old target from cache
-        local res=''
-        transaction.create_target_dir "${record[uid]}" "$(dirname "$tgt")"
+        local res='' parent=''
+        utils.dirname "$tgt" parent
+        transaction.create_target_dir "${record[uid]}" "$parent"
         if [[ "${record[type]}" == link ]]; then
             transaction.make_link "${record[uid]}" \
                 "${record[source]}" "$tgt" || { res=Failed && ret=1; }
@@ -392,7 +394,8 @@ transaction.try_decrypt() {
     # If source exist, decrypt and compare.
     [[ ! -f "$src" ]] || {
         dec_src="$BDM_RUNTIME_DIR/decrypt/$src"
-        mkdir -p -- "$(dirname "$BDM_RUNTIME_DIR/decrypt/$src")"
+        local dec_dir='' && utils.dirname "$dec_src" dec_dir
+        mkdir -p -- "$dec_dir"
         trap "rm -f -- ${dec_src@Q}; trap - RETURN" RETURN
     }
 
@@ -692,7 +695,8 @@ transaction.remove_tgt_file() {
 # $2: tgt (to remove)
 transaction.trash_tgt_file() {
     local txn_name="$1" tgt="$2" trash_dir='' ret=0
-    trash_dir="${BDM_RUNTIME_DIR}/remove/${txn_name}/$(dirname "$tgt")"
+    utils.dirname "$tgt" trash_dir
+    trash_dir="${BDM_RUNTIME_DIR}/remove/${txn_name}/$trash_dir"
     mkdir -p "$trash_dir" || {
         transaction.__error_create_dir "$trash_dir"
         return 1
@@ -1017,7 +1021,8 @@ transaction.__prelude.install_link() {
     # Here, tgt is guaranteed to be either correctly installed or uninstalled
     [[ -e "$tgt" ]] || {
         # Install link
-        transaction.create_target_dir "$uid" "$(dirname "$tgt")" || return 1
+        local parent='' && utils.dirname "$tgt" parent
+        transaction.create_target_dir "$uid" "$parent" || return 1
         transaction.make_link "$uid" "$src" "$tgt" || return 1
     }
 
@@ -1168,7 +1173,8 @@ transaction.__prelude.install_copy() {
     # Here, tgt is guaranteed to be either correctly installed or uninstalled
     [[ -e "$tgt" ]] || {
         # Install copy
-        transaction.create_target_dir "$uid" "$(dirname "$tgt")" || return 1
+        local parent='' && utils.dirname "$tgt" parent
+        transaction.create_target_dir "$uid" "$parent" || return 1
         transaction.make_copy "$uid" "$src" "$tgt" || return 1
     }
 
@@ -1348,7 +1354,8 @@ transaction.__prelude.install_template() {
     # Here, tgt is guaranteed to be either correctly installed or uninstalled
     [[ -e "$tgt" ]] || {
         # Install template
-        transaction.create_target_dir "$uid" "$(dirname "$tgt")" || return 1
+        local parent='' && utils.dirname "$tgt" parent
+        transaction.create_target_dir "$uid" "$parent" || return 1
         transaction.make_copy "$uid" "$rendered_file" "$tgt" || return 1
     }
 
