@@ -1546,9 +1546,63 @@ test_edit() {
     assert_equals 0 $?
     assert_equals "$src_dir/file2" "$stdout"
 
-    stdout=$(bdm.main edit "$tgt_dir/dir1/rend3")
+    # Templates are compared with the target by default, others with -d.
+    # $DIFF and $EDITOR may have arguments.
+    local src="$src_dir/file3" tgt="$tgt_dir/dir1/rend3"
+    stdout=$(DIFF='echo diff' bdm.main edit "$tgt")
     assert_equals 0 $?
+    assert_equals "diff $src $tgt" "$stdout"
+    src="$src_dir/file2" tgt="$tgt_dir/dir1/copy2"
+    stdout=$(DIFF='echo diff' bdm.main edit -d -f "$tgt")
+    assert_equals 0 $?
+    assert_equals "diff $src $tgt" "$stdout"
+    stdout=$(EDITOR='echo edit' bdm.main edit "$tgt")
+    assert_equals "edit $src" "$stdout"
+
+    # -dc overrides $DIFF and implies -d
+    local flag=''
+    for flag in -dc --diff-command; do
+        stdout=$(DIFF='echo diff' bdm.main edit "$flag" 'echo mine' "$tgt")
+        assert_equals 0 $?
+        assert_equals "mine $src $tgt" "$stdout"
+    done
+
+    # 1 means that the files differ, others are errors
+    bdm.main edit -dc false "$tgt"
+    assert_equals 0 $?
+    bdm.main edit -dc 'ls --invalid-option' "$tgt" 2>/dev/null
+    assert_not_equals 0 $?
+
+    # Edit the source only, if the tool is not found, for links (same file),
+    # or if the target is removed
+    stdout=$(bdm.main edit -dc nodiff "$tgt" 2>/dev/null)
+    assert_equals 0 $?
+    assert_equals "$src" "$stdout"
+    stdout=$(bdm.main edit -dc 'echo diff' "$tgt_dir/dir1/link1")
+    assert_equals "$src_dir/file1" "$stdout"
+    rm "$tgt_dir/dir1/rend3"
+    stdout=$(bdm.main edit -dc 'echo diff' "$tgt_dir/dir1/rend3")
     assert_equals "$src_dir/file3" "$stdout"
+
+    # Say why the diff tool is not used, only if asked for
+    local arg=''
+    for arg in "$tgt_dir/normal-file" "$tgt_dir/dir1/link1" "$tgt_dir/dir1/rend3" test; do
+        stdout=$(bdm.main edit -dc 'echo diff' "$arg" 2>&1)
+        assert_matches ".*Not using the diff tool.*" "$stdout" "$arg"
+    done
+    stdout=$(bdm.main edit "$tgt_dir/dir1/link1" 2>&1)
+    assert_equals "$src_dir/file1" "$stdout"
+
+    # Invalid arguments
+    stdout=$(bdm.main edit -n test)
+    assert_equals "$src_dir/bootstrap.sh" "$stdout"
+    local args=''
+    for args in '-n nonexist' '-n test -f file' '--unknown test' 'a b' ''; do
+        # shellcheck disable=SC2086
+        stdout=$(bdm.main edit $args 2>/dev/null)
+        assert_not_equals 0 $? "$args"
+        assert_equals "" "$stdout" "$args"
+    done
 } 1>&"$_OUT"
 
 test_collect_add() {

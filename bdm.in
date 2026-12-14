@@ -446,11 +446,25 @@ bdm.__print_help() {
     echo "       Specify the diff command to use."
     echo
     echo "${B}CMD2 & OPTIONS${N}"
+    echo "  e, edit ${D}(edit a file's source, or a dotfile's bootstrap.sh)${N}"
+    echo "    -d, --diff"
+    echo "       Edit both source and target in a diff tool (\$DIFF, or vimdiff)."
+    echo "       Always on for templates."
+    echo "    -dc <cmd>, --diff-command <cmd>"
+    echo "       Specify the diff tool to use, implies -d."
+    echo "    -f <FILE>, --file <FILE>"
+    echo "       Edit the source file corresponding to <FILE> (e.g. ~/.vimrc)."
+    echo "    -n <NAME>, --name <NAME>"
+    echo "       Edit the bootstrap.sh of the dotfile <NAME>."
+    echo
+    echo "  c, collect --add ${D}(add files to an existing dotfile)${N}"
+    echo "    -a, --add"
+    echo "       Add files instead of collecting changes."
+    echo "    -n <NAME>, --name <NAME>"
+    echo "       Name of the dotfile to add files to (required)."
+    echo
     echo "  I, info ${D}(show which dotfiles own the files, and how)${N}"
     echo "    e.g. ${BDM_CMD} info ~/.vimrc"
-    echo
-    echo "  e, edit ${D}(edit a file's source, or a dotfile's bootstrap.sh)${N}"
-    echo "    e.g. ${BDM_CMD} edit ~/.vimrc"
     echo
     echo "  E, encrypt ${D}(encrypt source files to <file>.bdmenc)${N}"
     echo "    e.g. ${BDM_CMD} encrypt secret.conf"
@@ -459,12 +473,6 @@ bdm.__print_help() {
     echo "  D, decrypt ${D}(decrypt <file>.bdmenc to <file>)${N}"
     echo "    e.g. ${BDM_CMD} decrypt secret.conf.bdmenc"
     echo "    Without files, decrypts typed text."
-    echo
-    echo "  c, collect --add ${D}(add files to an existing dotfile)${N}"
-    echo "    -a, --add"
-    echo "       Add files instead of collecting changes."
-    echo "    -n <NAME>, --name <NAME>"
-    echo "       Name of the dotfile to add files to (required)."
     echo
     echo "${B}OTHER COMMANDS & OPTIONS${N}"
     echo "  init ${D}(set up the dotfile root: bdmrc, profile, preludes, an example)${N}"

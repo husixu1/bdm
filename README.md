@@ -60,7 +60,7 @@ bdm install -f vim                  # replace ~/.vimrc with the installed one
 | `bdm list -m -t`             | ... with tags, settings and dependencies (as a tree) |
 | `bdm collect vim`            | Copy edits of installed copies back to the repository |
 | `bdm info ~/.vimrc`          | Which dotfile owns a file, and how                   |
-| `bdm edit ~/.vimrc`          | Edit the source of an installed file                 |
+| `bdm edit ~/.vimrc`          | Edit the source of an installed file (in `$DIFF` or vimdiff) |
 | `bdm uninstall zsh`          | Remove installed files                               |
 | `bdm prune`                  | Forget dotfiles deleted from the repository          |
 
